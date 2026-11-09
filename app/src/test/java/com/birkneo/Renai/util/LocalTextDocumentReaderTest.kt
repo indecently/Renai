@@ -59,6 +59,22 @@ class LocalTextDocumentReaderTest {
     }
 
     @Test
+    fun extractsReadableHtmlAndDropsScriptsAndStyles() {
+        val parsed = LocalTextDocumentReader.parse(
+            name = "page.html",
+            mimeType = "text/html",
+            bytes = """
+                <html><head><title>Local notes</title><style>.secret { color: red }</style></head>
+                <body><main><h1>Heading &amp; summary</h1><script>ignoreThis()</script><p>Useful content</p></main></body></html>
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+        )
+
+        assertEquals("Title: Local notes\n\nHeading & summary Useful content", parsed.text)
+        assertTrue(!parsed.text.contains("ignoreThis"))
+        assertTrue(!parsed.text.contains("color: red"))
+    }
+
+    @Test
     fun extractsWordParagraphsTabsAndLineBreaksOnDevice() {
         val xml = """
             <?xml version="1.0" encoding="UTF-8"?>

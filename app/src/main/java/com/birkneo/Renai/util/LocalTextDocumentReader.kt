@@ -13,6 +13,7 @@ import java.util.zip.ZipInputStream
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Node
+import org.jsoup.Jsoup
 
 /** Reads a bounded, user-selected text document into a message for local inference. */
 object LocalTextDocumentReader {
@@ -70,11 +71,12 @@ object LocalTextDocumentReader {
             "application/x-yaml"
         )
         require(extension in allowedExtensions || looksTextual || wordDocument) {
-            "Choose a text, Markdown, code, Word, JSON, CSV, or XML file."
+            "Choose a text, Markdown, code, Word, HTML, JSON, CSV, or XML file."
         }
 
         require(bytes.isNotEmpty()) { "That document is empty." }
-        val text = if (wordDocument) {
+        val htmlDocument = extension in setOf("html", "htm") || mimeType == "text/html"
+        val decodedText = if (wordDocument) {
             extractWordDocumentText(bytes)
         } else {
             try {
@@ -88,6 +90,7 @@ object LocalTextDocumentReader {
                 throw IllegalArgumentException("Text attachments must use UTF-8 encoding.", error)
             }
         }
+        val text = if (htmlDocument) extractHtmlText(decodedText) else decodedText
         require('\u0000' !in text) { "That file does not appear to be a text document." }
         require(text.isNotBlank()) { "That document is empty." }
         val safeName = name.lineSequence().joinToString(" ").trim().take(120).ifBlank { "Text document" }
@@ -96,6 +99,18 @@ object LocalTextDocumentReader {
 
     private fun isWordDocument(name: String, mimeType: String?): Boolean =
         name.substringAfterLast('.', "").equals("docx", ignoreCase = true) || mimeType == WORD_DOCUMENT_MIME
+
+    private fun extractHtmlText(html: String): String {
+        val document = Jsoup.parse(html)
+        document.select("script, style, noscript, template").remove()
+        val title = document.title().trim()
+        val bodyText = document.body().text().trim()
+        return when {
+            title.isNotBlank() && bodyText.isNotBlank() -> "Title: $title\n\n$bodyText"
+            title.isNotBlank() -> "Title: $title"
+            else -> bodyText
+        }
+    }
 
     private fun extractWordDocumentText(bytes: ByteArray): String {
         var documentXml: ByteArray? = null

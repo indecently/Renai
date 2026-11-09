@@ -543,3 +543,11 @@
 - **Implementation:** Added tree-entry and LFS OID parsing, cancellable streaming SHA-256 verification, and verification on both fresh transfers and the already-complete HTTP 416 resume path. Chat model shards use their per-file LFS hash when provided; Image Studio retrieves the archive hash from the repository tree before downloading.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. Added checksum match/mismatch and Hub metadata-shape tests. No Android device or multi-gigabyte transfer was used for runtime verification.
 - **Experiments / unsuccessful attempts:** The first repository-tree model decoded `rfilename`, but current Hub tree responses use `path`; corrected the response model after checking the live API payload.
+
+## 2026-11-09 — Extract readable text from HTML attachments
+
+- **Finding:** `.html` and `.htm` were already accepted by the document picker, but their raw tags, scripts, and CSS were passed into model context as if they were prose.
+- **Decision:** Normalize HTML locally with the existing Jsoup dependency, preserving the page title and body text while removing script, style, noscript, and template elements.
+- **Implementation:** HTML attachments now become a compact readable text excerpt before they enter the existing user-message and prompt-budget path. The file picker and layout are unchanged.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Added coverage for title/body extraction, entity decoding, and script/style removal. No Android device was attached for picker verification.
+- **Experiments / unsuccessful attempts:** None.
