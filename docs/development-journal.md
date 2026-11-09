@@ -95,3 +95,11 @@
 - **Implementation:** Workspace retrieval now marks the source line with the strongest overlap against the query's identifier-aware tokens before sparse/dense ranking and expansion. Also simplified verified-embedder access to remove an always-true-condition compiler warning.
 - **Validation:** Added an end-to-end lexical retrieval regression proving the exact `validateRequestPayload` declaration line survives bounded excerpting. Full `testDebugUnitTest assembleDebug` passed without Kotlin compiler warnings.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Partial workspace RAG packing under turn budgets
+
+- **Finding:** The shared turn budget treated the serialized workspace context as one block. If its full text exceeded the remaining token allowance, it discarded every code result even when a smaller line-safe excerpt would fit.
+- **Decision:** Pack ranked `CodeChunk` results individually under the same engine token estimator. Include complete chunks first, then use remaining space for a match-centered, line-safe excerpt with an accurate header; preserve retrieval order.
+- **Implementation:** `PromptArchitect` now accepts workspace chunks and incrementally adds complete or clipped sections while checking the entire turn prompt. Chat and voice pass retrieved chunks alongside their existing formatted context; assistant screen context remains a text block.
+- **Validation:** Added a regression showing a matched source line is retained in a partial workspace excerpt while the full chunk exceeds the token budget. Full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

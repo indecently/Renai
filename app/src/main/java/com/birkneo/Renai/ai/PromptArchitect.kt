@@ -2,6 +2,8 @@ package com.birkneo.Renai.ai
 
 import com.birkneo.Renai.data.entity.ChatSession
 import com.birkneo.Renai.data.ChatMessage
+import com.birkneo.Renai.data.workspace.CodeChunk
+import com.birkneo.Renai.data.workspace.WorkspaceRagPipeline
 
 object PromptArchitect {
 
@@ -102,12 +104,15 @@ object PromptArchitect {
         voiceCallMode: Boolean = false,
         isReasoningMode: Boolean? = null,
         maxTokens: Int = Int.MAX_VALUE,
-        estimateTokens: ((String) -> Int)? = null
+        estimateTokens: ((String) -> Int)? = null,
+        extendedWorkspaceChunks: List<CodeChunk>? = null
     ): String {
+        val codeChunks = extendedWorkspaceChunks?.takeIf { it.isNotEmpty() }
+        val fullWorkspaceContext = codeChunks?.let(::formatWorkspaceChunks) ?: extendedWorkspaceContext
         val hasContext = voiceCallMode ||
             relevantLtmFragments.isNotEmpty() ||
             episodicRecallFragments.isNotEmpty() ||
-            extendedWorkspaceContext.isNotBlank() ||
+            fullWorkspaceContext.isNotBlank() ||
             webObservation.isNotBlank()
 
         if (!hasContext && isReasoningMode == null) {
@@ -128,8 +133,8 @@ object PromptArchitect {
                 }
                 append("\n")
             }
-            if (extendedWorkspaceContext.isNotBlank()) {
-                append(extendedWorkspaceContext.trim()).append("\n\n")
+            if (fullWorkspaceContext.isNotBlank()) {
+                append(fullWorkspaceContext.trim()).append("\n\n")
             }
             if (webObservation.isNotBlank()) {
                 append("[WEB OBSERVATION]\n")
@@ -176,7 +181,56 @@ object PromptArchitect {
             )
             accept(candidate) { selectedWeb = webObservation }
         }
-        if (extendedWorkspaceContext.isNotBlank()) {
+        if (codeChunks != null) {
+            val selectedSections = mutableListOf<String>()
+            for (chunk in codeChunks) {
+                val fullSection = chunk.toPromptSection()
+                val completeCandidateSections = selectedSections + fullSection
+                val completeWorkspaceContext = formatWorkspaceSections(completeCandidateSections)
+                val completeCandidate = renderBudgetedTurnPrompt(
+                    userInput, selectedLtm, selectedEpisodes, completeWorkspaceContext, selectedWeb,
+                    voiceCallMode, isReasoningMode
+                )
+                if (tokenEstimator(completeCandidate).coerceAtLeast(0) <= maxTokens) {
+                    selectedSections += fullSection
+                    selectedWorkspace = completeWorkspaceContext
+                    selectedPrompt = completeCandidate
+                    continue
+                }
+
+                var low = 1
+                var high = (fullSection.length - 1).coerceAtLeast(0)
+                var bestSection: String? = null
+                var bestWorkspaceContext: String? = null
+                var bestPrompt: String? = null
+                while (low <= high) {
+                    val maxSectionChars = low + (high - low) / 2
+                    val excerpt = chunk.toPromptSection(maxSectionChars)
+                    if (excerpt.isEmpty()) {
+                        low = maxSectionChars + 1
+                        continue
+                    }
+                    val candidateWorkspaceContext = formatWorkspaceSections(selectedSections + excerpt)
+                    val candidate = renderBudgetedTurnPrompt(
+                        userInput, selectedLtm, selectedEpisodes, candidateWorkspaceContext, selectedWeb,
+                        voiceCallMode, isReasoningMode
+                    )
+                    if (tokenEstimator(candidate).coerceAtLeast(0) <= maxTokens) {
+                        bestSection = excerpt
+                        bestWorkspaceContext = candidateWorkspaceContext
+                        bestPrompt = candidate
+                        low = maxSectionChars + 1
+                    } else {
+                        high = maxSectionChars - 1
+                    }
+                }
+                if (bestSection != null && bestWorkspaceContext != null && bestPrompt != null) {
+                    selectedSections += bestSection
+                    selectedWorkspace = bestWorkspaceContext
+                    selectedPrompt = bestPrompt
+                }
+            }
+        } else if (extendedWorkspaceContext.isNotBlank()) {
             val candidate = renderBudgetedTurnPrompt(
                 userInput, selectedLtm, selectedEpisodes, extendedWorkspaceContext, selectedWeb,
                 voiceCallMode, isReasoningMode
@@ -217,4 +271,15 @@ object PromptArchitect {
         voiceCallMode = voiceCallMode,
         isReasoningMode = isReasoningMode
     )
+
+    private fun formatWorkspaceChunks(chunks: List<CodeChunk>): String =
+        formatWorkspaceSections(chunks.map { it.toPromptSection() })
+
+    private fun formatWorkspaceSections(sections: List<String>): String {
+        if (sections.isEmpty()) return ""
+        return buildString {
+            append(WorkspaceRagPipeline.EXTENDED_CONTEXT_HEADING)
+            sections.forEach { section -> append(section).append("\n") }
+        }.trimEnd()
+    }
 }

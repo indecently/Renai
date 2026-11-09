@@ -1,5 +1,6 @@
 package com.birkneo.Renai.ai
 
+import com.birkneo.Renai.data.workspace.CodeChunk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -55,5 +56,41 @@ class PromptArchitectBudgetTest {
         )
 
         assertEquals(expected, actual)
+    }
+
+    @Test
+    fun workspaceRagUsesRemainingTokenRoomForAMatchCenteredPartialChunk() {
+        val userInput = "Where is request validation implemented?"
+        val chunk = CodeChunk(
+            filePath = "src/RequestValidator.kt",
+            startLine = 1,
+            endLine = 100,
+            content = (1..100).joinToString("\n") { line ->
+                if (line == 84) "fun validateRequestPayload(payload: Request) = validate(payload)"
+                else "val unrelatedValue$line = $line"
+            },
+            headerHint = "class RequestValidator",
+            matchStartLine = 84,
+            matchEndLine = 84
+        )
+        val basePrompt = PromptArchitect.constructUserTurnPrompt(
+            userInput = userInput,
+            isReasoningMode = false
+        )
+        val tokenBudget = basePrompt.length + 350
+
+        val prompt = PromptArchitect.constructUserTurnPrompt(
+            userInput = userInput,
+            isReasoningMode = false,
+            maxTokens = tokenBudget,
+            estimateTokens = String::length,
+            extendedWorkspaceChunks = listOf(chunk)
+        )
+
+        assertTrue(prompt.length <= tokenBudget)
+        assertTrue(prompt.contains("[USER MESSAGE]\n$userInput"))
+        assertTrue(prompt.contains("validateRequestPayload"))
+        assertTrue(prompt.contains("earlier source lines omitted"))
+        assertFalse(prompt.contains("unrelatedValue1 ="))
     }
 }

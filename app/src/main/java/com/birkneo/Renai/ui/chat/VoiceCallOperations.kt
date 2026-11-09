@@ -248,16 +248,20 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                 val workspaceFiles = _activeProjectFiles.value
                 val shouldAttachWorkspaceContext = isWorkspaceOn && workspaceFiles.isNotEmpty() &&
                     WorkspaceContextQueryPolicy.shouldRetrieve(cleanUserText, workspaceFiles.map { it.path })
+                var matchedWorkspaceChunks: List<com.birkneo.Renai.data.workspace.CodeChunk> = emptyList()
                 val extendedWorkspaceContext = if (shouldAttachWorkspaceContext) {
                     val ragPipeline = GemmaContainer.getWorkspaceRagPipeline(getApplication())
-                    val matched = ragPipeline.retrieveExtendedContext(
+                    matchedWorkspaceChunks = ragPipeline.retrieveExtendedContext(
                         query = cleanUserText,
                         files = workspaceFiles,
                         topK = retrievalBudget.workspaceTopK,
                         enableParentExpansion = true,
                         maxParentSpanLines = retrievalBudget.workspaceParentSpanLines
                     )
-                    ragPipeline.formatExtendedContext(matched, maxChars = retrievalBudget.voiceWorkspaceMaxChars)
+                    ragPipeline.formatExtendedContext(
+                        matchedWorkspaceChunks,
+                        maxChars = retrievalBudget.voiceWorkspaceMaxChars
+                    )
                 } else ""
 
                 val ragElapsedMs = System.currentTimeMillis() - ragStartMs
@@ -291,6 +295,7 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                                 precalculatedRagFragments = relevantLtmFragments,
                                 precalculatedEpisodicFragments = relevantEpisodicFragments,
                                 precalculatedWorkspaceContext = extendedWorkspaceContext,
+                                precalculatedWorkspaceChunks = matchedWorkspaceChunks,
                                 voiceCallMode = true
                             )
 

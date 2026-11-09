@@ -92,6 +92,8 @@ class WorkspaceRagPipeline(
 ) {
 
     companion object {
+        const val EXTENDED_CONTEXT_HEADING =
+            "EXTENDED WORKSPACE CONTEXT (Hybrid FTS5 + Small-to-Big Semantic RAG):\n"
         private const val RRF_K = 60.0
         private const val SPARSE_WEIGHT = 1.15
         private const val DENSE_WEIGHT = 1.0
@@ -804,7 +806,7 @@ class WorkspaceRagPipeline(
 
     fun formatExtendedContext(chunks: List<CodeChunk>, maxChars: Int = 2200): String {
         if (chunks.isEmpty() || maxChars <= 0) return ""
-        val heading = "EXTENDED WORKSPACE CONTEXT (Hybrid FTS5 + Small-to-Big Semantic RAG):\n"
+        val heading = EXTENDED_CONTEXT_HEADING
         if (heading.length > maxChars) return ""
         val sb = StringBuilder(heading)
         for (chunk in chunks) {

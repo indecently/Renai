@@ -28,6 +28,7 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     precalculatedRagFragments: List<String>? = null,
     precalculatedEpisodicFragments: List<String>? = null,
     precalculatedWorkspaceContext: String = "",
+    precalculatedWorkspaceChunks: List<com.birkneo.Renai.data.workspace.CodeChunk>? = null,
     voiceCallMode: Boolean = false
 ): String {
     val temp = settingsManager.temperature.first()
@@ -112,6 +113,7 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
         relevantLtmFragments = relevantLtmFragments,
         episodicRecallFragments = episodicFragments,
         extendedWorkspaceContext = precalculatedWorkspaceContext,
+        extendedWorkspaceChunks = precalculatedWorkspaceChunks,
         voiceCallMode = voiceCallMode,
         isReasoningMode = activeTurnReasoningMode,
         maxTokens = maxTokens,
@@ -311,16 +313,17 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
             val workspaceFiles = _activeProjectFiles.value
             val shouldAttachWorkspaceContext = isWorkspaceOn && workspaceFiles.isNotEmpty() &&
                 WorkspaceContextQueryPolicy.shouldRetrieve(turnText, workspaceFiles.map { it.path })
+            var matchedWorkspaceChunks: List<com.birkneo.Renai.data.workspace.CodeChunk> = emptyList()
             val extendedWorkspaceContext = if (shouldAttachWorkspaceContext) {
                 val ragPipeline = com.birkneo.Renai.di.GemmaContainer.getWorkspaceRagPipeline(getApplication())
-                val matchedChunks = ragPipeline.retrieveExtendedContext(
+                matchedWorkspaceChunks = ragPipeline.retrieveExtendedContext(
                     query = turnText,
                     files = workspaceFiles,
                     topK = retrievalBudget.workspaceTopK,
                     enableParentExpansion = true,
                     maxParentSpanLines = retrievalBudget.workspaceParentSpanLines
                 )
-                ragPipeline.formatExtendedContext(matchedChunks, maxChars = retrievalBudget.workspaceMaxChars)
+                ragPipeline.formatExtendedContext(matchedWorkspaceChunks, maxChars = retrievalBudget.workspaceMaxChars)
             } else ""
 
             // CRITICAL: Synchronize with background LTM tasks using the engine-level loadMutex.
@@ -342,7 +345,8 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                                 excludeMsgId = currentMsgId,
                                 precalculatedRagFragments = relevantLtmFragments,
                                 precalculatedEpisodicFragments = relevantEpisodicFragments,
-                                precalculatedWorkspaceContext = extendedWorkspaceContext
+                                precalculatedWorkspaceContext = extendedWorkspaceContext,
+                                precalculatedWorkspaceChunks = matchedWorkspaceChunks
                             )
                             val session = repository.getSessionById(sessionId)
                             
