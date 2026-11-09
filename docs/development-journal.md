@@ -13,7 +13,7 @@
 - **Finding:** Voice turns ranked only the session's legacy memory text, while text chat ranked active, reconciled `LtmFactEntity` rows and recorded fact access for memory lifecycle tracking.
 - **Decision:** Bring voice retrieval onto the same active-fact path, preserving legacy text retrieval as a fallback for sessions without fact rows.
 - **Implementation:** Voice turns now load active facts, rank them against the utterance using the current context allowance, record the selected fact accesses, and format them through the existing tagged-line representation.
-- **Validation:** `testDebugUnitTest assembleDebug` passed, including the full JVM unit suite and debug APK packaging.
+- **Validation:** `testDebugUnitTest assembleDebug` passed, including the full JVM unit suite and debug APK packaging. `adb devices -l` found no connected device, so voice behavior was not device-tested.
 - **Experiments / unsuccessful attempts:** None.
 
 ## 2026-11-09 — Trustworthy truncated workspace excerpts
