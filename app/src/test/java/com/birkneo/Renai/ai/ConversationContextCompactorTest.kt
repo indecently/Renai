@@ -10,6 +10,17 @@ import org.junit.Test
 class ConversationContextCompactorTest {
 
     @Test
+    fun digestBudgetScalesWithTheActiveContextAndStaysBounded() {
+        assertEquals(800, ConversationContextCompactor.digestCharacterBudget(2_048))
+        assertEquals(1_000, ConversationContextCompactor.digestCharacterBudget(3_072))
+        assertEquals(1_400, ConversationContextCompactor.digestCharacterBudget(4_096))
+        assertEquals(1_600, ConversationContextCompactor.digestCharacterBudget(16_384))
+        assertTrue(ConversationContextCompactor.digestGenerationTokenBudget(4_096) >
+            ConversationContextCompactor.digestGenerationTokenBudget(2_048))
+        assertTrue(ConversationContextCompactor.digestGenerationTokenBudget(16_384) <= 512)
+    }
+
+    @Test
     fun compactsOldMessagesInOrderAndKeepsRecentWindowUntouched() {
         val messages = (1L..40L).map { index ->
             ChatMessage(
@@ -121,6 +132,18 @@ class ConversationContextCompactorTest {
         assertTrue(prompt.contains(prior))
         assertTrue(prompt.contains("Keep the design stable."))
         assertTrue(prompt.contains("Do not invent facts"))
+    }
+
+    @Test
+    fun promptRequestsTheContextSpecificDigestLength() {
+        val prompt = ConversationContextCompactor.buildPrompt(
+            previousDigest = "Earlier decisions",
+            messages = emptyList(),
+            maxDigestChars = 1_400
+        )
+
+        assertTrue(prompt.contains("keep the result under 1400 characters"))
+        assertTrue(prompt.contains("Earlier decisions"))
     }
 
     @Test

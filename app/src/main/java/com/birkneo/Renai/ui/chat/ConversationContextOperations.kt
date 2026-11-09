@@ -24,10 +24,24 @@ internal fun ChatViewModel.compactConversationContext(sessionId: String) {
 
         _isCompressingContext.value = true
         try {
-            val prompt = ConversationContextCompactor.buildPrompt(digest.text, messages)
-            val compacted = gemmaInference.summarizeConversationContext(prompt) ?: return@launch
+            val digestCharacterBudget = ConversationContextCompactor.digestCharacterBudget(gemmaInference.currentMaxTokens)
+            val prompt = ConversationContextCompactor.buildPrompt(
+                previousDigest = digest.text,
+                messages = messages,
+                maxDigestChars = digestCharacterBudget
+            )
+            val compacted = gemmaInference.summarizeConversationContext(
+                prompt = prompt,
+                maxOutputTokens = ConversationContextCompactor.digestGenerationTokenBudget(gemmaInference.currentMaxTokens),
+                maxCharacters = digestCharacterBudget
+            ) ?: return@launch
             val lastCompactedMessage = messages.lastOrNull() ?: return@launch
-            repository.saveConversationDigest(sessionId, compacted, lastCompactedMessage)
+            repository.saveConversationDigest(
+                sessionId = sessionId,
+                text = compacted,
+                throughMessage = lastCompactedMessage,
+                maxCharacters = digestCharacterBudget
+            )
             android.util.Log.i(
                 "ConversationContext",
                 "Updated continuity digest for session=$sessionId through=${lastCompactedMessage.timestamp}/${lastCompactedMessage.id}"

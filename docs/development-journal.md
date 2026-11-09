@@ -503,3 +503,11 @@
 - **Implementation:** Session appearance updates now persist on I/O, serialize per image/background field, report failures through existing snackbar styling, and clean replaced/deleted media only when no stored message or session still refers to it. Wallpaper replacement stages and fsyncs a temporary file before atomic promotion; failure preserves the prior wallpaper.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. Added successful and failed atomic replacement tests plus orphan-reference cleanup coverage. No Android device was attached for gallery permission-expiry verification.
 - **Experiments / unsuccessful attempts:** The first compile exposed missing coroutine `launch` imports in the two snackbar call sites; imports were added and the build passed on rerun.
+
+## 2026-11-09 — Scale continuity notes with model context
+
+- **Finding:** The rolling conversation continuity note had a fixed 1,000-character persistence limit and a fixed 384-token generation cap, even when the active local model had a larger effective context window.
+- **Decision:** Scale the digest budget from the active engine's `currentMaxTokens`, while keeping smaller-context models conservative and enforcing a 1,600-character / 512-token ceiling. This extends non-RAG transcript continuity without changing the custom RAG subsystem.
+- **Implementation:** The compactor now selects 800, 1,000, 1,400, or 1,600 characters at 2K, 3K, 4K, or 8K+ context tiers. Its prompt, background generation limit, output truncation, and Room persistence use the same per-run budget.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Added coverage for tier selection, token-budget bounds, and context-specific prompt limits. No Android device was attached for long-session runtime verification.
+- **Experiments / unsuccessful attempts:** None.

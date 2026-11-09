@@ -300,10 +300,15 @@ class ChatRepository(private val chatDao: ChatDao) {
         ).map { it.toDomain() }
     }
 
-    suspend fun saveConversationDigest(sessionId: String, text: String, throughMessage: ChatMessage) {
+    suspend fun saveConversationDigest(
+        sessionId: String,
+        text: String,
+        throughMessage: ChatMessage,
+        maxCharacters: Int = ConversationContextCompactor.MAX_DIGEST_CHARS
+    ) {
         val session = chatDao.getSessionById(sessionId) ?: return
         val digest = ConversationContextDigest(
-            text = text.take(ConversationContextCompactor.MAX_DIGEST_CHARS),
+            text = text.take(maxCharacters.coerceIn(1, ConversationContextCompactor.MAX_DIGEST_CHARS)),
             throughTimestamp = throughMessage.timestamp,
             throughMessageId = throughMessage.id
         )

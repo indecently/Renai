@@ -721,14 +721,23 @@ class GemmaInference(private val context: Context) {
     }
 
     /** Produces a concise transcript continuity note without using or changing the RAG pipeline. */
-    suspend fun summarizeConversationContext(prompt: String): String? = withContext(backgroundTaskDispatcher) {
+    suspend fun summarizeConversationContext(
+        prompt: String,
+        maxOutputTokens: Int = 384,
+        maxCharacters: Int = ConversationContextCompactor.MAX_DIGEST_CHARS
+    ): String? = withContext(backgroundTaskDispatcher) {
         loadMutex.withLock {
             val result = StringBuilder()
             if (activeEngineType == EngineType.GGUF) {
                 val flow = ggufInference.statelessGenerate(
                     StatelessGenerationRequest(
                         prompt = prompt,
-                        samplingParams = SamplingParams(temperature = 0.1, topK = 1, topP = 1.0, maxTokens = 384)
+                        samplingParams = SamplingParams(
+                            temperature = 0.1,
+                            topK = 1,
+                            topP = 1.0,
+                            maxTokens = maxOutputTokens.coerceIn(64, 512)
+                        )
                     )
                 ) ?: return@withLock null
                 flow.collect { result.append(it) }
@@ -754,7 +763,7 @@ class GemmaInference(private val context: Context) {
                 .replace(Regex("(?is)<think>.*?</think>"), "")
                 .replace(Regex("""(?is)<\|.*?\|>"""), "")
                 .trim()
-                .take(1_200)
+                .take(maxCharacters.coerceIn(1, ConversationContextCompactor.MAX_DIGEST_CHARS))
                 .ifBlank { null }
         }
     }

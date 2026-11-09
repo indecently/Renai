@@ -15,7 +15,7 @@ object ConversationContextCompactor {
     const val COMPACTION_BATCH_SIZE = 12
     const val MIN_MESSAGES_TO_COMPACT = 8
     const val MAX_MESSAGE_CHARS = 500
-    const val MAX_DIGEST_CHARS = 1_000
+    const val MAX_DIGEST_CHARS = 1_600
     private const val MESSAGE_OMISSION_MARKER = "\n[middle omitted]\n"
 
     private val messageOrder = compareBy<ChatMessage>({ it.timestamp }, { it.id })
@@ -38,7 +38,22 @@ object ConversationContextCompactor {
             .toList()
     }
 
-    fun buildPrompt(previousDigest: String, messages: List<ChatMessage>): String {
+    fun digestCharacterBudget(contextLimit: Int): Int = when {
+        contextLimit >= 8_192 -> MAX_DIGEST_CHARS
+        contextLimit >= 4_096 -> 1_400
+        contextLimit >= 3_072 -> 1_000
+        else -> 800
+    }
+
+    fun digestGenerationTokenBudget(contextLimit: Int): Int =
+        (digestCharacterBudget(contextLimit) / 4 + 32).coerceAtMost(512)
+
+    fun buildPrompt(
+        previousDigest: String,
+        messages: List<ChatMessage>,
+        maxDigestChars: Int = MAX_DIGEST_CHARS
+    ): String {
+        val digestBudget = maxDigestChars.coerceIn(1, MAX_DIGEST_CHARS)
         val transcript = messages.joinToString("\n") { message ->
             val attachmentMarkers = buildList {
                 if (message.imageUri != null) add("[image attached]")
@@ -49,11 +64,11 @@ object ConversationContextCompactor {
                 .joinToString(" ")
             "${message.role}: $content"
         }.take(6_400)
-        val prior = previousDigest.trim().take(MAX_DIGEST_CHARS)
+        val prior = previousDigest.trim().take(digestBudget)
         return buildString {
             appendLine("Create a compact continuity note for this ongoing conversation.")
             appendLine("Preserve concrete project names, decisions, preferences, constraints, identifiers, and unresolved tasks that may matter later.")
-            appendLine("Do not invent facts. Merge the prior note with the new transcript, remove repetition, and keep the result under 800 characters.")
+            appendLine("Do not invent facts. Merge the prior note with the new transcript, remove repetition, and keep the result under $digestBudget characters.")
             if (prior.isNotBlank()) {
                 appendLine("PRIOR CONTINUITY NOTE:")
                 appendLine(prior)
