@@ -7,6 +7,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -22,9 +23,12 @@ import java.io.FileOutputStream
 
 class AudioRecorder(private val context: Context) {
 
+    private val recordingLock = Any()
     private var audioRecord: AudioRecord? = null
     private var recordingJob: Job? = null
-    // TIE TO LIFECYCLE: Using a managed SupervisorJob to allow clean cleanup
+    private var recordingOutputFile: File? = null
+    private val finalizingJobs = mutableMapOf<File, Job>()
+    // The app singleton owns this I/O scope; each recording is stopped explicitly by its owner.
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private val _amplitude = MutableStateFlow(0f)
@@ -37,128 +41,149 @@ class AudioRecorder(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun start(outputFile: File): Boolean {
-        stop()
+        return synchronized(recordingLock) {
+            stopLocked(expectedOutputFile = null)
+            if (bufferSize <= 0) {
+                Log.e(TAG, "AudioRecord does not support the configured format: bufferSize=$bufferSize")
+                return@synchronized false
+            }
 
-        if (bufferSize <= 0) {
-            Log.e(TAG, "AudioRecord does not support the configured format: bufferSize=$bufferSize")
-            return false
-        }
+            val record = try {
+                AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    sampleRate,
+                    channelConfig,
+                    audioFormat,
+                    bufferSize
+                )
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not initialize audio capture", error)
+                return@synchronized false
+            }
 
-        val record = try {
-            AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                sampleRate,
-                channelConfig,
-                audioFormat,
-                bufferSize
-            )
-        } catch (error: Exception) {
-            Log.e(TAG, "Could not initialize audio capture", error)
-            return false
-        }
-
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
-            record.release()
-            Log.e(TAG, "AudioRecord failed to initialize")
-            return false
-        }
-        try {
-            record.startRecording()
-        } catch (error: Exception) {
-            record.release()
-            Log.e(TAG, "Could not start audio capture", error)
-            return false
-        }
-
-        audioRecord = record
-
-        recordingJob = scope.launch {
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
+                record.release()
+                Log.e(TAG, "AudioRecord failed to initialize")
+                return@synchronized false
+            }
             try {
-                FileOutputStream(outputFile).use { fos ->
-                // Write a placeholder header (44 bytes)
-                writeWavHeader(fos, channelConfig, sampleRate, audioFormat, 0)
-                
-                val shortBuffer = ShortArray(bufferSize / 2)
-                var totalAudioLen = 0L
-                
-                try {
-                    while (audioRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                        val read = record.read(shortBuffer, 0, shortBuffer.size)
-                        if (read > 0) {
-                            // Update amplitude (clamped to 0..1)
-                            var sum = 0.0
-                            for (i in 0 until read) {
-                                sum += shortBuffer[i] * shortBuffer[i]
-                            }
-                            val rms = Math.sqrt(sum / read)
-                            _amplitude.value = ((rms.toFloat() / Short.MAX_VALUE) * 2f).coerceIn(0f, 1f)
+                record.startRecording()
+            } catch (error: Exception) {
+                record.release()
+                Log.e(TAG, "Could not start audio capture", error)
+                return@synchronized false
+            }
 
-                            // Convert shorts back to bytes for writing
-                            val byteBuffer = ByteArray(read * 2)
-                            for (i in 0 until read) {
-                                val s = shortBuffer[i].toInt()
-                                byteBuffer[i * 2] = (s and 0xff).toByte()
-                                byteBuffer[i * 2 + 1] = (s shr 8 and 0xff).toByte()
+            audioRecord = record
+            recordingOutputFile = outputFile
+
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    FileOutputStream(outputFile).use { fos ->
+                        // Write a placeholder header (44 bytes).
+                        writeWavHeader(fos, channelConfig, sampleRate, audioFormat, 0)
+
+                        val shortBuffer = ShortArray(bufferSize / 2)
+                        var totalAudioLen = 0L
+
+                        try {
+                            while (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                                val read = record.read(shortBuffer, 0, shortBuffer.size)
+                                if (read > 0) {
+                                    var sum = 0.0
+                                    for (i in 0 until read) {
+                                        sum += shortBuffer[i] * shortBuffer[i]
+                                    }
+                                    val rms = Math.sqrt(sum / read)
+                                    _amplitude.value = ((rms.toFloat() / Short.MAX_VALUE) * 2f).coerceIn(0f, 1f)
+
+                                    val byteBuffer = ByteArray(read * 2)
+                                    for (i in 0 until read) {
+                                        val sample = shortBuffer[i].toInt()
+                                        byteBuffer[i * 2] = (sample and 0xff).toByte()
+                                        byteBuffer[i * 2 + 1] = (sample shr 8 and 0xff).toByte()
+                                    }
+                                    fos.write(byteBuffer, 0, byteBuffer.size)
+                                    totalAudioLen += byteBuffer.size
+                                }
                             }
-                            fos.write(byteBuffer, 0, byteBuffer.size)
-                            totalAudioLen += byteBuffer.size
+                        } finally {
+                            // Finalize the WAV even when cancellation interrupts capture.
+                            withContext(NonCancellable) {
+                                try {
+                                    fos.channel.position(0)
+                                    writeWavHeader(fos, channelConfig, sampleRate, audioFormat, totalAudioLen)
+                                    fos.flush()
+                                } catch (_: Throwable) {}
+                            }
+                        }
+                    }
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    Log.e(TAG, "Could not save recorded audio", error)
+                    synchronized(recordingLock) {
+                        if (audioRecord === record) {
+                            audioRecord = null
+                            recordingJob = null
+                            recordingOutputFile = null
+                            runCatching { record.stop() }
+                            runCatching { record.release() }
                         }
                     }
                 } finally {
-                    // NonCancellable ensures the 44-byte WAV header is guaranteed to be finalized
-                    // even if stop() cancels the recordingJob
-                    withContext(NonCancellable) {
-                        try {
-                            fos.channel.position(0)
-                            writeWavHeader(fos, channelConfig, sampleRate, audioFormat, totalAudioLen)
-                            fos.flush()
-                        } catch (_: Throwable) {}
+                    if (synchronized(recordingLock) { recordingOutputFile == null }) {
+                        _amplitude.value = 0f
                     }
                 }
             }
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                Log.e(TAG, "Could not save recorded audio", error)
-                if (audioRecord === record) {
-                    runCatching { record.stop() }
-                    runCatching { record.release() }
-                    audioRecord = null
-                }
-            } finally {
-                _amplitude.value = 0f
-            }
+            recordingJob = job
+            job.start()
+            true
         }
-        return true
     }
 
     fun stop() {
-        val job = recordingJob
-        try {
-            audioRecord?.stop()
-        } catch (_: Throwable) {}
-        try {
-            audioRecord?.release()
-        } catch (_: Throwable) {}
-        audioRecord = null
-        job?.cancel()
-        recordingJob = null
-        _amplitude.value = 0f
+        synchronized(recordingLock) {
+            stopLocked(expectedOutputFile = null)
+        }
     }
 
     /** Stops capture and waits until the WAV header is finalized before callers read or copy it. */
-    suspend fun stopAndFinalize() {
-        val job = recordingJob
-        try {
-            audioRecord?.stop()
-        } catch (_: Throwable) {}
-        try {
-            audioRecord?.release()
-        } catch (_: Throwable) {}
-        audioRecord = null
-        job?.cancel()
+    suspend fun stopAndFinalize(expectedOutputFile: File? = null) {
+        val job = synchronized(recordingLock) {
+            stopLocked(expectedOutputFile)
+        }
         job?.join()
-        if (recordingJob === job) recordingJob = null
+    }
+
+    private fun stopLocked(expectedOutputFile: File?): Job? {
+        if (expectedOutputFile != null && recordingOutputFile != expectedOutputFile) {
+            return finalizingJobs[expectedOutputFile]
+        }
+
+        val record = audioRecord
+        val job = recordingJob
+        val outputFile = recordingOutputFile
+        audioRecord = null
+        recordingJob = null
+        recordingOutputFile = null
+        if (job != null && outputFile != null) {
+            finalizingJobs[outputFile] = job
+            job.invokeOnCompletion {
+                synchronized(recordingLock) {
+                    if (finalizingJobs[outputFile] === job) finalizingJobs.remove(outputFile)
+                }
+            }
+        }
+        try {
+            record?.stop()
+        } catch (_: Throwable) {}
+        try {
+            record?.release()
+        } catch (_: Throwable) {}
+        job?.cancel()
         _amplitude.value = 0f
+        return job
     }
 
     fun release() {

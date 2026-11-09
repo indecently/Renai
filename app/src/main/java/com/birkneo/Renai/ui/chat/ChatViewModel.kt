@@ -966,7 +966,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun estimateTokens(text: String): Int = gemmaInference.estimateTokens(text)
 
     override fun onCleared() {
-        GemmaContainer.cleanupIncognitoSessions(getApplication())
+        val unfinishedRecording = currentAudioFile
+        currentAudioFile = null
+        GemmaContainer.cleanupChatViewModelResources(getApplication(), unfinishedRecording)
     }
 }
 

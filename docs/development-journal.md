@@ -455,3 +455,11 @@
 - **Implementation:** Added an application-scope cleanup entry point to `GemmaContainer` and routed `ChatViewModel.onCleared()` through it. Failures are logged without exposing session content.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. Repository tests already cover purging volatile messages and durable incognito records.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Stop unfinished voice notes when leaving Chat
+
+- **Finding:** `AudioRecorder` owns an application-level I/O scope, so a recording could keep the microphone open after Chat was disposed or its ViewModel was cleared. Starting a new recording before the old WAV writer finalized could also make the old capture loop observe the new recorder state.
+- **Decision:** Scope stop/finalize operations to the recording's unique file. Discard unfinished captures when leaving Chat or tearing down its ViewModel, and wait for only that file's writer so a newer capture remains untouched.
+- **Implementation:** Added per-recording output identity, a lock around recorder state transitions, finalization-job tracking, unique voice-note filenames, and a local `AudioRecord` state check in the writer loop. Chat disposal, Settings/Voice Call navigation, session close, and ViewModel teardown now stop and remove unfinished captures; normal stop still finalizes audio for sending.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached for microphone lifecycle verification.
+- **Experiments / unsuccessful attempts:** None.

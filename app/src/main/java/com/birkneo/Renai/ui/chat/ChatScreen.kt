@@ -128,6 +128,7 @@ fun ChatScreen(
     DisposableEffect(sessionId) {
         onDispose {
             viewModel.stopSpeaking()
+            viewModel.discardActiveRecording()
         }
     }
 

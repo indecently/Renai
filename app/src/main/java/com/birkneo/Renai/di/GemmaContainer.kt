@@ -1,6 +1,7 @@
 package com.birkneo.Renai.di
 
 import android.content.Context
+import java.io.File
 import com.birkneo.Renai.ai.EmbeddingInference
 import com.birkneo.Renai.ai.GemmaInference
 import com.birkneo.Renai.ai.images.LocalImageGenerator
@@ -44,13 +45,28 @@ object GemmaContainer {
         }
     }
 
-    fun cleanupIncognitoSessions(context: Context) {
+    fun cleanupChatViewModelResources(context: Context, unfinishedRecordingFile: File?) {
         applicationScope.launch {
+            unfinishedRecordingFile?.let { stopAndDeleteTemporaryRecording(context.applicationContext, it) }
             runCatching { getChatRepository(context.applicationContext).deleteIncognitoSessions() }
                 .onFailure { error ->
                     android.util.Log.w("GemmaContainer", "Unable to remove temporary chat sessions", error)
                 }
         }
+    }
+
+    fun discardTemporaryRecording(context: Context, recordingFile: File) {
+        applicationScope.launch {
+            stopAndDeleteTemporaryRecording(context.applicationContext, recordingFile)
+        }
+    }
+
+    private suspend fun stopAndDeleteTemporaryRecording(context: Context, recordingFile: File) {
+        runCatching { getAudioRecorder(context).stopAndFinalize(recordingFile) }
+            .onFailure { error ->
+                android.util.Log.w("GemmaContainer", "Unable to stop temporary audio capture", error)
+            }
+        recordingFile.delete()
     }
 
     fun getGemmaInference(context: Context): GemmaInference {

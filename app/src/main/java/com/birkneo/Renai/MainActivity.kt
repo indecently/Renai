@@ -45,6 +45,7 @@ import com.birkneo.Renai.ui.chat.ChatScreen
 import com.birkneo.Renai.ui.chat.ChatSettingsScreen
 import com.birkneo.Renai.ui.chat.ChatViewModel
 import com.birkneo.Renai.ui.chat.closeSession
+import com.birkneo.Renai.ui.chat.discardActiveRecording
 import com.birkneo.Renai.ui.chat.selectSession
 import com.birkneo.Renai.ui.chat.createNewSession
 import com.birkneo.Renai.ui.chat.endVoiceCall
@@ -350,11 +351,13 @@ fun MainApp(
                                 sessionId = key.sessionId,
                                 onNavigateToSettings = {
                                     if (backStack.last() !is Screen.ChatSettings) {
+                                        viewModel.discardActiveRecording()
                                         backStack.add(Screen.ChatSettings(sessionId = key.sessionId))
                                     }
                                 },
                                 onNavigateToVoiceCall = {
                                     if (backStack.last() !is Screen.VoiceCall) {
+                                        viewModel.discardActiveRecording()
                                         backStack.add(Screen.VoiceCall(sessionId = key.sessionId))
                                     }
                                 },

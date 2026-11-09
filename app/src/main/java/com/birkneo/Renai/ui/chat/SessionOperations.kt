@@ -302,6 +302,7 @@ fun ChatViewModel.updateSessionMemory(sessionId: String, memory: String?) {
 fun ChatViewModel.closeSession(expectedSessionId: String? = null) {
     val sessionId = currentSessionId ?: return
     if (expectedSessionId != null && sessionId != expectedSessionId) return
+    discardActiveRecording()
     clearMessageNavigationForSession(sessionId)
     val closeGeneration = sessionSelectionGeneration.incrementAndGet()
     stopGeneration()
