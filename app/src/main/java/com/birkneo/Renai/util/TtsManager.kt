@@ -184,12 +184,13 @@ class TtsManager(
                 modelFile != null &&
                 modelManager.isTierDownloaded(tier)
 
-            if (canUseNeural && modelFile != null) {
+            if (canUseNeural) {
+                val neuralModelFile = requireNotNull(modelFile)
                 _activeEngineLabel.value = "${tier.displayName} • ${primaryVoice.displayName}"
                 val spokeNaturally = speakWithNeuralEngine(
                     rawText = text,
                     tier = tier,
-                    modelFile = modelFile,
+                    modelFile = neuralModelFile,
                     primaryVoice = primaryVoice,
                     secondaryVoice = secondaryVoice,
                     blendRatio = blendRatio,
@@ -264,36 +265,20 @@ class TtsManager(
             }
 
             // Consumer: streams 24,000 Hz float32 PCM to AudioTrack in sub-chunks for smooth RMS telemetry
-            val sampleRate = KokoroOnnxEngine.SAMPLE_RATE_HZ
-            val minBufBytes = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_FLOAT
-            ).coerceAtLeast(sampleRate * 4 / 5)
-
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(minBufBytes)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-
-            activeAudioTrack = track
-            track.play()
-
-            val frameSliceSize = 1200 // 50ms slices at 24kHz for 20 FPS amplitude telemetry
+            var track: AudioTrack? = null
             try {
+                val sampleRate = KokoroOnnxEngine.SAMPLE_RATE_HZ
+                val minBufBytes = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_FLOAT
+                ).coerceAtLeast(sampleRate * 4 / 5)
+                val playbackTrack = createStreamingAudioTrack(sampleRate, minBufBytes)
+                track = playbackTrack
+                activeAudioTrack = playbackTrack
+                playbackTrack.play()
+
+                val frameSliceSize = 1200 // 50ms slices at 24kHz for 20 FPS amplitude telemetry
                 for (pcmChunk in pcmChannel) {
                     var offset = 0
                     while (offset < pcmChunk.size && kotlinx.coroutines.currentCoroutineContext().isActive) {
@@ -307,7 +292,7 @@ class TtsManager(
                         val rms = sqrt(sumSq / count.toFloat()).coerceIn(0f, 1f)
                         _speechAmplitude.value = (rms * 3.2f).coerceIn(0f, 1f)
 
-                        val written = track.write(pcmChunk, offset, count, AudioTrack.WRITE_BLOCKING)
+                        val written = playbackTrack.write(pcmChunk, offset, count, AudioTrack.WRITE_BLOCKING)
                         if (written < 0) break
                         offset += count
                     }
@@ -315,13 +300,8 @@ class TtsManager(
             } finally {
                 producerJob.cancel()
                 _speechAmplitude.value = 0f
-                runCatching {
-                    track.stop()
-                    track.release()
-                }
-                if (activeAudioTrack === track) {
-                    activeAudioTrack = null
-                }
+                _isSpeaking.value = false
+                releaseAudioTrack(track)
             }
 
             _isSpeaking.value = false
@@ -333,6 +313,7 @@ class TtsManager(
             throw ce
         } catch (_: Exception) {
             _isSynthesizing.value = false
+            _isSpeaking.value = false
             _speechAmplitude.value = 0f
             return false
         }
@@ -478,36 +459,20 @@ class TtsManager(
                     }
                 }
 
-                val sampleRate = KokoroOnnxEngine.SAMPLE_RATE_HZ
-                val minBufBytes = AudioTrack.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_FLOAT
-                ).coerceAtLeast(sampleRate * 4 / 5)
-
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                            .setSampleRate(sampleRate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(minBufBytes)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
-
-                activeAudioTrack = track
-                track.play()
-
-                val frameSliceSize = 1200 // 50ms slices at 24kHz
+                var track: AudioTrack? = null
                 try {
+                    val sampleRate = KokoroOnnxEngine.SAMPLE_RATE_HZ
+                    val minBufBytes = AudioTrack.getMinBufferSize(
+                        sampleRate,
+                        AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_FLOAT
+                    ).coerceAtLeast(sampleRate * 4 / 5)
+                    val playbackTrack = createStreamingAudioTrack(sampleRate, minBufBytes)
+                    track = playbackTrack
+                    activeAudioTrack = playbackTrack
+                    playbackTrack.play()
+
+                    val frameSliceSize = 1200 // 50ms slices at 24kHz
                     for (pcmChunk in pcmChannel) {
                         var offset = 0
                         while (offset < pcmChunk.size && kotlinx.coroutines.currentCoroutineContext().isActive) {
@@ -520,7 +485,7 @@ class TtsManager(
                             val rms = sqrt(sumSq / count.toFloat()).coerceIn(0f, 1f)
                             _speechAmplitude.value = (rms * 3.2f).coerceIn(0f, 1f)
 
-                            val written = track.write(pcmChunk, offset, count, AudioTrack.WRITE_BLOCKING)
+                            val written = playbackTrack.write(pcmChunk, offset, count, AudioTrack.WRITE_BLOCKING)
                             if (written < 0) break
                             offset += count
                         }
@@ -529,13 +494,7 @@ class TtsManager(
                     producerJob.cancel()
                     _speechAmplitude.value = 0f
                     _isSpeaking.value = false
-                    runCatching {
-                        track.stop()
-                        track.release()
-                    }
-                    if (activeAudioTrack === track) {
-                        activeAudioTrack = null
-                    }
+                    releaseAudioTrack(track)
                     val cb = onStreamingCompleteCallback
                     onStreamingCompleteCallback = null
                     cb?.invoke()
@@ -583,6 +542,32 @@ class TtsManager(
 
     fun finishStreamingTurn() {
         streamingClauseChannel?.close()
+    }
+
+    private fun createStreamingAudioTrack(sampleRate: Int, bufferSizeBytes: Int): AudioTrack =
+        AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(bufferSizeBytes)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+
+    private fun releaseAudioTrack(track: AudioTrack?) {
+        if (track == null) return
+        runCatching { track.stop() }
+        runCatching { track.release() }
+        if (activeAudioTrack === track) activeAudioTrack = null
     }
 
     fun stop() {

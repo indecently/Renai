@@ -479,3 +479,11 @@
 - **Implementation:** Added duplicate-download protection, per-model job cleanup, an accessible cancel control, and an OkHttp call cancellation hook. The existing ETag-validated partial download remains available for resume.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached for live network cancellation and visual verification.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Release neural TTS resources after startup failures
+
+- **Finding:** Neural speech launched a producer before initializing `AudioTrack`, but cleanup began only after successful track startup. Audio device initialization or `play()` failures could leave synthesis running and skip track release; the ordinary neural fallback also left the speaking state set on some exceptions.
+- **Decision:** Put all audio-track setup and playback under one cleanup boundary for both regular and streaming speech, cancel the associated producer on every exit, and always reset playback state after failure.
+- **Implementation:** Centralized streaming `AudioTrack` creation/release, moved initialization inside `try/finally`, and reset speaking/synthesis state on the system fallback path.
+- **Validation:** `testDebugUnitTest assembleDebug` passed with no Kotlin warnings. No Android device was attached to exercise audio hardware failure or playback interruption at runtime.
+- **Experiments / unsuccessful attempts:** None.
