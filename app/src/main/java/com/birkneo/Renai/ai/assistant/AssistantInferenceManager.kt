@@ -4,6 +4,7 @@ import android.app.assist.AssistContent
 import android.app.assist.AssistStructure
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import com.birkneo.Renai.ai.ConversationBudgetPolicy
 import com.birkneo.Renai.ai.ConversationHistoryWindow
 import com.birkneo.Renai.ai.ContextualRetrievalQuery
@@ -25,6 +26,7 @@ import com.birkneo.Renai.data.repository.ChatRepository
 import com.birkneo.Renai.data.web.WebBrowsingManager
 import com.birkneo.Renai.settings.SettingsManager
 import com.birkneo.Renai.util.TtsManager
+import com.birkneo.Renai.util.MediaPersistenceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +43,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Immutable UI state snapshot for the system-wide Digital Assistant Overlay and in-app Assistant Sheet.
@@ -104,6 +107,7 @@ class AssistantInferenceManager(
     private var voiceObserverJob: Job? = null
     private var lastSeededSessionId: String? = null
     private var lastSeededSystemPrompt: String? = null
+    private val screenshotCaptureGeneration = AtomicLong(0)
 
     init {
         appScope.launch {
@@ -123,6 +127,23 @@ class AssistantInferenceManager(
         appScope.launch {
             ttsManager.isSpeaking.collect { speaking ->
                 _uiState.update { it.copy(isSpeaking = speaking) }
+            }
+        }
+        appScope.launch(Dispatchers.IO) {
+            val referencedPaths = try {
+                repository.getReferencedMediaPaths()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("AssistantInference", "Unable to inspect old screenshot references", error)
+                return@launch
+            }
+            val removed = AssistantScreenshotStorage.cleanupUnreferencedLegacyScreenshots(
+                File(appContext.filesDir, "media"),
+                referencedPaths
+            )
+            if (removed > 0) {
+                android.util.Log.i("AssistantInference", "Removed $removed unreferenced legacy assistant screenshots")
             }
         }
     }
@@ -206,6 +227,7 @@ class AssistantInferenceManager(
     fun startNewOverlaySession() {
         stopGeneration()
         ttsManager.stop()
+        clearScreenContext()
         lastSeededSessionId = null
         lastSeededSystemPrompt = null
         onOverlayShown(forceNewSession = true)
@@ -228,6 +250,8 @@ class AssistantInferenceManager(
     }
 
     fun clearScreenContext() {
+        screenshotCaptureGeneration.incrementAndGet()
+        val previousScreenshot = _uiState.value.capturedScreenshotPath
         _uiState.update {
             it.copy(
                 screenAppPackage = null,
@@ -237,6 +261,9 @@ class AssistantInferenceManager(
                 attachScreenContext = false,
                 attachScreenshot = false
             )
+        }
+        previousScreenshot?.let { path ->
+            appScope.launch(Dispatchers.IO) { deleteScreenshotIfUnreferenced(path) }
         }
     }
 
@@ -273,22 +300,65 @@ class AssistantInferenceManager(
      */
     fun onScreenshotCaptured(bitmap: Bitmap?) {
         if (bitmap == null) return
+        val captureGeneration = screenshotCaptureGeneration.incrementAndGet()
         appScope.launch(Dispatchers.IO) {
-            runCatching {
-                val mediaDir = File(appContext.filesDir, "media").apply {
-                    if (!exists()) mkdirs()
+            var temporaryFile: File? = null
+            var managedPath: String? = null
+            try {
+                val tempFile = File(appContext.cacheDir, "assistant-screen-${UUID.randomUUID()}.jpg")
+                temporaryFile = tempFile
+                FileOutputStream(tempFile).use { output ->
+                    check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)) {
+                        "The screenshot could not be encoded."
+                    }
+                    output.fd.sync()
                 }
-                val outFile = File(mediaDir, "assistant_screen_${System.currentTimeMillis()}.jpg")
-                FileOutputStream(outFile).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                val savedPath = MediaPersistenceManager.persistMedia(
+                    appContext,
+                    Uri.fromFile(tempFile).toString()
+                ) ?: error("The screenshot could not be saved.")
+                managedPath = savedPath
+                if (captureGeneration != screenshotCaptureGeneration.get()) {
+                    deleteScreenshotIfUnreferenced(savedPath)
+                    return@launch
                 }
+                val previousScreenshot = _uiState.value.capturedScreenshotPath
                 _uiState.update {
                     it.copy(
-                        capturedScreenshotPath = outFile.absolutePath,
-                        attachScreenshot = true
+                        capturedScreenshotPath = savedPath,
+                        attachScreenshot = true,
+                        error = null
                     )
                 }
+                previousScreenshot?.takeIf { it != savedPath }?.let { path ->
+                    deleteScreenshotIfUnreferenced(path)
+                }
+            } catch (cancelled: CancellationException) {
+                managedPath?.let { deleteScreenshotIfUnreferenced(it) }
+                throw cancelled
+            } catch (error: Exception) {
+                managedPath?.let { deleteScreenshotIfUnreferenced(it) }
+                android.util.Log.w("AssistantInference", "Unable to retain captured assistant screenshot", error)
+                _uiState.update {
+                    it.copy(error = error.message ?: "The screenshot could not be saved.")
+                }
+            } finally {
+                temporaryFile?.delete()
             }
+        }
+    }
+
+    private suspend fun deleteScreenshotIfUnreferenced(path: String) {
+        val referencedPaths = try {
+            repository.getReferencedMediaPaths()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("AssistantInference", "Unable to verify screenshot references before cleanup", error)
+            return
+        }
+        if (path !in referencedPaths) {
+            MediaPersistenceManager.deleteMedia(appContext, path)
         }
     }
 

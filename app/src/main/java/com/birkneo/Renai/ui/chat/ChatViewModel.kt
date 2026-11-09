@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.birkneo.Renai.ai.HFModel
 import com.birkneo.Renai.ai.HFModelUIState
+import com.birkneo.Renai.ai.assistant.AssistantScreenshotStorage
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.ai.ModelPersistenceService
 import com.birkneo.Renai.ai.images.LocalImageGenerator
@@ -775,9 +776,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.IO) {
                 repository.deleteIncognitoSessions()
                 try {
+                    val referencedMedia = repository.getReferencedMediaPaths()
                     MediaPersistenceManager.cleanupOrphanedMedia(
                         getApplication(),
-                        repository.getReferencedMediaPaths()
+                        referencedMedia
+                    )
+                    AssistantScreenshotStorage.cleanupUnreferencedLegacyScreenshots(
+                        File(getApplication<Application>().filesDir, "media"),
+                        referencedMedia
                     )
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error

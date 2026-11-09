@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Manage system-assistant screenshot storage
+
+- **Finding:** System-assistant screenshots used a filename outside the managed-media naming policy. Deleting a chat could not remove those files, and replacing/clearing an unused capture could leave more private screenshots in app storage. Starting a new assistant conversation also retained the prior foreground screen context.
+- **Decision:** Put new screenshots through the existing managed-media persistence path and retain them only while a chat message references them. Remove unreferenced legacy screenshot files during assistant initialization, and clear captured screen context when starting a fresh assistant conversation.
+- **Implementation:** Screenshot capture now encodes to a temporary cache file, atomically copies into managed media, handles overlapping captures with a generation counter, and cleans a previous capture only after checking persisted and incognito message references. Capture failures are surfaced in the assistant state. Fresh overlay sessions clear app/text/URL/screenshot context while preserving screenshots still referenced by prior messages.
+- **Validation:** Added filesystem tests proving cleanup keeps referenced screenshots and unrelated files. `testDebugUnitTest` and `assembleDebug` passed. No Android device was available to exercise the system screenshot callback.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Accept shared documents in chat
 
 - **Finding:** Users could share text, images, and WAV audio into a fresh chat, while the document picker supported local PDF, DOCX, and text extraction. Files shared from another app did not use that existing document path.
