@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Accept shared WAV audio in chat
+
+- **Finding:** Android share targets accepted text and images, while chat already supports app-private audio attachments and local audio-capable model input. WAV recordings shared from another app had no path into that composer flow.
+- **Decision:** Add narrowly supported WAV share targets and route incoming audio through the same bounded media persistence and explicit review-before-send path as images.
+- **Implementation:** Recognized `audio/wav` and `audio/x-wav` shares, preserved optional captions, copied the stream into managed private media, cleaned stale-generation copies, and attached it as the composer’s pending audio. Unsupported audio MIME types remain rejected.
+- **Validation:** Parser tests cover WAV aliases, captions, and rejection of MP3. `testDebugUnitTest assembleDebug` passed. No connected device was available for cross-app share-sheet testing.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Stream Workspace thoughts without rescanning output
 
 - **Finding:** The ReAct loop rebuilt the whole response string for each token and rescanned it for thought tags, making long streamed turns perform repeated work proportional to the accumulated output.

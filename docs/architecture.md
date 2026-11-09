@@ -29,7 +29,7 @@ Conversation menus can export a linked Markdown transcript or a ZIP archive. Arc
 
 `ChatInput` shows Send when the composer has text or a pending image, audio, or text-document attachment. The add menu keeps photo selection and document context as separate actions.
 
-Android's share sheet can send plain text, links, and one image to Renai. An incoming share opens a fresh chat; text is prefilled and an image is copied into bounded app-private attachment storage before it is shown for review. Shares are never sent automatically, and image imports use the same 256 MiB attachment limit as other chat media. Entry intents remain behind the app lock and are deferred while first-run setup is incomplete.
+Android's share sheet can send plain text, links, one image, or WAV audio to Renai. An incoming share opens a fresh chat; text is prefilled and media is copied into bounded app-private attachment storage before it is shown for review. Shares are never sent automatically, and imported media uses the same 256 MiB attachment limit as other chat media. Entry intents remain behind the app lock and are deferred while first-run setup is incomplete.
 
 Chat sends set an in-flight state before asynchronous media copying begins. The composer shows a sending indicator and rejects duplicate send requests until the user message is committed. If persistence fails, the draft and its attachments are restored with a retryable error.
 

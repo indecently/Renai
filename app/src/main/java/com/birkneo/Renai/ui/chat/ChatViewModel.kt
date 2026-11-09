@@ -1040,34 +1040,48 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val generation = externalShareGeneration.incrementAndGet()
         viewModelScope.launch {
             var imagePath = content.imageUri
-            var imageError: String? = null
+            var audioPath = content.audioUri
+            val errors = mutableListOf<String>()
             if (imagePath != null) {
                 val sharedImageUri = imagePath
                 try {
                     imagePath = withContext(Dispatchers.IO) {
                         MediaPersistenceManager.persistMedia(getApplication(), sharedImageUri)
                     }
-                    if (imagePath == null) imageError = "Could not save the shared image. Select it again and retry."
+                    if (imagePath == null) errors += "Could not save the shared image. Select it again and retry."
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
                     imagePath = null
-                    imageError = error.message ?: "Could not save the shared image. Select it again and retry."
+                    errors += error.message ?: "Could not save the shared image. Select it again and retry."
+                }
+            }
+            if (audioPath != null) {
+                val sharedAudioUri = audioPath
+                try {
+                    audioPath = withContext(Dispatchers.IO) {
+                        MediaPersistenceManager.persistMedia(getApplication(), sharedAudioUri)
+                    }
+                    if (audioPath == null) errors += "Could not save the shared audio. Share it again and retry."
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    audioPath = null
+                    errors += error.message ?: "Could not save the shared audio. Share it again and retry."
                 }
             }
 
             if (generation != externalShareGeneration.get()) {
-                imagePath?.let { path ->
-                    if (path.startsWith(getApplication<Application>().filesDir.absolutePath + File.separator)) {
-                        withContext(Dispatchers.IO) { File(path).delete() }
-                    }
+                withContext(Dispatchers.IO) {
+                    imagePath?.let { MediaPersistenceManager.deleteMedia(getApplication(), it) }
+                    audioPath?.let { MediaPersistenceManager.deleteMedia(getApplication(), it) }
                 }
                 return@launch
             }
             _pendingExternalShare.value = PendingExternalShare(
                 targetSessionId = sessionId,
-                content = content.copy(imageUri = imagePath),
-                imageError = imageError
+                content = content.copy(imageUri = imagePath, audioUri = audioPath),
+                errorMessage = errors.takeIf { it.isNotEmpty() }?.joinToString(" ")
             )
         }
     }
@@ -1150,5 +1164,5 @@ data class PendingMessageNavigation(val sessionId: String, val messageId: String
 data class PendingExternalShare(
     val targetSessionId: String,
     val content: ExternalShareContent,
-    val imageError: String? = null
+    val errorMessage: String? = null
 )

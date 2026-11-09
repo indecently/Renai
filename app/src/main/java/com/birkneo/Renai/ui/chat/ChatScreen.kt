@@ -189,10 +189,11 @@ fun ChatScreen(
             ?: return@LaunchedEffect
         val consumed = viewModel.consumePendingExternalShare(sessionId) ?: return@LaunchedEffect
         consumed.content.imageUri?.let(viewModel::setPendingImage)
+        consumed.content.audioUri?.let(viewModel::setPendingAudio)
         consumed.content.text?.let { sharedText ->
             inputText = if (inputText.isBlank()) sharedText else "$inputText\n\n$sharedText"
         }
-        viewModel.showExternalShareError(consumed.imageError)
+        viewModel.showExternalShareError(consumed.errorMessage)
     }
     var awaitingSproutForNextUserMessage by remember { mutableStateOf(false) }
     var sproutedUserMessageId by remember { mutableStateOf<String?>(null) }
