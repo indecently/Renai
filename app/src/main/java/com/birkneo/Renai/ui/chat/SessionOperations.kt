@@ -152,11 +152,9 @@ fun ChatViewModel.duplicateSession(sessionId: String) {
             conversationDigestThroughTimestamp = 0L,
             conversationDigestThroughMessageId = null
         )
-        repository.insertSession(newSession)
-
-        copiedMessages.forEach { message ->
-            repository.insertMessage(newSession.id, message)
-        }
+        // Commit the duplicate transcript in one repository transaction so media cleanup
+        // cannot observe a partially copied chat and delete attachments not inserted yet.
+        repository.insertSessionWithMessages(newSession, copiedMessages)
 
         val copiedDigest = ConversationContextCompactor.rebaseDigestForCopiedMessages(
             digest = sourceDigest,

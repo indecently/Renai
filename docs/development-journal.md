@@ -32,6 +32,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No device was attached for visual dialog validation.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Copy chat transcripts atomically
+
+- **Finding:** Chat duplication inserted the new session and then each message separately. Deleting the source during that window could make media cleanup see a partial duplicate and remove attachment files that later copied messages still referenced.
+- **Decision:** Use the repository's existing transaction-backed session-plus-messages insert for regular duplicates and its grouped in-memory path for incognito duplicates.
+- **Implementation:** Replaced the per-message duplicate inserts with `insertSessionWithMessages`, preserving the existing copied IDs, timestamps, persona, attachments, and digest rebase flow.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. The transaction path uses the existing Room `@Transaction` DAO method; no connected device was available for concurrent delete/duplicate stress testing.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound voice-note recording and recover microphone read errors
 
 - **Finding:** Audio recording had no duration or byte cap. Negative `AudioRecord.read` results were ignored, which could spin in a tight loop while the UI continued to show an active recording.
