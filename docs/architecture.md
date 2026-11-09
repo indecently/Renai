@@ -27,7 +27,7 @@ Chat sends set an in-flight state before asynchronous media copying begins. The 
 
 Text, Markdown, source-code, JSON, CSV, YAML, and XML documents are read locally through the Android document picker, capped at 128 KB, and stored as part of the user message. The active turn labels document content as untrusted reference data and fits an excerpt to the remaining input-token budget while preserving both the beginning and end. Incognito documents remain in the repository's volatile message state.
 
-`ImageGenerationScreen` is a separate destination opened from the home FAB menu. It owns the prompt, model setup, progress, and a private on-device history of generated images; image outputs are not added to chat transcripts.
+`ImageGenerationScreen` is a separate destination opened from the home FAB menu. It owns the prompt, model setup, progress, and a private on-device history of generated images; image outputs are not added to chat transcripts. Sharing an image uses a scoped `FileProvider` URI and grants read access only through the Android share intent.
 
 Message rendering is divided into focused components under `ui/chat/components/`: `MessageBubble` provides the message shell and actions; `RichMessageContent` coordinates the content; separate files parse Markdown and render prose, code, tables, and audio.
 

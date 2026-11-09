@@ -1,7 +1,11 @@
 package com.birkneo.Renai.ui.images
 
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +43,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,7 +54,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
+import java.io.File
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.ai.images.GeneratedImageRecord
 import com.birkneo.Renai.ui.chat.ChatViewModel
@@ -70,6 +80,9 @@ fun ImageGenerationScreen(
     onBack: () -> Unit
 ) {
     val view = LocalView.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val generationState by viewModel.localImageGenerationState.collectAsStateWithLifecycle()
     val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
     val chatIsGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
@@ -87,6 +100,7 @@ fun ImageGenerationScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
@@ -300,6 +314,23 @@ fun ImageGenerationScreen(
                 if (selectedImage != null) {
                     GeneratedImagePreview(
                         image = selectedImage,
+                        onShare = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            runCatching { shareGeneratedImage(context, selectedImage.imagePath) }
+                                .onFailure { error ->
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            error.message ?: "Could not share this image."
+                                        )
+                                    }
+                                }
+                                .onSuccess { shareIntent ->
+                                    runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share image")) }
+                                        .onFailure {
+                                            scope.launch { snackbarHostState.showSnackbar("No app could open the share menu.") }
+                                        }
+                                }
+                        },
                         onDelete = {
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             viewModel.deleteGeneratedImage(selectedImage.imagePath)
@@ -422,7 +453,7 @@ private fun ModelSetupCard(
 }
 
 @Composable
-private fun GeneratedImagePreview(image: GeneratedImageRecord, onDelete: () -> Unit) {
+private fun GeneratedImagePreview(image: GeneratedImageRecord, onShare: () -> Unit, onDelete: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -449,6 +480,9 @@ private fun GeneratedImagePreview(image: GeneratedImageRecord, onDelete: () -> U
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2
                 )
+                IconButton(onClick = onShare) {
+                    Icon(AppIcons.Share, contentDescription = "Share generated image")
+                }
                 TextButton(onClick = onDelete) {
                     Icon(AppIcons.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.size(4.dp))
@@ -456,6 +490,28 @@ private fun GeneratedImagePreview(image: GeneratedImageRecord, onDelete: () -> U
                 }
             }
         }
+    }
+}
+
+private fun shareGeneratedImage(context: Context, imagePath: String): Intent {
+    val generatedDirectory = File(context.filesDir, "image-generation/generated").canonicalFile
+    val imageFile = File(imagePath).canonicalFile
+    require(
+        imageFile.isFile && imageFile.length() > 0L &&
+            imageFile.parentFile == generatedDirectory &&
+            imageFile.name.matches(Regex("[0-9a-fA-F-]{36}\\.png"))
+    ) { "This image is no longer available to share." }
+
+    val imageUri = FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        imageFile
+    )
+    return Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_STREAM, imageUri)
+        clipData = ClipData.newUri(context.contentResolver, "Generated image", imageUri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 }
 

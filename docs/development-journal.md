@@ -284,8 +284,8 @@
 
 - **Finding:** Placing image prompts in the chat attachment menu made image creation look like a chat action and persisted generated images as assistant messages, mixing two workflows.
 - **Decision:** Make image creation a dedicated home-level destination, separate its outputs from transcripts, and retain generated work in a private local gallery.
-- **Implementation:** Added the Image Studio destination and cascaded Create Image option to the home FAB, restored the chat attachment button to photo picking only, and moved prompt, model setup, generation progress, error handling, preview, recent history, and deletion into the new screen. Generated PNGs and their bounded 24-item index are stored under the app's private image-generation directory and survive process restarts. Chat-model unload/reload still runs around image generation when needed.
-- **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached for visual navigation or native generation checks.
+- **Implementation:** Added the Image Studio destination and cascaded Create Image option to the home FAB, restored the chat attachment button to photo picking only, and moved prompt, model setup, generation progress, error handling, preview, recent history, and deletion into the new screen. Generated PNGs and their bounded 24-item index are stored under the app's private image-generation directory and survive process restarts. A Share action now grants a scoped read-only FileProvider URI to the Android share chooser after validating that the selected file is one of RenAI's generated PNGs. Chat-model unload/reload still runs around image generation when needed.
+- **Validation:** `testDebugUnitTest assembleDebug` passed after both the screen split and Share action. No Android device was attached for visual navigation, share-target, or native generation checks.
 - **Experiments / unsuccessful attempts:** The first screen compile used the wrong `rememberSaveable` package; corrected it and confirmed the full build and unit suite pass.
 
 ## 2026-11-09 — Keep app-lock verification responsive
