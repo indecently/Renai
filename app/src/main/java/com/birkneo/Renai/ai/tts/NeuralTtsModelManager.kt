@@ -6,6 +6,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -198,6 +200,7 @@ class NeuralTtsModelManager(context: Context) {
     val status: StateFlow<NeuralTtsModelStatus> = _status.asStateFlow()
     private val downloadCancellationRequested = AtomicBoolean(false)
     @Volatile private var activeDownloadCall: okhttp3.Call? = null
+    private val downloadMutex = Mutex()
 
     // In-memory cache of loaded voice float vectors (`510 * 256` floats for Kokoro, or `256+` floats for Kitten)
     private val voiceCache = HashMap<String, FloatArray>()
@@ -270,9 +273,10 @@ class NeuralTtsModelManager(context: Context) {
 
         val modelUrl = tier.modelUrl ?: return@withContext Result.failure(IllegalStateException("Missing model URL"))
         val targetModelFile = getModelFile(tier)!!
-        downloadCancellationRequested.set(false)
 
-        try {
+        downloadMutex.withLock {
+            downloadCancellationRequested.set(false)
+            try {
             // Step 1: Download Default Voices (Heart + Fenrir + Selected Voice)
             val voicesToFetch = linkedSetOf(KokoroVoice.AF_HEART, KokoroVoice.AM_FENRIR, primaryVoice)
             var vIndex = 0
@@ -280,28 +284,28 @@ class NeuralTtsModelManager(context: Context) {
                 vIndex++
                 val vFile = getVoiceFile(tier, v)
                 if (!vFile.exists() || vFile.length() < 512L) {
-                    ensureDownloadNotCancelled()
+                    ensureDownloadNotCancelled(downloadCancellationRequested)
                     _status.value = NeuralTtsModelStatus.Downloading(
                         tier = tier,
                         progress = 0.02f * vIndex,
                         stageLabel = "Downloading voice persona (${v.displayName})..."
                     )
                     val url = if (tier == TtsEngineTier.KITTEN_NANO_INT8) v.kittenUrl else v.kokoroUrl
-                    downloadFileWithProgress(url, vFile) { _ -> }
+                    downloadFileWithProgress(url, vFile, downloadCancellationRequested) { _ -> }
                 }
             }
 
             // Step 2: Download Misaki 170k US English Lexicon (`lexicon-us-en.txt`, 5.9 MB) if not cached
             val lexiconFile = getLexiconFile()
             if (!lexiconFile.exists() || lexiconFile.length() < 500_000L) {
-                ensureDownloadNotCancelled()
+                ensureDownloadNotCancelled(downloadCancellationRequested)
                 _status.value = NeuralTtsModelStatus.Downloading(
                     tier = tier,
                     progress = 0.08f,
                     stageLabel = "Downloading Misaki IPA Lexicon (170k words)..."
                 )
                 runCatching {
-                    downloadFileWithProgress(LEXICON_URL, lexiconFile) { lexProgress ->
+                    downloadFileWithProgress(LEXICON_URL, lexiconFile, downloadCancellationRequested) { lexProgress ->
                         _status.value = NeuralTtsModelStatus.Downloading(
                             tier = tier,
                             progress = 0.08f + (lexProgress * 0.10f),
@@ -313,13 +317,13 @@ class NeuralTtsModelManager(context: Context) {
 
             // Step 3: Download the ONNX Neural Model (`kokoro_82m_v1_int8.onnx` or `kitten_tts_nano_int8.onnx`)
             if (!targetModelFile.exists() || targetModelFile.length() < 5_000_000L) {
-                ensureDownloadNotCancelled()
+                ensureDownloadNotCancelled(downloadCancellationRequested)
                 _status.value = NeuralTtsModelStatus.Downloading(
                     tier = tier,
                     progress = 0.18f,
                     stageLabel = "Downloading ${tier.displayName}..."
                 )
-                downloadFileWithProgress(modelUrl, targetModelFile) { modelProgress ->
+                downloadFileWithProgress(modelUrl, targetModelFile, downloadCancellationRequested) { modelProgress ->
                     val overall = 0.18f + (modelProgress * 0.82f)
                     _status.value = NeuralTtsModelStatus.Downloading(
                         tier = tier,
@@ -329,25 +333,26 @@ class NeuralTtsModelManager(context: Context) {
                 }
             }
 
-            ensureDownloadNotCancelled()
+            ensureDownloadNotCancelled(downloadCancellationRequested)
             _status.value = NeuralTtsModelStatus.Ready(
                 tier = tier,
                 sizeBytes = targetModelFile.length(),
                 hasFullLexicon = lexiconFile.exists() && lexiconFile.length() > 100_000L
             )
             Result.success(targetModelFile)
-        } catch (cancelled: CancellationException) {
-            _status.value = NeuralTtsModelStatus.NotDownloaded
-            refreshStatus(tier)
-            throw cancelled
-        } catch (e: Exception) {
-            if (downloadCancellationRequested.get()) {
+            } catch (cancelled: CancellationException) {
                 _status.value = NeuralTtsModelStatus.NotDownloaded
                 refreshStatus(tier)
-                throw CancellationException("Neural voice download cancelled.")
+                throw cancelled
+            } catch (e: Exception) {
+                if (downloadCancellationRequested.get()) {
+                    _status.value = NeuralTtsModelStatus.NotDownloaded
+                    refreshStatus(tier)
+                    throw CancellationException("Neural voice download cancelled.")
+                }
+                _status.value = NeuralTtsModelStatus.Error(e.message ?: "Failed to download neural TTS model")
+                Result.failure(e)
             }
-            _status.value = NeuralTtsModelStatus.Error(e.message ?: "Failed to download neural TTS model")
-            Result.failure(e)
         }
     }
 
@@ -364,8 +369,12 @@ class NeuralTtsModelManager(context: Context) {
         val voiceFile = getVoiceFile(tier, voice)
         if (!voiceFile.exists() || voiceFile.length() < 256L) {
             val url = if (tier == TtsEngineTier.KITTEN_NANO_INT8) voice.kittenUrl else voice.kokoroUrl
-            runCatching {
-                downloadFileWithProgress(url, voiceFile) {}
+            downloadMutex.withLock {
+                if (!voiceFile.exists() || voiceFile.length() < 256L) {
+                    runCatching {
+                        downloadFileWithProgress(url, voiceFile) {}
+                    }
+                }
             }
         }
 
@@ -433,6 +442,7 @@ class NeuralTtsModelManager(context: Context) {
     private fun downloadFileWithProgress(
         url: String,
         destination: File,
+        cancellationSignal: AtomicBoolean? = null,
         onProgress: (Float) -> Unit
     ) {
         destination.parentFile?.mkdirs()
@@ -451,7 +461,7 @@ class NeuralTtsModelManager(context: Context) {
         }
 
         repeat(MAX_RANGE_REQUESTS) {
-            ensureDownloadNotCancelled()
+            ensureDownloadNotCancelled(cancellationSignal)
             val requestBuilder = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Renai-Android/0.8.0.2")
@@ -461,8 +471,10 @@ class NeuralTtsModelManager(context: Context) {
             }
 
             val call = httpClient.newCall(requestBuilder.build())
-            activeDownloadCall = call
-            if (downloadCancellationRequested.get()) call.cancel()
+            if (cancellationSignal != null) {
+                activeDownloadCall = call
+                if (cancellationSignal.get()) call.cancel()
+            }
             try {
                 call.execute().use { response ->
                 if (response.code == 416) {
@@ -558,14 +570,14 @@ class NeuralTtsModelManager(context: Context) {
                 return
                 }
             } finally {
-                if (activeDownloadCall === call) activeDownloadCall = null
+                if (cancellationSignal != null && activeDownloadCall === call) activeDownloadCall = null
             }
         }
         throw IllegalStateException("The server returned too many partial ranges for ${destination.name}.")
     }
 
-    private fun ensureDownloadNotCancelled() {
-        if (downloadCancellationRequested.get()) {
+    private fun ensureDownloadNotCancelled(cancellationSignal: AtomicBoolean?) {
+        if (cancellationSignal?.get() == true) {
             throw CancellationException("Neural voice download cancelled.")
         }
     }

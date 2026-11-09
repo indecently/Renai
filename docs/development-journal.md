@@ -12,9 +12,9 @@
 
 - **Finding:** Neural voice downloads exposed progress in Settings but offered no cancel control. The synchronous OkHttp call had no explicit cancellation path, so the user could not stop an in-progress transfer from the UI.
 - **Decision:** Add a cancel action to the existing progress row. Cancel the active OkHttp call, propagate cancellation through the download job, and retain validator-backed partial files so a later retry can resume safely.
-- **Implementation:** The TTS model manager tracks and cancels its active call, checks cancellation between assets and range requests, restores the installed/not-installed status on cancellation, and rethrows coroutine cancellation instead of reporting a download error. The ViewModel prevents duplicate bundle downloads.
+- **Implementation:** The TTS model manager tracks and cancels its active bundle call, checks cancellation between assets and range requests, restores the installed/not-installed status on cancellation, and rethrows coroutine cancellation instead of reporting a download error. A shared mutex serializes bundle transfers with on-demand voice embedding downloads so they cannot race over the same partial files. The ViewModel prevents duplicate bundle downloads.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No live network interruption or Android device test was available.
-- **Experiments / unsuccessful attempts:** None.
+- **Experiments / unsuccessful attempts:** Review found that the first implementation shared the cancellation flag with on-demand voice embedding downloads. Scoped the cancel signal to bundle transfers and serialized both download paths before checkpointing.
 
 ## 2026-11-09 — Retrieval context scaling
 
