@@ -2,6 +2,8 @@
 
 Renai is the Android app label; its Kotlin namespace and application ID are intentionally `com.birkneo.Renai`. It uses Compose screens, a shared `ChatViewModel`, Room and DataStore persistence, local inference engines, and optional connected tools. Dependencies are assembled manually in `GemmaContainer`.
 
+`GemmaContainer` stores each application-scoped dependency in a `SingletonSlot`. The slot safely publishes one instance during concurrent cold access, including calls from Activity, service, and background inference entry points.
+
 ## UI and orchestration
 
 `MainActivity` owns Navigation3 navigation and shares one `ChatViewModel` across chat, voice, workspace, session, and settings screens. ViewModel operations are grouped by responsibility:

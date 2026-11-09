@@ -18,30 +18,26 @@ import kotlinx.coroutines.launch
 
 object GemmaContainer {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var gemmaInference: GemmaInference? = null
-    private var embeddingInference: EmbeddingInference? = null
-    private var settingsManager: SettingsManager? = null
-    private var audioRecorder: AudioRecorder? = null
-    private var ttsManager: TtsManager? = null
-    private var chatRepository: ChatRepository? = null
-    private var assistantInferenceManager: AssistantInferenceManager? = null
-    private var localImageGenerator: LocalImageGenerator? = null
+    private val gemmaInference = SingletonSlot<GemmaInference>()
+    private val embeddingInference = SingletonSlot<EmbeddingInference>()
+    private val settingsManager = SingletonSlot<SettingsManager>()
+    private val audioRecorder = SingletonSlot<AudioRecorder>()
+    private val ttsManager = SingletonSlot<TtsManager>()
+    private val chatRepository = SingletonSlot<ChatRepository>()
+    private val assistantInferenceManager = SingletonSlot<AssistantInferenceManager>()
+    private val localImageGenerator = SingletonSlot<LocalImageGenerator>()
 
     fun getLocalImageGenerator(context: Context): LocalImageGenerator {
-        return localImageGenerator ?: synchronized(this) {
-            localImageGenerator ?: LocalImageGenerator(context.applicationContext).also { localImageGenerator = it }
-        }
+        return localImageGenerator.getOrCreate { LocalImageGenerator(context.applicationContext) }
     }
 
     fun getEmbeddingInference(context: Context): EmbeddingInference {
-        return embeddingInference ?: synchronized(this) {
-            embeddingInference ?: EmbeddingInference(context.applicationContext).also { embeddingInference = it }
-        }
+        return embeddingInference.getOrCreate { EmbeddingInference(context.applicationContext) }
     }
 
     fun getChatRepository(context: Context): ChatRepository {
-        return chatRepository ?: synchronized(this) {
-            chatRepository ?: ChatRepository(ChatDatabase.getDatabase(context.applicationContext).chatDao()).also { chatRepository = it }
+        return chatRepository.getOrCreate {
+            ChatRepository(ChatDatabase.getDatabase(context.applicationContext).chatDao())
         }
     }
 
@@ -70,87 +66,79 @@ object GemmaContainer {
     }
 
     fun getGemmaInference(context: Context): GemmaInference {
-        return gemmaInference ?: synchronized(this) {
-            gemmaInference ?: GemmaInference(context.applicationContext).also { gemmaInference = it }
-        }
+        return gemmaInference.getOrCreate { GemmaInference(context.applicationContext) }
     }
 
     fun getSettingsManager(context: Context): SettingsManager {
-        return settingsManager ?: synchronized(this) {
-            settingsManager ?: SettingsManager(context.applicationContext).also { settingsManager = it }
-        }
+        return settingsManager.getOrCreate { SettingsManager(context.applicationContext) }
     }
 
     fun getAudioRecorder(context: Context): AudioRecorder {
-        return audioRecorder ?: synchronized(this) {
-            audioRecorder ?: AudioRecorder(context.applicationContext).also { audioRecorder = it }
-        }
+        return audioRecorder.getOrCreate { AudioRecorder(context.applicationContext) }
     }
 
     fun getTtsManager(context: Context): TtsManager {
-        return ttsManager ?: synchronized(this) {
-            ttsManager ?: TtsManager(
+        return ttsManager.getOrCreate {
+            TtsManager(
                 context = context.applicationContext,
                 settingsManager = getSettingsManager(context)
-            ).also { ttsManager = it }
+            )
         }
     }
 
-    private var workspaceStorageManager: com.birkneo.Renai.data.workspace.WorkspaceStorageManager? = null
+    private val workspaceStorageManager = SingletonSlot<com.birkneo.Renai.data.workspace.WorkspaceStorageManager>()
 
     fun getWorkspaceStorageManager(context: Context): com.birkneo.Renai.data.workspace.WorkspaceStorageManager {
-        return workspaceStorageManager ?: synchronized(this) {
-            workspaceStorageManager ?: com.birkneo.Renai.data.workspace.WorkspaceStorageManager(context.applicationContext).also { workspaceStorageManager = it }
+        return workspaceStorageManager.getOrCreate {
+            com.birkneo.Renai.data.workspace.WorkspaceStorageManager(context.applicationContext)
         }
     }
 
-    private var workspaceRagPipeline: com.birkneo.Renai.data.workspace.WorkspaceRagPipeline? = null
+    private val workspaceRagPipeline = SingletonSlot<com.birkneo.Renai.data.workspace.WorkspaceRagPipeline>()
 
     fun getWorkspaceRagPipeline(context: Context): com.birkneo.Renai.data.workspace.WorkspaceRagPipeline {
-        return workspaceRagPipeline ?: synchronized(this) {
-            workspaceRagPipeline ?: com.birkneo.Renai.data.workspace.WorkspaceRagPipeline(
+        return workspaceRagPipeline.getOrCreate {
+            com.birkneo.Renai.data.workspace.WorkspaceRagPipeline(
                 embeddingInference = getEmbeddingInference(context),
                 workspaceRagDao = ChatDatabase.getDatabase(context.applicationContext).workspaceRagDao()
-            ).also { workspaceRagPipeline = it }
+            )
         }
     }
 
-    private var webBrowsingManager: com.birkneo.Renai.data.web.WebBrowsingManager? = null
+    private val webBrowsingManager = SingletonSlot<com.birkneo.Renai.data.web.WebBrowsingManager>()
 
     fun getWebBrowsingManager(): com.birkneo.Renai.data.web.WebBrowsingManager {
-        return webBrowsingManager ?: synchronized(this) {
-            webBrowsingManager ?: com.birkneo.Renai.data.web.WebBrowsingManager().also { webBrowsingManager = it }
-        }
+        return webBrowsingManager.getOrCreate { com.birkneo.Renai.data.web.WebBrowsingManager() }
     }
 
-    private var voiceSttEngine: com.birkneo.Renai.ai.voice.VoiceSttEngine? = null
+    private val voiceSttEngine = SingletonSlot<com.birkneo.Renai.ai.voice.VoiceSttEngine>()
 
     fun getVoiceSttEngine(context: Context): com.birkneo.Renai.ai.voice.VoiceSttEngine {
-        return voiceSttEngine ?: synchronized(this) {
-            voiceSttEngine ?: com.birkneo.Renai.ai.voice.VoiceSttEngine(
+        return voiceSttEngine.getOrCreate {
+            com.birkneo.Renai.ai.voice.VoiceSttEngine(
                 context = context.applicationContext,
                 audioRecorder = getAudioRecorder(context)
-            ).also { voiceSttEngine = it }
+            )
         }
     }
 
-    private var engineManager: com.birkneo.Renai.ai.engine.EngineManager? = null
+    private val engineManager = SingletonSlot<com.birkneo.Renai.ai.engine.EngineManager>()
 
     fun getEngineManager(context: Context): com.birkneo.Renai.ai.engine.EngineManager {
-        return engineManager ?: synchronized(this) {
+        return engineManager.getOrCreate {
             val gemma = getGemmaInference(context)
-            engineManager ?: com.birkneo.Renai.ai.engine.EngineManager(
+            com.birkneo.Renai.ai.engine.EngineManager(
                 gemmaInference = gemma,
                 liteRtEngine = com.birkneo.Renai.ai.engine.LiteRtLmInference(gemma),
                 ggufEngine = gemma.ggufInference
-            ).also { engineManager = it }
+            )
         }
     }
 
     fun getAssistantInferenceManager(context: Context): AssistantInferenceManager {
-        return assistantInferenceManager ?: synchronized(this) {
+        return assistantInferenceManager.getOrCreate {
             val appCtx = context.applicationContext
-            assistantInferenceManager ?: AssistantInferenceManager(
+            AssistantInferenceManager(
                 context = appCtx,
                 gemmaInference = getGemmaInference(appCtx),
                 embeddingInference = getEmbeddingInference(appCtx),
@@ -159,7 +147,7 @@ object GemmaContainer {
                 voiceSttEngine = getVoiceSttEngine(appCtx),
                 ttsManager = getTtsManager(appCtx),
                 webBrowsingManager = getWebBrowsingManager()
-            ).also { assistantInferenceManager = it }
+            )
         }
     }
 }

@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Safely publish manual DI singletons
+
+- **Finding:** `GemmaContainer` used double-checked lazy initialization on ordinary nullable fields. Activity, Android service, and background entry points can request the same dependency concurrently; without volatile publication, duplicate heavyweight engines or repositories could be constructed during cold startup.
+- **Decision:** Keep the manual container and its existing application-scoped lifetimes, but centralize construction in a volatile-backed, synchronized singleton slot.
+- **Implementation:** Replaced the container's ad hoc nullable fields with `SingletonSlot<T>` instances for inference, repository, media, voice, image, and workspace services. Added a concurrent cold-access test that asserts the factory runs once and every caller receives the same object.
+- **Validation:** The concurrent construction test passed with `testDebugUnitTest`; `assembleDebug` and minified `assembleRelease` both passed.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Guard TTS playback ownership
 
 - **Finding:** Cancelling a neural speech job could run its catch/finalization after a newer utterance began and set shared speaking/amplitude state to idle. Android system TTS callbacks also used reusable utterance IDs, so delayed callbacks could finish a later utterance or voice-call turn.
