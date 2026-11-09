@@ -282,19 +282,26 @@ class WorkspaceRagPipeline(
             val lines = file.content.lines()
             if (lines.isEmpty()) return@map chunk
 
-            // Search upwards up to 15 lines for an enclosing function/class declaration
+            val spanLimit = maxSpanLines.coerceAtLeast(1)
             val rawStartIdx = (chunk.startLine - 1).coerceIn(0, lines.lastIndex)
+            val rawEndIdx = chunk.endLine.coerceIn(1, lines.size)
             var expandedStartIdx = (rawStartIdx - marginLines).coerceAtLeast(0)
-            for (i in rawStartIdx downTo (rawStartIdx - 15).coerceAtLeast(0)) {
+            // A declaration can be farther away than the old fixed 15-line lookback, especially
+            // when a retrieved child window lands in the middle of a long function. Search only
+            // as far as the context span could reasonably include.
+            val minStartForSpan = (rawEndIdx - spanLimit).coerceAtLeast(0)
+            for (i in rawStartIdx downTo minStartForSpan) {
                 if (findHeaderHint(listOf(lines[i])) != null) {
                     expandedStartIdx = min(expandedStartIdx, i)
                     break
                 }
             }
 
-            val rawEndIdx = chunk.endLine.coerceIn(1, lines.size)
+            // Keep the full matched child in the expanded range, even when the declaration
+            // lookback or requested margin would otherwise push the end past the span cap.
+            expandedStartIdx = expandedStartIdx.coerceAtLeast(minStartForSpan)
             val desiredEndIdx = (rawEndIdx + marginLines).coerceAtMost(lines.size)
-            val cappedEndIdx = min(desiredEndIdx, expandedStartIdx + maxSpanLines)
+            val cappedEndIdx = min(desiredEndIdx, expandedStartIdx + spanLimit)
 
             val slice = lines.subList(expandedStartIdx, cappedEndIdx)
             val header = findHeaderHint(slice) ?: chunk.headerHint

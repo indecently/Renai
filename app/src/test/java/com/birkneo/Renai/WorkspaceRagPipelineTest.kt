@@ -376,6 +376,37 @@ class WorkspaceRagPipelineTest {
     }
 
     @Test
+    fun parentExpansionFindsDistantDeclarationWithoutClippingMatchedChild() {
+        val lines = (1..120).map { line ->
+            when (line) {
+                30 -> "fun processLongDocument() {"
+                90 -> "    val matchedResult = parseDocument()"
+                else -> "    val unrelatedLine$line = $line"
+            }
+        }
+        val file = WorkspaceFile(
+            projectId = "proj",
+            path = "src/LongProcessor.kt",
+            content = lines.joinToString("\n"),
+            language = "kotlin"
+        )
+        val child = CodeChunk(file.path, 75, 90, lines.subList(74, 90).joinToString("\n"))
+
+        val expanded = WorkspaceRagPipeline().expandAndMergeParentContexts(
+            chunks = listOf(child),
+            fileByPath = mapOf(file.path to file),
+            marginLines = 8,
+            maxSpanLines = 65
+        ).single()
+
+        assertTrue("distant declaration should be included", expanded.content.contains("fun processLongDocument()"))
+        assertTrue("matched child end should remain in context", expanded.content.contains("matchedResult = parseDocument()"))
+        assertEquals(30, expanded.startLine)
+        assertTrue(expanded.endLine >= 90)
+        assertTrue(expanded.endLine - expanded.startLine + 1 <= 65)
+    }
+
+    @Test
     fun testLtmConsolidatorAtomicParsingDeduplicationAndSupersession() {
         val rawModelOutput = """
             Here is the consolidated memory:

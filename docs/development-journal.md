@@ -191,3 +191,11 @@
 - **Implementation:** Moved the model into an opt-in asset source set enabled by `-PincludeExperimentalEmbeddingModel=true`; updated `EmbeddingInference` availability detection and retrieval-mode description; documented the build option.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. The opt-in debug APK contains the model; the default release APK does not. `assembleRelease` passed and produced a 106.57 MiB unsigned APK, 170.83 MiB smaller than the earlier release. No Android device was connected for runtime validation.
 - **Experiments / unsuccessful attempts:** The Android asset source-set API did not support the attempted `exclude` DSL; moved the model into a conditional source directory instead. A previous test still expected the model under `src/main/assets`; updated it to verify the opt-in location and default omission.
+
+## 2026-11-09 — Deeper declaration recovery in workspace RAG
+
+- **Finding:** Parent expansion searched at most 15 lines above a retrieved code window. When a query matched the middle of a long function, the expanded context omitted the declaration even when the active engine span could include it.
+- **Decision:** Search backward only within the configured context span, and clamp the start so the complete matched child remains inside that span.
+- **Implementation:** `expandAndMergeParentContexts` now uses `maxSpanLines` for declaration lookup and preserves the child window when applying the maximum span. Added regression coverage for a declaration 45 lines before the matched window.
+- **Validation:** `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.
