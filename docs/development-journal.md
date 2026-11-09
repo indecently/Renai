@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Bound imported chat attachment storage
+
+- **Finding:** Image and audio attachments from content providers were streamed into permanent app storage without a byte limit. A very large or unbounded provider stream could consume excessive device storage before the send failed.
+- **Decision:** Cap each imported media attachment at 256 MiB while copying. Enforce the limit on streamed bytes so providers without a reliable size estimate are covered too.
+- **Implementation:** The media copier now stops before writing bytes beyond the limit, removes the incomplete temporary file, and returns a specific size-limit error through the existing chat send-error path. Successfully copied files remain atomically promoted as before.
+- **Validation:** Added a test for an over-limit stream and cleanup; `testDebugUnitTest assembleDebug` passed. No device/provider runtime test was available.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Retrieval context scaling
 
 - **Finding:** `ExtendedContextBudget.forTokenCapacity` stopped increasing allowances at 4,096 tokens. Engines with larger context windows therefore received the same LTM, episodic, and workspace retrieval limits as 4K engines.

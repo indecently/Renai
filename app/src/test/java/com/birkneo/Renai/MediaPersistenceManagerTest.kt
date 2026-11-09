@@ -109,6 +109,27 @@ class MediaPersistenceManagerTest {
     }
 
     @Test
+    fun oversizedAttachmentIsRejectedAndTemporaryCopyIsRemoved() {
+        val directory = Files.createTempDirectory("renai-media-limit-").toFile()
+        try {
+            val error = runCatching {
+                MediaPersistenceManager.persistStreamOrThrow(
+                    input = ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)),
+                    mediaDirectory = directory,
+                    extension = "jpg",
+                    maximumBytes = 3
+                )
+            }.exceptionOrNull()
+
+            assertTrue(error is com.birkneo.Renai.util.MediaPersistenceException)
+            assertTrue(error?.message?.contains("3 bytes limit") == true)
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun extensionSanitizationCannotEscapeManagedDirectory() {
         val directory = Files.createTempDirectory("renai-media-extension-").toFile()
         try {

@@ -14,6 +14,10 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 object MediaPersistenceManager {
+    /** A single imported chat attachment must not be able to consume unbounded app storage. */
+    const val MAX_ATTACHMENT_BYTES = 256L * 1024L * 1024L
+    private const val BYTES_PER_MEGABYTE = 1024L * 1024L
+
     /**
      * Copies media from a temporary URI (cache or content provider) to permanent internal storage.
      * Returns the absolute path of the persisted file. Throws if the source cannot be copied so
@@ -38,7 +42,8 @@ object MediaPersistenceManager {
             persistStreamOrThrow(
                 input = input,
                 mediaDirectory = File(appContext.filesDir, "media"),
-                extension = extension
+                extension = extension,
+                maximumBytes = MAX_ATTACHMENT_BYTES
             ).absolutePath
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -72,9 +77,11 @@ object MediaPersistenceManager {
     internal fun copyStreamToManagedMedia(
         input: InputStream?,
         mediaDirectory: File,
-        extension: String
+        extension: String,
+        maximumBytes: Long = MAX_ATTACHMENT_BYTES
     ): File? {
         if (input == null) return null
+        require(maximumBytes >= 0L) { "The attachment size limit cannot be negative." }
         val safeExtension = extension.lowercase().filter(Char::isLetterOrDigit).take(8).ifBlank { "bin" }
         val destination = File(mediaDirectory, "media_${UUID.randomUUID()}.$safeExtension")
         val temporary = File(mediaDirectory, ".${destination.name}.tmp")
@@ -83,7 +90,24 @@ object MediaPersistenceManager {
             input.use { source ->
                 if (!mediaDirectory.isDirectory && !mediaDirectory.mkdirs()) return null
                 FileOutputStream(temporary).use { output ->
-                    source.copyTo(output)
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var copiedBytes = 0L
+                    while (true) {
+                        val read = source.read(buffer)
+                        if (read < 0) break
+                        if (read.toLong() > maximumBytes - copiedBytes) {
+                            val limit = if (maximumBytes % BYTES_PER_MEGABYTE == 0L) {
+                                "${maximumBytes / BYTES_PER_MEGABYTE} MB"
+                            } else {
+                                "$maximumBytes bytes"
+                            }
+                            throw MediaPersistenceException(
+                                "The attachment exceeds the $limit limit."
+                            )
+                        }
+                        output.write(buffer, 0, read)
+                        copiedBytes += read
+                    }
                     output.fd.sync()
                 }
             }
@@ -103,6 +127,10 @@ object MediaPersistenceManager {
             temporary.delete()
             destination.delete()
             throw cancelled
+        } catch (error: MediaPersistenceException) {
+            temporary.delete()
+            destination.delete()
+            throw error
         } catch (_: Exception) {
             temporary.delete()
             destination.delete()
@@ -113,8 +141,9 @@ object MediaPersistenceManager {
     internal fun persistStreamOrThrow(
         input: InputStream?,
         mediaDirectory: File,
-        extension: String
-    ): File = copyStreamToManagedMedia(input, mediaDirectory, extension)
+        extension: String,
+        maximumBytes: Long = MAX_ATTACHMENT_BYTES
+    ): File = copyStreamToManagedMedia(input, mediaDirectory, extension, maximumBytes)
         ?: throw MediaPersistenceException("Could not save the attachment. Select it again and retry.")
 
     /** Delete only a file directly owned by this app's media directory. */
