@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Stream Workspace thoughts without rescanning output
+
+- **Finding:** The ReAct loop rebuilt the whole response string for each token and rescanned it for thought tags, making long streamed turns perform repeated work proportional to the accumulated output.
+- **Decision:** Keep one mutable response buffer and detect thought blocks incrementally, while batching trace updates so the UI still receives live thoughts without publishing every token.
+- **Implementation:** Replaced repeated string concatenation with `StringBuilder` and added a streaming extractor that handles `<thought>`/`<think>` tags split across token boundaries, including incomplete closing-tag fragments.
+- **Validation:** Added tests for split tags, batched updates, alternate tags, and outputs without thought blocks. `testDebugUnitTest assembleDebug` passed. No on-device latency profile was available.
+- **Experiments / unsuccessful attempts:** The first partial-tag check could expose an incomplete closing tag in a live thought snapshot; the extractor now withholds trailing possible tag prefixes until the next token resolves them.
+
 ## 2026-11-09 — Report Workspace inference failures accurately
 
 - **Finding:** The Workspace ReAct loop caught every `Throwable` and reported it as a context-budget overflow, which hid ordinary engine failures and also swallowed fatal JVM errors. Engine calls made before flow collection were outside that handler, and null/empty output could fall through to malformed-action recovery.

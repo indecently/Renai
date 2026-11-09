@@ -106,7 +106,8 @@ class AgentLoopOrchestrator(
             // Initial placeholder thought card for the current turn
             executionTrace.addEvent(TraceEvent.Thought("Turn $step/$maxSteps: Formulating action plan..."))
 
-            var turnOutput = ""
+            val turnOutput = StringBuilder()
+            val thoughtCapture = StreamingThoughtCapture()
             val fullPrompt = AgentPromptArchitect.buildBudgetedPrompt(
                 basePrompt = basePrompt,
                 turnHistory = turnHistory,
@@ -117,8 +118,6 @@ class AgentLoopOrchestrator(
 
             val turnStartMs = System.currentTimeMillis()
             var firstTokenMs = 0L
-            var tokenCount = 0
-
             var inferenceFailed = false
             try {
                 val flow = gemmaInference.sendAgenticMessage(
@@ -139,30 +138,14 @@ class AgentLoopOrchestrator(
                         if (firstTokenMs == 0L) {
                             firstTokenMs = (now - turnStartMs).coerceAtLeast(1L)
                         }
-                        tokenCount++
                         val elapsedSec = ((now - turnStartMs).coerceAtLeast(1L)) / 1000f
                         val approxTokens = (turnOutput.length + token.length) / 3.8f
                         onMetrics?.invoke(firstTokenMs, (approxTokens / elapsedSec).coerceAtLeast(0.1f))
 
-                        turnOutput += token
+                        turnOutput.append(token)
 
-                        // Real-time live thought interception directly into the active thought bubble
-                        val inThought = (turnOutput.contains("<thought>", ignoreCase = true) && !turnOutput.contains("</thought>", ignoreCase = true)) ||
-                                        (turnOutput.contains("<think>", ignoreCase = true) && !turnOutput.contains("</think>", ignoreCase = true))
-                        if (inThought) {
-                            val liveThought = when {
-                                turnOutput.contains("<thought>", ignoreCase = true) -> {
-                                    val idx = turnOutput.indexOf("<thought>", ignoreCase = true)
-                                    if (idx >= 0) turnOutput.substring(idx + 9) else ""
-                                }
-                                else -> {
-                                    val idx = turnOutput.indexOf("<think>", ignoreCase = true)
-                                    if (idx >= 0) turnOutput.substring(idx + 7) else ""
-                                }
-                            }.trim()
-                            if (liveThought.isNotEmpty()) {
-                                executionTrace.updateOrAddCurrentThought(liveThought)
-                            }
+                        thoughtCapture.update(turnOutput)?.takeIf { it.isNotEmpty() }?.let { liveThought ->
+                            executionTrace.updateOrAddCurrentThought(liveThought)
                         }
                     }
                     if (turnOutput.isBlank()) {
@@ -186,7 +169,7 @@ class AgentLoopOrchestrator(
             if (inferenceFailed || !currentCoroutineContext().isActive) break
 
             // Parse turn output into Thought and Structured Action
-            val parsedTurn = AgentActionParser.parse(turnOutput, defaultFilePath = activeFile?.path)
+            val parsedTurn = AgentActionParser.parse(turnOutput.toString(), defaultFilePath = activeFile?.path)
 
             // Update the turn's thought card with the complete finalized thought
             if (!parsedTurn.thought.isNullOrBlank()) {
