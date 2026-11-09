@@ -40,6 +40,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed. The transaction path uses the existing Room `@Transaction` DAO method; no connected device was available for concurrent delete/duplicate stress testing.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Recover from denied voice microphone permission
+
+- **Finding:** The voice-call screen explained that microphone permission was required, but after denial the user had no in-screen action to retry or open Android app settings.
+- **Decision:** Keep the call layout and add a small action beside the existing permission guidance. Retry the system prompt when rationale is available; otherwise open this app's permission settings.
+- **Implementation:** Added a permission recovery text action with the existing screen's haptic feedback and color treatment. Granting permission still triggers the existing call-start lifecycle.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Permission denial, permanent denial, and returning from Settings need device validation.
+- **Experiments / unsuccessful attempts:** The first compile missed the Accompanist `shouldShowRationale` extension import; added the import and reran the full build successfully.
+
 ## 2026-11-09 — Bound voice-note recording and recover microphone read errors
 
 - **Finding:** Audio recording had no duration or byte cap. Negative `AudioRecord.read` results were ignored, which could spin in a tight loop while the UI continued to show an active recording.

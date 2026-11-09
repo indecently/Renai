@@ -1,6 +1,9 @@
 package com.birkneo.Renai.ui.voice
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -56,6 +59,7 @@ import com.birkneo.Renai.ui.theme.renaiSharedCapsuleBounds
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
+import com.google.accompanist.permissions.shouldShowRationale
 import kotlinx.coroutines.launch
 
 /**
@@ -368,6 +372,35 @@ fun VoiceCallScreen(
                                 textAlign = TextAlign.Center
                             )
                         }
+                    }
+                }
+
+                if (!recordAudioPermission.status.isGranted) {
+                    TextButton(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            if (recordAudioPermission.status.shouldShowRationale) {
+                                recordAudioPermission.launchPermissionRequest()
+                            } else {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.fromParts("package", context.packageName, null)
+                                        )
+                                    )
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF84FFFF))
+                    ) {
+                        Text(
+                            if (recordAudioPermission.status.shouldShowRationale) {
+                                "Grant microphone access"
+                            } else {
+                                "Open app settings"
+                            }
+                        )
                     }
                 }
             }
