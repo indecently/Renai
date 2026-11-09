@@ -519,3 +519,11 @@
 - **Implementation:** Added a compact Reuse action to the selected image preview. It restores the saved prompt and scrolls the studio back to the prompt editor.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached for touch and scroll verification.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Attach Word documents to local chat
+
+- **Finding:** The chat could attach bounded text and source files but rejected `.docx`, a common document format, even though its document pipeline already stored content locally and fit excerpts to the model's input budget.
+- **Decision:** Extract Word paragraph text on-device without adding a dependency or retaining the original archive. Bound compressed input, archive entries, expanded bytes, XML size, and final text; disable DTDs and external entities while parsing.
+- **Implementation:** The document picker now accepts Word files. The reader extracts paragraph text, tabs, and line breaks from `word/document.xml`, then stores it through the existing text-document message path. Text attachments remain capped at 128 KB; Word archives are capped at 8 MB and expanded archive data at 16 MB.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Added DOCX extraction, XML external-entity rejection, and extracted-text limit tests. No Android device was attached for picker and provider verification.
+- **Experiments / unsuccessful attempts:** None.

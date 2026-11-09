@@ -291,7 +291,7 @@ fun ChatInput(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Attach text file") },
+                            text = { Text("Attach text or Word file") },
                             leadingIcon = { Icon(AppIcons.Code, contentDescription = null) },
                             onClick = {
                                 showAttachmentMenu = false

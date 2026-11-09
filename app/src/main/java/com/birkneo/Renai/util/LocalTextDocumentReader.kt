@@ -4,18 +4,30 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.birkneo.Renai.data.TextDocumentAttachment
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.util.zip.ZipInputStream
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Node
 
 /** Reads a bounded, user-selected text document into a message for local inference. */
 object LocalTextDocumentReader {
     const val MAX_DOCUMENT_BYTES = 128 * 1024
+    const val MAX_WORD_ARCHIVE_BYTES = 8 * 1024 * 1024
+
+    private const val MAX_WORD_XML_BYTES = 2 * 1024 * 1024
+    private const val MAX_WORD_ARCHIVE_ENTRIES = 1_000
+    private const val MAX_WORD_UNCOMPRESSED_BYTES = 16 * 1024 * 1024
+    private const val WORD_DOCUMENT_PATH = "word/document.xml"
+    private const val WORD_DOCUMENT_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
     private val allowedExtensions = setOf(
         "txt", "md", "markdown", "rst", "log", "csv", "json", "xml", "yaml", "yml",
-        "kt", "kts", "java", "py", "js", "ts", "jsx", "tsx", "html", "htm", "css",
+        "kt", "kts", "java", "py", "js", "ts", "jsx", "tsx", "html", "htm", "css", "docx",
         "sh", "sql", "toml", "ini", "properties", "gradle"
     )
 
@@ -23,6 +35,7 @@ object LocalTextDocumentReader {
         val resolver = context.applicationContext.contentResolver
         val mimeType = resolver.getType(uri)?.lowercase()
         val name = queryDisplayName(context, uri)
+        val maxBytes = if (isWordDocument(name, mimeType)) MAX_WORD_ARCHIVE_BYTES else MAX_DOCUMENT_BYTES
         val bytes = resolver.openInputStream(uri)?.use { input ->
             val output = ByteArrayOutputStream()
             val buffer = ByteArray(8 * 1024)
@@ -31,8 +44,9 @@ object LocalTextDocumentReader {
                 val read = input.read(buffer)
                 if (read < 0) break
                 total += read
-                require(total <= MAX_DOCUMENT_BYTES) {
-                    "Text attachments must be 128 KB or smaller."
+                require(total <= maxBytes) {
+                    if (maxBytes == MAX_WORD_ARCHIVE_BYTES) "Word documents must be 8 MB or smaller."
+                    else "Text attachments must be 128 KB or smaller."
                 }
                 output.write(buffer, 0, read)
             }
@@ -43,32 +57,135 @@ object LocalTextDocumentReader {
     }
 
     internal fun parse(name: String, mimeType: String?, bytes: ByteArray): TextDocumentAttachment {
-        require(bytes.size <= MAX_DOCUMENT_BYTES) { "Text attachments must be 128 KB or smaller." }
+        val wordDocument = isWordDocument(name, mimeType)
+        val maxBytes = if (wordDocument) MAX_WORD_ARCHIVE_BYTES else MAX_DOCUMENT_BYTES
+        require(bytes.size <= maxBytes) {
+            if (wordDocument) "Word documents must be 8 MB or smaller."
+            else "Text attachments must be 128 KB or smaller."
+        }
         val extension = name.substringAfterLast('.', "").lowercase()
         val looksTextual = mimeType?.startsWith("text/") == true || mimeType in setOf(
             "application/json",
             "application/xml",
             "application/x-yaml"
         )
-        require(extension in allowedExtensions || looksTextual) {
-            "Choose a text, Markdown, code, JSON, CSV, or XML file."
+        require(extension in allowedExtensions || looksTextual || wordDocument) {
+            "Choose a text, Markdown, code, Word, JSON, CSV, or XML file."
         }
 
         require(bytes.isNotEmpty()) { "That document is empty." }
-        val text = try {
-            StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
-                .removePrefix("\uFEFF")
-        } catch (error: java.nio.charset.CharacterCodingException) {
-            throw IllegalArgumentException("Text attachments must use UTF-8 encoding.", error)
+        val text = if (wordDocument) {
+            extractWordDocumentText(bytes)
+        } else {
+            try {
+                StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString()
+                    .removePrefix("\uFEFF")
+            } catch (error: java.nio.charset.CharacterCodingException) {
+                throw IllegalArgumentException("Text attachments must use UTF-8 encoding.", error)
+            }
         }
         require('\u0000' !in text) { "That file does not appear to be a text document." }
         require(text.isNotBlank()) { "That document is empty." }
         val safeName = name.lineSequence().joinToString(" ").trim().take(120).ifBlank { "Text document" }
         return TextDocumentAttachment(name = safeName, text = text)
+    }
+
+    private fun isWordDocument(name: String, mimeType: String?): Boolean =
+        name.substringAfterLast('.', "").equals("docx", ignoreCase = true) || mimeType == WORD_DOCUMENT_MIME
+
+    private fun extractWordDocumentText(bytes: ByteArray): String {
+        var documentXml: ByteArray? = null
+        var entryCount = 0
+        var totalUncompressedBytes = 0
+        try {
+            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    entryCount++
+                    require(entryCount <= MAX_WORD_ARCHIVE_ENTRIES) {
+                        "That Word document contains too many files."
+                    }
+                    if (!entry.isDirectory) {
+                        val isDocumentXml = entry.name == WORD_DOCUMENT_PATH
+                        val output = if (isDocumentXml) ByteArrayOutputStream() else null
+                        val buffer = ByteArray(8 * 1024)
+                        var entryBytes = 0
+                        while (true) {
+                            val read = zip.read(buffer)
+                            if (read < 0) break
+                            entryBytes += read
+                            totalUncompressedBytes += read
+                            require(totalUncompressedBytes <= MAX_WORD_UNCOMPRESSED_BYTES) {
+                                "That Word document expands beyond the supported size."
+                            }
+                            if (isDocumentXml) {
+                                require(entryBytes <= MAX_WORD_XML_BYTES) {
+                                    "The Word document's text data is too large to attach."
+                                }
+                                output?.write(buffer, 0, read)
+                            }
+                        }
+                        if (isDocumentXml) {
+                            documentXml = output?.toByteArray()
+                            break
+                        }
+                    }
+                }
+            }
+        } catch (error: IllegalArgumentException) {
+            throw error
+        } catch (error: Exception) {
+            throw IllegalArgumentException("Could not read that Word document. Choose a valid .docx file.", error)
+        }
+
+        val xml = documentXml
+            ?: throw IllegalArgumentException("That Word document does not contain readable document text.")
+        return try {
+            val factory = DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = true
+                isXIncludeAware = false
+                isExpandEntityReferences = false
+                setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                setFeature("http://xml.org/sax/features/external-general-entities", false)
+                setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+            }
+            val document = factory.newDocumentBuilder().parse(ByteArrayInputStream(xml))
+            val paragraphs = document.getElementsByTagNameNS("*", "p")
+            buildString {
+                for (index in 0 until paragraphs.length) {
+                    appendWordParagraph(paragraphs.item(index), this)
+                    if (index < paragraphs.length - 1) append('\n')
+                    require(length <= MAX_DOCUMENT_BYTES) {
+                        "Extracted Word text must be 128 KB or smaller."
+                    }
+                }
+            }
+        } catch (error: IllegalArgumentException) {
+            throw error
+        } catch (error: Exception) {
+            throw IllegalArgumentException("Could not read that Word document's text.", error)
+        }
+    }
+
+    private fun appendWordParagraph(node: Node, output: StringBuilder) {
+        var child = node.firstChild
+        while (child != null) {
+            if (child.nodeType == Node.ELEMENT_NODE) {
+                when (child.localName ?: child.nodeName.substringAfter(':')) {
+                    "t" -> output.append(child.textContent)
+                    "tab" -> output.append('\t')
+                    "br", "cr" -> output.append('\n')
+                    "delText", "instrText" -> Unit
+                    else -> appendWordParagraph(child, output)
+                }
+            }
+            child = child.nextSibling
+        }
     }
 
     private fun queryDisplayName(context: Context, uri: Uri): String {

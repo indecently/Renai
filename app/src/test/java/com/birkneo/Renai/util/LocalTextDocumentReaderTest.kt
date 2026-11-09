@@ -3,6 +3,9 @@ package com.birkneo.Renai.util
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class LocalTextDocumentReaderTest {
     @Test
@@ -53,5 +56,66 @@ class LocalTextDocumentReaderTest {
         }.exceptionOrNull()
 
         assertTrue(error?.message.orEmpty().contains("UTF-8"))
+    }
+
+    @Test
+    fun extractsWordParagraphsTabsAndLineBreaksOnDevice() {
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:p><w:r><w:t>Project</w:t></w:r><w:r><w:tab/><w:t>notes</w:t></w:r></w:p>
+                <w:p><w:r><w:t>Second paragraph</w:t><w:br/><w:t>continuation</w:t></w:r></w:p>
+              </w:body>
+            </w:document>
+        """.trimIndent()
+
+        val parsed = LocalTextDocumentReader.parse(
+            name = "brief.docx",
+            mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            bytes = createWordArchive(xml)
+        )
+
+        assertEquals("brief.docx", parsed.name)
+        assertEquals("Project\tnotes\nSecond paragraph\ncontinuation", parsed.text)
+    }
+
+    @Test
+    fun rejectsWordDocumentsWithExternalEntityDeclarations() {
+        val xml = """
+            <!DOCTYPE w:document [<!ENTITY xxe SYSTEM "file:///private.txt">]>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body><w:p><w:r><w:t>&xxe;</w:t></w:r></w:p></w:body>
+            </w:document>
+        """.trimIndent()
+        val error = runCatching {
+            LocalTextDocumentReader.parse("private.docx", null, createWordArchive(xml))
+        }.exceptionOrNull()
+
+        assertTrue(error?.message.orEmpty().contains("Word document"))
+    }
+
+    @Test
+    fun enforcesExtractedWordTextLimit() {
+        val xml = """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body><w:p><w:r><w:t>${"x".repeat(LocalTextDocumentReader.MAX_DOCUMENT_BYTES + 1)}</w:t></w:r></w:p></w:body>
+            </w:document>
+        """.trimIndent()
+        val error = runCatching {
+            LocalTextDocumentReader.parse("large.docx", null, createWordArchive(xml))
+        }.exceptionOrNull()
+
+        assertTrue(error?.message.orEmpty().contains("128 KB"))
+    }
+
+    private fun createWordArchive(documentXml: String): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("word/document.xml"))
+            zip.write(documentXml.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+        return output.toByteArray()
     }
 }

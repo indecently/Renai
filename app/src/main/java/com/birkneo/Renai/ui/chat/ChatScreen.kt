@@ -240,7 +240,7 @@ fun ChatScreen(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    viewModel.setTextDocumentError(error.message ?: "Could not read that text file.")
+                    viewModel.setTextDocumentError(error.message ?: "Could not read that document.")
                 }
             }
         }
@@ -392,7 +392,8 @@ fun ChatScreen(
                                     "text/*",
                                     "application/json",
                                     "application/xml",
-                                    "application/x-yaml"
+                                    "application/x-yaml",
+                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                                 )
                             )
                         },
