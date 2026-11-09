@@ -16,6 +16,14 @@
 - **Validation:** Full `testDebugUnitTest assembleDebug` passed. No device with the 2.1 GB local model was available to run concurrent generation on-device.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Protect local image model lifecycle
+
+- **Finding:** Model installation and removal could race over the same files. Removal could also begin after a generation request acquired the native model but before its StateFlow busy flag was visible.
+- **Decision:** Serialize install and removal, then make removal acquire the generation lock after the model lifecycle lock. Generation continues to use a non-blocking lock so duplicate requests fail clearly.
+- **Implementation:** Added a model-operation mutex around install and removal. Removal follows the documented lock order, waits for an active generation to release the model, and rechecks task state before deleting installed or partial model files.
+- **Validation:** Full `testDebugUnitTest assembleDebug` passed. There was no installed 2.1 GB model or connected device available for lifecycle stress testing.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Attach text-based PDFs to local chat
 
 - **Finding:** The existing local document path handled text, HTML, and DOCX, but users could not attach text-based PDF manuals or reports for on-device analysis.

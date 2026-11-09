@@ -67,6 +67,7 @@ class LocalImageGenerator(private val context: Context) {
     private val archiveFile = File(rootDirectory, MODEL_ARCHIVE_NAME)
     private val generatedDirectory = File(rootDirectory, "generated")
     private val generatedHistoryFile = File(rootDirectory, "generated-images.json")
+    private val modelOperationMutex = Mutex()
     private val generationMutex = Mutex()
     private val historyMutex = Mutex()
     private val _state = MutableStateFlow(
@@ -87,7 +88,11 @@ class LocalImageGenerator(private val context: Context) {
         _state.value = _state.value.copy(error = null)
     }
 
-    suspend fun installModel() {
+    suspend fun installModel() = modelOperationMutex.withLock {
+        installModelLocked()
+    }
+
+    private suspend fun installModelLocked() {
         if (isModelInstalled()) {
             _state.value = LocalImageGenerationState(
                 modelInstalled = true,
@@ -251,15 +256,21 @@ class LocalImageGenerator(private val context: Context) {
         }
     }
 
-    suspend fun removeModel() = withContext(Dispatchers.IO) {
-        check(!_state.value.isGenerating && !_state.value.isDownloading && !_state.value.isInstalling) {
-            "Wait for the current image task to finish before removing the model."
+    suspend fun removeModel() = modelOperationMutex.withLock {
+        // Keep the lifecycle lock before the generation lock to avoid deleting weights that a
+        // MediaPipe generator has already opened but has not yet published as busy in StateFlow.
+        generationMutex.withLock {
+            withContext(Dispatchers.IO) {
+                check(!_state.value.isGenerating && !_state.value.isDownloading && !_state.value.isInstalling) {
+                    "Wait for the current image task to finish before removing the model."
+                }
+                modelDirectory.deleteRecursively()
+                archiveFile.delete()
+                File(archiveFile.parentFile, "${archiveFile.name}.etag").delete()
+                File(archiveFile.parentFile, "${archiveFile.name}.download").delete()
+                _state.value = _state.value.copy(modelInstalled = false)
+            }
         }
-        modelDirectory.deleteRecursively()
-        archiveFile.delete()
-        File(archiveFile.parentFile, "${archiveFile.name}.etag").delete()
-        File(archiveFile.parentFile, "${archiveFile.name}.download").delete()
-        _state.value = _state.value.copy(modelInstalled = false)
     }
 
     suspend fun deleteGeneratedImage(imagePath: String) = withContext(Dispatchers.IO) {
