@@ -53,6 +53,7 @@ fun IsolateItem(
     onDuplicate: () -> Unit,
     onRename: () -> Unit,
     onCopyAll: () -> Unit,
+    onShare: () -> Unit,
     onEnterSelectionMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -261,6 +262,7 @@ fun IsolateItem(
                                     Triple("Duplicate", AppIcons.Copy, onDuplicate),
                                     Triple("Rename", AppIcons.Edit, onRename),
                                     Triple("Copy All Text", AppIcons.CopyAll, onCopyAll),
+                                    Triple("Share Conversation", AppIcons.Share, onShare),
                                     Triple("Select Multiple", AppIcons.Check, onEnterSelectionMode)
                                 )
 

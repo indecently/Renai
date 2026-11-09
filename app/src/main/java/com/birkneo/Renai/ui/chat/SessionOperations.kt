@@ -117,8 +117,13 @@ fun ChatViewModel.getActiveLtmFactsFlow(sessionId: String): Flow<List<com.birkne
 }
 
 suspend fun ChatViewModel.getFullChatText(sessionId: String): String {
-    val messagesList = repository.getRecentMessages(sessionId, 1000)
+    val messagesList = repository.getAllMessages(sessionId)
     return messagesList.joinToString("\n\n") { "${it.role}: ${it.text}" }
+}
+
+suspend fun ChatViewModel.getSessionMarkdown(sessionId: String): String {
+    val session = repository.getSessionById(sessionId) ?: return ""
+    return ConversationExportFormatter.toMarkdown(session, repository.getAllMessages(sessionId))
 }
 
 fun ChatViewModel.updateSessionPersona(sessionId: String, persona: String?) {

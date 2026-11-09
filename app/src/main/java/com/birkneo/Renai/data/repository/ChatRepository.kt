@@ -215,6 +215,15 @@ class ChatRepository(private val chatDao: ChatDao) {
         }
     }
 
+    suspend fun getAllMessages(sessionId: String): List<ChatMessage> {
+        val session = chatDao.getSessionById(sessionId) ?: return emptyList()
+        return if (session.isIncognito) {
+            _volatileMessages.value[sessionId].orEmpty()
+        } else {
+            chatDao.getAllMessagesForSession(sessionId).map { it.toDomain() }
+        }
+    }
+
     suspend fun getConversationDigest(sessionId: String): ConversationContextDigest {
         val session = chatDao.getSessionById(sessionId) ?: return ConversationContextDigest()
         if (session.isIncognito) {

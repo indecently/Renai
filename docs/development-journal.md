@@ -231,3 +231,11 @@
 - **Implementation:** Added bounded retry delay for zero-length reads; fatal initialization/read failures now stop capture and close the recognizer pipe. Voice calls show a retryable microphone error state, and the assistant overlay reports the same failure instead of appearing to listen forever.
 - **Validation:** Added unit coverage for read-result classification. `testDebugUnitTest assembleDebug` passed. No device was connected for microphone runtime validation.
 - **Experiments / unsuccessful attempts:** The first test draft referenced a companion-nested enum in a way Kotlin's test source could not resolve; moved the classification enum to package scope and reran the full validation successfully.
+
+## 2026-11-09 — Full conversation export and sharing
+
+- **Finding:** Session management offered clipboard copying but silently limited it to the newest 1,000 messages, and there was no share/export path for conversations.
+- **Decision:** Add an explicit Markdown-style share action to the existing session menu, load the full session history (including volatile incognito messages), and omit private media URIs from shared text.
+- **Implementation:** Added an all-messages repository read, corrected Copy All Text to include the whole conversation, and added a Share Conversation action through Android's Sharesheet. Exports include role/timestamp headings, attachment placeholders, and a clear incognito-session label.
+- **Validation:** Added formatter tests for chronology, attachment path redaction, and incognito labeling. `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

@@ -1,5 +1,6 @@
 package com.birkneo.Renai.ui.isolates
 
+import android.content.Intent
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -249,6 +250,21 @@ fun IsolatesScreen(
                                 scope.launch {
                                     val text = viewModel.getFullChatText(session.id)
                                     clipboardManager.setText(AnnotatedString(text))
+                                }
+                            },
+                            onShare = {
+                                scope.launch {
+                                    val markdown = viewModel.getSessionMarkdown(session.id)
+                                    if (markdown.isNotBlank()) {
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, session.title)
+                                            putExtra(Intent.EXTRA_TEXT, markdown)
+                                        }
+                                        context.startActivity(
+                                            Intent.createChooser(shareIntent, "Share conversation")
+                                        )
+                                    }
                                 }
                             },
                             onEnterSelectionMode = {

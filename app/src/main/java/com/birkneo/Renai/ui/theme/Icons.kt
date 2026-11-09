@@ -32,6 +32,7 @@ object AppIcons {
     val Shield = Icons.Rounded.Shield
     val Copy = Icons.Rounded.ContentCopy
     val CopyAll = Icons.Rounded.CopyAll
+    val Share = Icons.Rounded.Share
     val More = Icons.Rounded.MoreVert
     val Palette = Icons.Rounded.Palette
     val Image = Icons.Rounded.Image
