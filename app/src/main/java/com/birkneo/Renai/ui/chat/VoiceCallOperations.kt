@@ -372,6 +372,11 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                                     } else if (_isVoiceCallActive.value && _isVoiceCallMuted.value) {
                                         _voiceCallState.value = VoiceCallState.MUTED
                                     }
+                                },
+                                onError = {
+                                    if (voiceCallTurnJob === thisTurn) {
+                                        _voiceCallAiSubtitle.value = "Voice playback failed. The response is still being saved."
+                                    }
                                 }
                             )
 

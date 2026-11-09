@@ -37,7 +37,7 @@ The system assistant stores captured screenshots as managed private media. Files
 
 Assistant inference jobs carry a monotonically increasing request ticket. Only the active ticket can publish completion or stop the foreground-service status, so cancellation of a previous prompt cannot overwrite a newer response's state.
 
-TTS playback uses a separate generation gate across neural audio, Android system TTS utterances, and streaming voice-call turns. Cancelling or replacing playback invalidates that generation; stale jobs and delayed platform callbacks cannot reset the active turn's speaking and amplitude state or complete its voice-call callback.
+TTS playback uses a separate generation gate across neural audio, Android system TTS utterances, and streaming voice-call turns. Cancelling or replacing playback invalidates that generation; stale jobs and delayed platform callbacks cannot reset the active turn's speaking and amplitude state or complete its voice-call callback. Streaming synthesis failures are contained, reported in the existing voice-call status text, and defer microphone rearming until model output has finished.
 
 Chat sends set an in-flight state before asynchronous media copying begins. The composer shows a sending indicator and rejects duplicate send requests until the user message is committed. If persistence fails, the draft and its attachments are restored with a retryable error.
 

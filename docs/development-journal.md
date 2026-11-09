@@ -12,8 +12,8 @@
 
 - **Finding:** Cancelling a neural speech job could run its catch/finalization after a newer utterance began and set shared speaking/amplitude state to idle. Android system TTS callbacks also used reusable utterance IDs, so delayed callbacks could finish a later utterance or voice-call turn.
 - **Decision:** Assign each playback a generation and require it to remain current before publishing state or handling a platform callback. Serialize start/stop transitions and use unique IDs for queued system TTS utterances.
-- **Implementation:** Added `SpeechPlaybackGate`, generation-aware state updates in neural and streaming playback, unique per-playback system TTS utterance prefixes, stale callback filtering, and lazy job publication before start. Voice-call completion callbacks are only consumed by their owning playback.
-- **Validation:** Added gate ownership and invalidation tests. `testDebugUnitTest assembleDebug` passed. Rapid start/stop behavior on Android hardware still needs device validation.
+- **Implementation:** Added `SpeechPlaybackGate`, generation-aware state updates in neural and streaming playback, unique per-playback system TTS utterance prefixes, stale callback filtering, and lazy job publication before start. Neural producer failures now reach the playback supervisor instead of escaping their coroutine; voice-call completion waits for both synthesis input and playback to finish, and an error is shown in the existing status text.
+- **Validation:** Added gate ownership, invalidation, and both-ordering completion tests. `testDebugUnitTest`, `assembleDebug`, and `assembleRelease` passed. Rapid start/stop behavior on Android hardware still needs device validation.
 - **Experiments / unsuccessful attempts:** None.
 
 ## 2026-11-09 — Guard assistant generation ownership
