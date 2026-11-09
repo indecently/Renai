@@ -81,7 +81,8 @@ fun ChatScreen(
     viewModel: ChatViewModel,
     onNavigateToSettings: () -> Unit,
     onNavigateToVoiceCall: () -> Unit = {},
-    onBranchSession: (String) -> Unit = {}
+    onBranchSession: (String, String?) -> Unit = { _, _ -> },
+    respondToMessageId: String? = null
 ) {
     val context = LocalContext.current
     val settingsManager = remember { GemmaContainer.getSettingsManager(context) }
@@ -116,6 +117,12 @@ fun ChatScreen(
         viewModel.selectSession(sessionId)
         val session = chatDao.getSessionById(sessionId)
         backgroundUri = session?.backgroundUri
+    }
+
+    LaunchedEffect(sessionId, modelStatus, respondToMessageId) {
+        if (respondToMessageId != null && modelStatus is ModelStatus.Ready) {
+            viewModel.respondToBranchedUserMessage(sessionId, respondToMessageId)
+        }
     }
 
     DisposableEffect(sessionId) {

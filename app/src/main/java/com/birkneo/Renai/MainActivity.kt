@@ -358,11 +358,17 @@ fun MainApp(
                                         backStack.add(Screen.VoiceCall(sessionId = key.sessionId))
                                     }
                                 },
-                                onBranchSession = { branchedSessionId ->
+                                onBranchSession = { branchedSessionId, respondToMessageId ->
                                     if (!isGenerating && backStack.last() == key) {
-                                        backStack.add(Screen.Chat(sessionId = branchedSessionId))
+                                        backStack.add(
+                                            Screen.Chat(
+                                                sessionId = branchedSessionId,
+                                                respondToMessageId = respondToMessageId
+                                            )
+                                        )
                                     }
-                                }
+                                },
+                                respondToMessageId = key.respondToMessageId
                             )
                         }
                         is Screen.VoiceCall -> NavEntry(

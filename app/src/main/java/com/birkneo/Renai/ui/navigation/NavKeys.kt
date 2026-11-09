@@ -9,7 +9,10 @@ sealed interface Screen : NavKey {
     data object Isolates : Screen
 
     @Serializable
-    data class Chat(val sessionId: String) : Screen
+    data class Chat(
+        val sessionId: String,
+        val respondToMessageId: String? = null
+    ) : Screen
 
     @Serializable
     data object Settings : Screen

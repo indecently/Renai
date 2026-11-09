@@ -46,4 +46,13 @@ class ConversationBranchTest {
             )
         )
     }
+
+    @Test
+    fun branchRequestsAnotherAnswerOnlyWhenItEndsAtAUserPrompt() {
+        val userMessage = ChatMessage(id = "user", role = MessageRole.USER, text = "Explain this")
+        val assistantMessage = ChatMessage(id = "assistant", role = MessageRole.ASSISTANT, text = "An answer")
+
+        assertEquals("user", branchResponseMessageId(listOf(userMessage)))
+        assertNull(branchResponseMessageId(listOf(userMessage, assistantMessage)))
+    }
 }

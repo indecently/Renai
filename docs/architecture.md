@@ -31,6 +31,8 @@ Text, Markdown, source-code, JSON, CSV, YAML, and XML documents are read locally
 
 `ImageGenerationScreen` is a separate destination opened from the home FAB menu. It owns the prompt, model setup, progress, and a private on-device history of generated images; image outputs are not added to chat transcripts. Sharing an image uses a scoped `FileProvider` URI and grants read access only through the Android share intent.
 
+Branching from a user message creates an independent session and regenerates a response to that copied prompt. Branching from an assistant message creates the prefix without automatically sending another turn.
+
 Message rendering is divided into focused components under `ui/chat/components/`: `MessageBubble` provides the message shell and actions; `RichMessageContent` coordinates the content; separate files parse Markdown and render prose, code, tables, and audio.
 
 ## Inference and memory

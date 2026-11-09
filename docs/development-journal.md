@@ -439,3 +439,11 @@
 - **Implementation:** Replaced response and prompt logging with character counts; embedding diagnostics now report input length and duration only.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. A source search confirmed the content-bearing log statements are gone.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Continue branches from user prompts
+
+- **Finding:** Branching at a user message created a transcript ending with an unanswered prompt. The existing “Regenerate” action applies only to the latest assistant message, so the branch could not produce an alternate answer to the selected prompt.
+- **Decision:** Automatically respond to the copied user prompt when that is the final message in a newly opened branch. Branches ending at assistant messages remain ready for a new user turn.
+- **Implementation:** Added a one-shot continuation ID to the chat navigation key, wait for session selection/seeding to finish, confirm the target is still the branch's last user message, then invoke normal inference with its text and copied attachments. Requests are retried when the model becomes ready and won't run for an already-advanced branch.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Added unit coverage for user versus assistant branch continuation. No Android device was attached for runtime navigation verification.
+- **Experiments / unsuccessful attempts:** The first compile caught a callback default-arity mismatch and an invalid coroutine import; both were corrected before the passing build.

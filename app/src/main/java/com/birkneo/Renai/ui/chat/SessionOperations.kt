@@ -146,10 +146,55 @@ internal fun branchMessagesThroughTarget(
     }
 }
 
+internal fun branchResponseMessageId(messages: List<ChatMessage>): String? =
+    messages.lastOrNull()
+        ?.takeIf { it.role == com.birkneo.Renai.data.MessageRole.USER }
+        ?.id
+
+private val branchResponseRequests = ConcurrentHashMap.newKeySet<String>()
+
+fun ChatViewModel.respondToBranchedUserMessage(sessionId: String, messageId: String) {
+    if (currentSessionId != sessionId || isGenerating.value || _isSendingMessage.value ||
+        _modelStatus.value !is com.birkneo.Renai.ai.ModelStatus.Ready
+    ) return
+    val requestKey = "$sessionId:$messageId"
+    if (!branchResponseRequests.add(requestKey)) return
+
+    viewModelScope.launch {
+        try {
+            messageCollectionJob?.join()
+            if (currentSessionId != sessionId || isGenerating.value || _isSendingMessage.value ||
+                _modelStatus.value !is com.birkneo.Renai.ai.ModelStatus.Ready
+            ) return@launch
+
+            val lastMessage = repository.getLastMessage(sessionId)
+            if (lastMessage?.id != messageId || lastMessage.role != com.birkneo.Renai.data.MessageRole.USER) {
+                return@launch
+            }
+            inferenceSessionId = null
+            retriggerInference(
+                lastMessage.text,
+                lastMessage.imageUri,
+                lastMessage.audioUri,
+                lastMessage.id,
+                lastMessage.documentName,
+                lastMessage.documentText
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            _messageSendError.value = error.message ?: "Could not generate a response for this branch."
+            android.util.Log.e("SessionOperations", "Unable to continue branched conversation $sessionId", error)
+        } finally {
+            branchResponseRequests.remove(requestKey)
+        }
+    }
+}
+
 fun ChatViewModel.branchConversationAt(
     sessionId: String,
     messageId: String,
-    onCreated: (String) -> Unit
+    onCreated: (String, String?) -> Unit
 ) {
     if (currentSessionId == sessionId && (isGenerating.value || _isSendingMessage.value)) return
     if (!branchingMessageIds.add(messageId)) return
@@ -163,6 +208,7 @@ fun ChatViewModel.branchConversationAt(
                 repository.getAllMessages(sessionId),
                 messageId
             ) ?: throw IllegalStateException("That message is no longer available to branch from.")
+            val responseMessageId = branchResponseMessageId(branchMessages)
             val branchedSession = sourceSession.copy(
                 id = UUID.randomUUID().toString(),
                 title = "${sourceSession.title} (Branch)".take(80),
@@ -175,7 +221,7 @@ fun ChatViewModel.branchConversationAt(
             )
 
             repository.insertSessionWithMessages(branchedSession, branchMessages)
-            onCreated(branchedSession.id)
+            onCreated(branchedSession.id, responseMessageId)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
