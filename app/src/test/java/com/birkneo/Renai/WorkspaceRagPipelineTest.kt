@@ -170,6 +170,33 @@ class WorkspaceRagPipelineTest {
     }
 
     @Test
+    fun inMemoryBm25FindsCodeIdentifiersWithSmallTypos() {
+        val typoCandidate = CodeChunk(
+            "src/Auth.kt",
+            1,
+            10,
+            "fun authenticateRequest(token: String) = verify(token)",
+            "fun authenticateRequest"
+        )
+        val unrelated = CodeChunk(
+            "src/Theme.kt",
+            1,
+            10,
+            "fun renderTheme(colors: ColorScheme) = colors.primary",
+            "fun renderTheme"
+        )
+        val pipeline = WorkspaceRagPipeline()
+
+        val ranked = pipeline.computeInMemoryBm25Ranking(
+            query = "authentcate",
+            chunkByKey = mapOf("auth" to typoCandidate, "theme" to unrelated),
+            limit = 2
+        )
+
+        assertEquals("auth", ranked.first())
+    }
+
+    @Test
     fun retrievedChunkRetainsItsStrongestMatchingSourceLineForExcerpting() = runBlocking {
         val file = WorkspaceFile(
             projectId = "proj",

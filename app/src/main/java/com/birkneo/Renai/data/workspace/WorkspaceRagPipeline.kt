@@ -795,8 +795,11 @@ class WorkspaceRagPipeline(
         chunkByKey: Map<String, CodeChunk>,
         limit: Int
     ): List<String> {
-        val queryTerms = extractQueryTokens(query)
-        if (queryTerms.isEmpty() || chunkByKey.isEmpty()) return emptyList()
+        val baseQueryTerms = extractQueryTokens(query)
+        val queryTerms = baseQueryTerms.flatMap { token ->
+            listOf(token, stemCodeToken(token))
+        }.distinct()
+        if (queryTerms.isEmpty() || chunkByKey.isEmpty() || limit <= 0) return emptyList()
 
         val k1 = 1.5
         val b = 0.75
@@ -809,11 +812,9 @@ class WorkspaceRagPipeline(
 
         for ((key, chunk) in chunkByKey) {
             val docText = "${chunk.filePath} ${chunk.headerHint ?: ""} ${chunk.content}"
-            val terms = docText.split(Regex("[^a-zA-Z0-9_]+"))
-                .flatMap { raw ->
-                    val subs = raw.split(Regex("(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_"))
-                    (listOf(raw) + subs).map { it.lowercase() }.filter { it.length >= 2 }
-                }
+            val terms = extractQueryTokens(docText).flatMap { token ->
+                listOf(token, stemCodeToken(token))
+            }
             docLengths[key] = terms.size
             totalLength += terms.size
 
@@ -842,6 +843,25 @@ class WorkspaceRagPipeline(
                 val denom = tf + k1 * (1.0 - b + b * (dl / avgDl))
                 score += idf * ((tf * (k1 + 1.0)) / denom)
             }
+
+            // Keep typo tolerance conservative: fuzzy matches apply only to query terms of at
+            // least five characters, only when neither the token nor its stem matched exactly.
+            val vocabulary = tfMap.keys
+            for (queryTerm in baseQueryTerms) {
+                val stem = stemCodeToken(queryTerm)
+                if ((tfMap[queryTerm] ?: 0) > 0 || (tfMap[stem] ?: 0) > 0) continue
+                val queryTrigrams = codeTokenTrigrams(queryTerm)
+                if (queryTrigrams.isEmpty()) continue
+                val bestSimilarity = vocabulary.asSequence()
+                    .filter { it.length >= 5 }
+                    .map { candidate -> jaccard(queryTrigrams, codeTokenTrigrams(candidate)) }
+                    .maxOrNull() ?: 0.0
+                if (bestSimilarity >= 0.34) {
+                    val df = docFreq[queryTerm] ?: 0
+                    val idf = ln(1.0 + (nDocs - df + 0.5) / (df + 0.5))
+                    score += idf * bestSimilarity * 0.35
+                }
+            }
             if (score > 0.0) {
                 scores.add(key to score)
             }
@@ -850,6 +870,24 @@ class WorkspaceRagPipeline(
         return scores.sortedByDescending { it.second }
             .take(limit)
             .map { it.first }
+    }
+
+    private fun stemCodeToken(token: String): String = when {
+        token.length > 6 && token.endsWith("ings") -> token.dropLast(4)
+        token.length > 5 && token.endsWith("ing") -> token.dropLast(3)
+        token.length > 5 && token.endsWith("ies") -> token.dropLast(3) + "y"
+        token.length > 4 && token.endsWith("ed") -> token.dropLast(2)
+        token.length > 4 && token.endsWith("es") -> token.dropLast(2)
+        token.length > 5 && token.endsWith("s") && !token.endsWith("ss") -> token.dropLast(1)
+        else -> token
+    }
+
+    private fun codeTokenTrigrams(token: String): Set<String> = token.windowed(3).toSet()
+
+    private fun jaccard(a: Set<String>, b: Set<String>): Double {
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        val intersectionSize = a.intersect(b).size
+        return intersectionSize.toDouble() / (a.size + b.size - intersectionSize)
     }
 
     private fun putInMemoryCache(key: String, vector: FloatArray) {

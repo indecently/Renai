@@ -207,3 +207,11 @@
 - **Implementation:** Parent expansion now normalizes negative margins, clamps source ranges, and never shrinks a child window to satisfy the parent-span cap. Added regression coverage with a 26-line child and a 10-line requested span.
 - **Validation:** `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Typo-tolerant workspace code search
+
+- **Finding:** Workspace lexical BM25 required exact token matches, so a small typo in a symbol name could produce no in-memory sparse candidate when dense embeddings were unavailable.
+- **Decision:** Add a conservative character-trigram fallback for longer query terms while keeping exact/stem matches dominant and limiting fuzzy influence.
+- **Implementation:** Workspace BM25 now uses camel/snake tokens with light suffix stemming and awards a low-weight fuzzy match only for query terms of at least five characters with trigram Jaccard similarity of 0.34 or higher. Added a typo regression for `authentcate` against `authenticateRequest`.
+- **Validation:** `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.
