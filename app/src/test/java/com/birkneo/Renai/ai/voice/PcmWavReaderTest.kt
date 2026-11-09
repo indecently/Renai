@@ -13,6 +13,20 @@ import org.junit.Test
 class PcmWavReaderTest {
 
     @Test
+    fun finalOnDeviceTranscriptTakesPriorityOverPartialRecognition() {
+        assertEquals(
+            "Final words",
+            selectBestOnDeviceTranscript(listOf("Final words"), "Earlier partial words")
+        )
+    }
+
+    @Test
+    fun partialTranscriptSurvivesRecognitionFailureOrTimeout() {
+        assertEquals("Keep these words", selectBestOnDeviceTranscript(null, " Keep these words "))
+        assertNull(selectBestOnDeviceTranscript(listOf(" "), null))
+    }
+
+    @Test
     fun parsesRecordedPcmFormatAndLeavesStreamAtAudioPayload() {
         val pcm = byteArrayOf(1, 2, 3, 4, 5, 6)
         val input = ByteArrayInputStream(buildWav(pcm))

@@ -591,3 +591,11 @@
 - **Implementation:** The action copies only a validated RenAI-generated PNG to `Pictures/Renai`, marks the MediaStore item pending during the write, removes the incomplete destination on failure, and reports success or failure in the existing snackbar.
 - **Validation:** Added path-policy coverage to ensure only image files from the app's generated-image directory can be exported. `testDebugUnitTest assembleDebug` passed. No Android device was attached for MediaStore gallery verification.
 - **Experiments / unsuccessful attempts:** The first patch context did not match the existing coroutine import layout; no source files changed before applying the updated patch.
+
+## 2026-11-09 — Retain partial offline voice-note transcripts
+
+- **Finding:** The on-device recognizer tracked partial voice-note results but discarded them when recognition ended with an error, timed out, or the audio stream ended early.
+- **Decision:** Prefer a usable final result, but preserve a non-empty partial transcript as a recovery fallback so the user does not lose all recognized content.
+- **Implementation:** A shared transcript selector now normalizes final candidates and falls back to the latest partial text on recognition errors, timeouts, and incomplete audio streaming.
+- **Validation:** Added unit coverage for final-result priority, partial fallback, and blank-result rejection. `testDebugUnitTest assembleDebug` passed. No Android device was attached to exercise recognizer errors or timeouts.
+- **Experiments / unsuccessful attempts:** The first patch context did not match existing test imports; no files changed before applying the narrower patch.

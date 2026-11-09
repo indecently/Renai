@@ -126,10 +126,7 @@ class RecordedAudioTranscriber(context: Context) {
                     override fun onResults(results: Bundle?) {
                         val candidates = results
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val transcript = candidates
-                            ?.firstOrNull()
-                            ?.takeIf { it.isNotBlank() }
-                            ?: latestPartialTranscript
+                        val transcript = selectBestOnDeviceTranscript(candidates, latestPartialTranscript)
                         Log.i(
                             TAG,
                             "On-device recognition returned ${candidates?.size ?: 0} candidates; " +
@@ -140,7 +137,7 @@ class RecordedAudioTranscriber(context: Context) {
 
                     override fun onError(error: Int) {
                         Log.i(TAG, "On-device recognition ended with error=$error")
-                        complete(null)
+                        complete(latestPartialTranscript)
                     }
                 })
 
@@ -164,7 +161,7 @@ class RecordedAudioTranscriber(context: Context) {
                     timeoutJob = CoroutineScope(continuation.context).launch(Dispatchers.Main.immediate) {
                         delay(timeoutMs)
                         Log.w(TAG, "On-device recognition timed out")
-                        complete(null)
+                        complete(latestPartialTranscript)
                     }
 
                     val output = requireNotNull(writer)
@@ -184,7 +181,7 @@ class RecordedAudioTranscriber(context: Context) {
                             }
                             output.flush()
                             if (remaining > 0L) {
-                                withContext(Dispatchers.Main.immediate) { complete(null) }
+                                withContext(Dispatchers.Main.immediate) { complete(latestPartialTranscript) }
                             }
                         } catch (error: Exception) {
                             if (isActive) {
@@ -221,3 +218,10 @@ class RecordedAudioTranscriber(context: Context) {
         const val PCM_BITS_PER_SAMPLE = 16
     }
 }
+
+internal fun selectBestOnDeviceTranscript(candidates: List<String>?, partialTranscript: String?): String? =
+    candidates
+        ?.firstOrNull { it.isNotBlank() }
+        ?.trim()
+        ?.ifBlank { null }
+        ?: partialTranscript?.trim()?.ifBlank { null }
