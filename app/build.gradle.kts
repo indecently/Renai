@@ -119,6 +119,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.jsoup)
+    implementation(libs.pdfbox.android)
     implementation(libs.onnxruntime.android)
     implementation(libs.litertlm.android)
     implementation(libs.mediapipe.tasks.text)

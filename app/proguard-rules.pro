@@ -23,3 +23,6 @@
 # Keep ONNX Runtime JNI classes for Kokoro-82M / KittenTTS neural synthesis
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
+
+# PDFBox Android treats its JPX decoder as optional; this app extracts text and does not decode JPX images.
+-dontwarn com.gemalto.jp2.JP2Decoder

@@ -3,6 +3,7 @@ package com.birkneo.Renai.util
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -72,6 +73,68 @@ class LocalTextDocumentReaderTest {
         assertEquals("Title: Local notes\n\nHeading & summary Useful content", parsed.text)
         assertTrue(!parsed.text.contains("ignoreThis"))
         assertTrue(!parsed.text.contains("color: red"))
+    }
+
+    @Test
+    fun routesPdfTextThroughTheExistingDocumentAttachmentPath() {
+        val bytes = byteArrayOf('%'.code.toByte(), 'P'.code.toByte(), 'D'.code.toByte(), 'F'.code.toByte())
+        var receivedBytes: ByteArray? = null
+
+        val parsed = LocalTextDocumentReader.parse(
+            name = "brief.pdf",
+            mimeType = "application/pdf",
+            bytes = bytes,
+            pdfTextExtractor = { source ->
+                receivedBytes = source
+                "PDF heading\nUseful content"
+            }
+        )
+
+        assertEquals("brief.pdf", parsed.name)
+        assertEquals("PDF heading\nUseful content", parsed.text)
+        assertTrue(receivedBytes!!.contentEquals(bytes))
+    }
+
+    @Test
+    fun boundedPdfWriterStopsAtTheCharacterBudget() {
+        val output = BoundedPdfTextWriter(maximumCharacters = 5)
+        val error = runCatching { output.write("abcdef".toCharArray(), 0, 6) }.exceptionOrNull()
+
+        assertTrue(error is IOException)
+        assertEquals("abcde", output.text())
+    }
+
+    @Test
+    fun rejectsOversizedPdfBeforeExtraction() {
+        var extractorCalled = false
+        val error = runCatching {
+            LocalTextDocumentReader.parse(
+                name = "large.pdf",
+                mimeType = "application/pdf",
+                bytes = ByteArray(LocalTextDocumentReader.MAX_PDF_BYTES + 1),
+                pdfTextExtractor = {
+                    extractorCalled = true
+                    "unreachable"
+                }
+            )
+        }.exceptionOrNull()
+
+        assertTrue(error?.message.orEmpty().contains("16 MB"))
+        assertTrue(!extractorCalled)
+    }
+
+    @Test
+    fun reportsImageOnlyPdfAsUnsupportedSelectableText() {
+        val error = runCatching {
+            LocalTextDocumentReader.parse(
+                name = "scan.pdf",
+                mimeType = "application/pdf",
+                bytes = byteArrayOf(1),
+                pdfTextExtractor = { " \n" }
+            )
+        }.exceptionOrNull()
+
+        assertTrue(error?.message.orEmpty().contains("no selectable text"))
     }
 
     @Test

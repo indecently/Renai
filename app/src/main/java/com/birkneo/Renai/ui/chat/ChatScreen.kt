@@ -393,7 +393,8 @@ fun ChatScreen(
                                     "application/json",
                                     "application/xml",
                                     "application/x-yaml",
-                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                    "application/pdf"
                                 )
                             )
                         },

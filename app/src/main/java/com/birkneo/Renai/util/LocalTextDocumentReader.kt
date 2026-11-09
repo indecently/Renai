@@ -4,8 +4,14 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.birkneo.Renai.data.TextDocumentAttachment
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.Writer
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
@@ -19,16 +25,24 @@ import org.jsoup.Jsoup
 object LocalTextDocumentReader {
     const val MAX_DOCUMENT_BYTES = 128 * 1024
     const val MAX_WORD_ARCHIVE_BYTES = 8 * 1024 * 1024
+    const val MAX_PDF_BYTES = 16 * 1024 * 1024
 
     private const val MAX_WORD_XML_BYTES = 2 * 1024 * 1024
     private const val MAX_WORD_ARCHIVE_ENTRIES = 1_000
     private const val MAX_WORD_UNCOMPRESSED_BYTES = 16 * 1024 * 1024
     private const val WORD_DOCUMENT_PATH = "word/document.xml"
     private const val WORD_DOCUMENT_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    private const val PDF_DOCUMENT_MIME = "application/pdf"
+    private const val MAX_PDF_PAGES = 200
+    private const val MAX_PDF_MAIN_MEMORY_BYTES = 8L * 1024 * 1024
+    private const val MAX_PDF_BUFFER_BYTES = 64L * 1024 * 1024
+
+    @Volatile
+    private var pdfResourcesInitialized = false
 
     private val allowedExtensions = setOf(
         "txt", "md", "markdown", "rst", "log", "csv", "json", "xml", "yaml", "yml",
-        "kt", "kts", "java", "py", "js", "ts", "jsx", "tsx", "html", "htm", "css", "docx",
+        "kt", "kts", "java", "py", "js", "ts", "jsx", "tsx", "html", "htm", "css", "docx", "pdf",
         "sh", "sql", "toml", "ini", "properties", "gradle"
     )
 
@@ -36,7 +50,7 @@ object LocalTextDocumentReader {
         val resolver = context.applicationContext.contentResolver
         val mimeType = resolver.getType(uri)?.lowercase()
         val name = queryDisplayName(context, uri)
-        val maxBytes = if (isWordDocument(name, mimeType)) MAX_WORD_ARCHIVE_BYTES else MAX_DOCUMENT_BYTES
+        val maxBytes = maximumInputBytes(name, mimeType)
         val bytes = resolver.openInputStream(uri)?.use { input ->
             val output = ByteArrayOutputStream()
             val buffer = ByteArray(8 * 1024)
@@ -46,23 +60,27 @@ object LocalTextDocumentReader {
                 if (read < 0) break
                 total += read
                 require(total <= maxBytes) {
-                    if (maxBytes == MAX_WORD_ARCHIVE_BYTES) "Word documents must be 8 MB or smaller."
-                    else "Text attachments must be 128 KB or smaller."
+                    sizeLimitMessage(name, mimeType)
                 }
                 output.write(buffer, 0, read)
             }
             output.toByteArray()
         } ?: throw IllegalArgumentException("Renai could not open that document.")
 
-        return parse(name, mimeType, bytes)
+        return parse(name, mimeType, bytes) { pdfBytes -> extractPdfDocumentText(context, pdfBytes) }
     }
 
-    internal fun parse(name: String, mimeType: String?, bytes: ByteArray): TextDocumentAttachment {
+    internal fun parse(
+        name: String,
+        mimeType: String?,
+        bytes: ByteArray,
+        pdfTextExtractor: ((ByteArray) -> String)? = null
+    ): TextDocumentAttachment {
         val wordDocument = isWordDocument(name, mimeType)
-        val maxBytes = if (wordDocument) MAX_WORD_ARCHIVE_BYTES else MAX_DOCUMENT_BYTES
+        val pdfDocument = isPdfDocument(name, mimeType)
+        val maxBytes = maximumInputBytes(name, mimeType)
         require(bytes.size <= maxBytes) {
-            if (wordDocument) "Word documents must be 8 MB or smaller."
-            else "Text attachments must be 128 KB or smaller."
+            sizeLimitMessage(name, mimeType)
         }
         val extension = name.substringAfterLast('.', "").lowercase()
         val looksTextual = mimeType?.startsWith("text/") == true || mimeType in setOf(
@@ -70,35 +88,88 @@ object LocalTextDocumentReader {
             "application/xml",
             "application/x-yaml"
         )
-        require(extension in allowedExtensions || looksTextual || wordDocument) {
-            "Choose a text, Markdown, code, Word, HTML, JSON, CSV, or XML file."
+        require(extension in allowedExtensions || looksTextual || wordDocument || pdfDocument) {
+            "Choose a text, Markdown, code, Word, PDF, HTML, JSON, CSV, or XML file."
         }
 
         require(bytes.isNotEmpty()) { "That document is empty." }
         val htmlDocument = extension in setOf("html", "htm") || mimeType == "text/html"
-        val decodedText = if (wordDocument) {
-            extractWordDocumentText(bytes)
-        } else {
-            try {
-                StandardCharsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes))
-                    .toString()
-                    .removePrefix("\uFEFF")
-            } catch (error: java.nio.charset.CharacterCodingException) {
-                throw IllegalArgumentException("Text attachments must use UTF-8 encoding.", error)
+        val decodedText = when {
+            wordDocument -> extractWordDocumentText(bytes)
+            pdfDocument -> (pdfTextExtractor
+                ?: throw IllegalArgumentException("PDF extraction is unavailable.")).invoke(bytes)
+            else -> {
+                try {
+                    StandardCharsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(bytes))
+                        .toString()
+                        .removePrefix("\uFEFF")
+                } catch (error: java.nio.charset.CharacterCodingException) {
+                    throw IllegalArgumentException("Text attachments must use UTF-8 encoding.", error)
+                }
             }
         }
         val text = if (htmlDocument) extractHtmlText(decodedText) else decodedText
         require('\u0000' !in text) { "That file does not appear to be a text document." }
-        require(text.isNotBlank()) { "That document is empty." }
+        require(text.isNotBlank()) {
+            if (pdfDocument) "This PDF has no selectable text. Scanned PDFs are not supported yet."
+            else "That document is empty."
+        }
         val safeName = name.lineSequence().joinToString(" ").trim().take(120).ifBlank { "Text document" }
         return TextDocumentAttachment(name = safeName, text = text)
     }
 
     private fun isWordDocument(name: String, mimeType: String?): Boolean =
         name.substringAfterLast('.', "").equals("docx", ignoreCase = true) || mimeType == WORD_DOCUMENT_MIME
+
+    private fun isPdfDocument(name: String, mimeType: String?): Boolean =
+        name.substringAfterLast('.', "").equals("pdf", ignoreCase = true) || mimeType == PDF_DOCUMENT_MIME
+
+    private fun maximumInputBytes(name: String, mimeType: String?): Int = when {
+        isWordDocument(name, mimeType) -> MAX_WORD_ARCHIVE_BYTES
+        isPdfDocument(name, mimeType) -> MAX_PDF_BYTES
+        else -> MAX_DOCUMENT_BYTES
+    }
+
+    private fun sizeLimitMessage(name: String, mimeType: String?): String = when (maximumInputBytes(name, mimeType)) {
+        MAX_WORD_ARCHIVE_BYTES -> "Word documents must be 8 MB or smaller."
+        MAX_PDF_BYTES -> "PDF documents must be 16 MB or smaller."
+        else -> "Text attachments must be 128 KB or smaller."
+    }
+
+    internal fun extractPdfDocumentText(context: Context, bytes: ByteArray): String {
+        try {
+            if (!pdfResourcesInitialized) {
+                synchronized(this) {
+                    if (!pdfResourcesInitialized) {
+                        PDFBoxResourceLoader.init(context.applicationContext)
+                        pdfResourcesInitialized = true
+                    }
+                }
+            }
+            val memoryUsage = MemoryUsageSetting
+                .setupMixed(MAX_PDF_MAIN_MEMORY_BYTES, MAX_PDF_BUFFER_BYTES)
+                .setTempDir(context.cacheDir)
+            PDDocument.load(ByteArrayInputStream(bytes), memoryUsage).use { document ->
+                require(document.numberOfPages in 1..MAX_PDF_PAGES) {
+                    "PDFs must contain between 1 and $MAX_PDF_PAGES pages."
+                }
+                val output = BoundedPdfTextWriter(MAX_DOCUMENT_BYTES)
+                try {
+                    PDFTextStripper().apply { sortByPosition = true }.writeText(document, output)
+                } catch (_: PdfTextLimitReached) {
+                    // The writer retained a complete bounded prefix and stopped further extraction.
+                }
+                return output.text().trim()
+            }
+        } catch (error: IllegalArgumentException) {
+            throw error
+        } catch (error: Exception) {
+            throw IllegalArgumentException("Could not read that PDF. Choose a valid, text-based PDF.", error)
+        }
+    }
 
     private fun extractHtmlText(html: String): String {
         val document = Jsoup.parse(html)
@@ -223,3 +294,26 @@ object LocalTextDocumentReader {
             ?: "Text document"
     }
 }
+
+internal class BoundedPdfTextWriter(private val maximumCharacters: Int) : Writer() {
+    private val content = StringBuilder(minOf(maximumCharacters, 8 * 1024))
+
+    override fun write(buffer: CharArray, offset: Int, length: Int) {
+        require(offset >= 0 && length >= 0 && offset + length <= buffer.size)
+        val remaining = maximumCharacters - content.length
+        if (length > remaining) {
+            if (remaining > 0) content.append(buffer, offset, remaining)
+            throw PdfTextLimitReached()
+        }
+        content.append(buffer, offset, length)
+    }
+
+    override fun flush() = Unit
+    override fun close() = Unit
+
+    fun text(): String = content.toString().let { value ->
+        if (value.lastOrNull()?.isHighSurrogate() == true) value.dropLast(1) else value
+    }
+}
+
+private class PdfTextLimitReached : IOException()

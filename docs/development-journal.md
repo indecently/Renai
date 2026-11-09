@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Attach text-based PDFs to local chat
+
+- **Finding:** The existing local document path handled text, HTML, and DOCX, but users could not attach text-based PDF manuals or reports for on-device analysis.
+- **Decision:** Add PDF parsing to the current attachment flow and keep the original chat UI intact. Bound PDF file size, page count, parser memory/scratch storage, and extracted output so parsing cannot introduce unbounded memory or prompt growth. Report scanned PDFs clearly instead of attaching empty content.
+- **Implementation:** Added PDFBox Android and initialized its resources once from the application context. The reader extracts PDF text locally into the existing untrusted-document prompt path, caps the output at 128 KB, and limits parser buffering to 8 MB in memory and 64 MB total in the app cache. The document picker now includes `application/pdf`.
+- **Validation:** Added tests for PDF dispatch, input-size rejection, empty-text feedback, and bounded extraction output, plus an Android instrumentation test that creates and extracts a small PDF. Unit tests and debug/release builds passed. No Android device was attached to run the instrumentation test.
+- **Experiments / unsuccessful attempts:** The first release minification failed because PDFBox Android references its optional JPX decoder. Confirmed the library documents JPX decoding as optional and added the generated R8 warning rule; text extraction does not depend on JPX image decoding.
+
 ## 2026-11-09 — Bound imported chat attachment storage
 
 - **Finding:** Image and audio attachments from content providers were streamed into permanent app storage without a byte limit. A very large or unbounded provider stream could consume excessive device storage before the send failed.
