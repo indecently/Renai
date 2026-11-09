@@ -282,10 +282,12 @@ class WorkspaceRagPipeline(
             val lines = file.content.lines()
             if (lines.isEmpty()) return@map chunk
 
-            val spanLimit = maxSpanLines.coerceAtLeast(1)
             val rawStartIdx = (chunk.startLine - 1).coerceIn(0, lines.lastIndex)
-            val rawEndIdx = chunk.endLine.coerceIn(1, lines.size)
-            var expandedStartIdx = (rawStartIdx - marginLines).coerceAtLeast(0)
+            val rawEndIdx = chunk.endLine.coerceIn(rawStartIdx + 1, lines.size)
+            val childSpan = rawEndIdx - rawStartIdx
+            val spanLimit = maxOf(maxSpanLines.coerceAtLeast(1), childSpan)
+            val margin = marginLines.coerceAtLeast(0)
+            var expandedStartIdx = (rawStartIdx - margin).coerceAtLeast(0)
             // A declaration can be farther away than the old fixed 15-line lookback, especially
             // when a retrieved child window lands in the middle of a long function. Search only
             // as far as the context span could reasonably include.
@@ -300,7 +302,7 @@ class WorkspaceRagPipeline(
             // Keep the full matched child in the expanded range, even when the declaration
             // lookback or requested margin would otherwise push the end past the span cap.
             expandedStartIdx = expandedStartIdx.coerceAtLeast(minStartForSpan)
-            val desiredEndIdx = (rawEndIdx + marginLines).coerceAtMost(lines.size)
+            val desiredEndIdx = (rawEndIdx + margin).coerceAtMost(lines.size)
             val cappedEndIdx = min(desiredEndIdx, expandedStartIdx + spanLimit)
 
             val slice = lines.subList(expandedStartIdx, cappedEndIdx)

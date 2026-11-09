@@ -407,6 +407,29 @@ class WorkspaceRagPipelineTest {
     }
 
     @Test
+    fun parentExpansionNeverDropsChildWhenChildExceedsRequestedSpan() {
+        val file = WorkspaceFile(
+            projectId = "proj",
+            path = "src/WideChunk.kt",
+            content = (1..50).joinToString("\n") { "val line$it = $it" },
+            language = "kotlin"
+        )
+        val child = CodeChunk(file.path, 10, 35, (10..35).joinToString("\n") { "val line$it = $it" })
+
+        val expanded = WorkspaceRagPipeline().expandAndMergeParentContexts(
+            chunks = listOf(child),
+            fileByPath = mapOf(file.path to file),
+            marginLines = 8,
+            maxSpanLines = 10
+        ).single()
+
+        assertEquals(10, expanded.startLine)
+        assertEquals(35, expanded.endLine)
+        assertTrue(expanded.content.contains("val line10 = 10"))
+        assertTrue(expanded.content.contains("val line35 = 35"))
+    }
+
+    @Test
     fun testLtmConsolidatorAtomicParsingDeduplicationAndSupersession() {
         val rawModelOutput = """
             Here is the consolidated memory:

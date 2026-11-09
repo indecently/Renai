@@ -199,3 +199,11 @@
 - **Implementation:** `expandAndMergeParentContexts` now uses `maxSpanLines` for declaration lookup and preserves the child window when applying the maximum span. Added regression coverage for a declaration 45 lines before the matched window.
 - **Validation:** `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Preserve oversized retrieved child windows
+
+- **Finding:** A caller can request a parent span smaller than a retrieved child window. Clamping the parent to that smaller value can create an invalid slice or drop the match itself.
+- **Decision:** Treat the child window as the minimum span; apply the configured maximum to parent context around it.
+- **Implementation:** Parent expansion now normalizes negative margins, clamps source ranges, and never shrinks a child window to satisfy the parent-span cap. Added regression coverage with a 26-line child and a 10-line requested span.
+- **Validation:** `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.
