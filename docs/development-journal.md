@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Relock after background inactivity
+
+- **Finding:** App Screen Lock started locked for a new activity process but did not relock when the user left the app and returned to the still-running activity.
+- **Decision:** Add a 30-second background grace period. Brief app switches remain uninterrupted; longer background periods require the existing passcode again. Transient assistant sessions are closed on relock so they cannot bypass the lock state.
+- **Implementation:** MainActivity tracks background time with monotonic elapsed realtime, schedules relock while stopped, and checks the timeout again on resume. The Security setting explains the timeout and reiterates that the passcode does not encrypt database files.
+- **Validation:** Added deterministic policy tests for the grace-period boundary and invalid elapsed-time ordering. Full `testDebugUnitTest assembleDebug` passed. No device was available to verify task-switching behavior.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound web browsing caches
 
 - **Finding:** Web search and page Markdown caches had TTL checks but retained expired entries indefinitely, and the search cache key ignored `maxResults`, allowing a cached short result list to answer a later request for more results.

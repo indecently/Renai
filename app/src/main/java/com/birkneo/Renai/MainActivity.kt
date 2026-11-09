@@ -2,6 +2,9 @@ package com.birkneo.Renai
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -40,6 +43,7 @@ import androidx.navigation3.ui.NavDisplay
 import com.birkneo.Renai.ai.ModelPersistenceService
 import com.birkneo.Renai.di.GemmaContainer
 import com.birkneo.Renai.data.parseExternalShare
+import com.birkneo.Renai.util.AppLockLifecyclePolicy
 import com.birkneo.Renai.service.RenaiAssistantTileService
 import com.birkneo.Renai.ui.assistant.AssistantOverlaySheet
 import com.birkneo.Renai.ui.chat.ChatScreen
@@ -69,6 +73,48 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val intentFlow = MutableStateFlow<Intent?>(null)
     private val _assistantIntentConsumed = MutableStateFlow(false)
+    private val lockTimeoutHandler = Handler(Looper.getMainLooper())
+    private var activeChatViewModel: ChatViewModel? = null
+    private var backgroundedAtElapsedRealtime: Long? = null
+    private val relockAfterBackground = Runnable {
+        relockForBackground()
+    }
+
+    private fun relockForBackground() {
+        val viewModel = activeChatViewModel ?: return
+        viewModel.setUnlocked(false)
+        if (viewModel.isTransientUnlock.value) {
+            viewModel.closeSession()
+            viewModel.setTransientUnlock(false)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        lockTimeoutHandler.removeCallbacks(relockAfterBackground)
+        val backgroundedAt = backgroundedAtElapsedRealtime
+        backgroundedAtElapsedRealtime = null
+        if (AppLockLifecyclePolicy.shouldRelock(backgroundedAt, SystemClock.elapsedRealtime())) {
+            relockForBackground()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations || isFinishing) return
+        val backgroundedAt = SystemClock.elapsedRealtime()
+        backgroundedAtElapsedRealtime = backgroundedAt
+        lockTimeoutHandler.postDelayed(
+            relockAfterBackground,
+            AppLockLifecyclePolicy.BACKGROUND_GRACE_PERIOD_MILLIS
+        )
+    }
+
+    override fun onDestroy() {
+        lockTimeoutHandler.removeCallbacks(relockAfterBackground)
+        activeChatViewModel = null
+        super.onDestroy()
+    }
 
     // OPTIMIZATION: Memory Pressure Watchdog
     // Automatically flushes caches if the system is low on RAM to prevent OOM
@@ -111,6 +157,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             LocalGemmaChatTheme {
                 val viewModel: ChatViewModel = viewModel()
+                activeChatViewModel = viewModel
 
                 // OPTIMIZATION: Root-level state observation is minimized.
                 // modelStatus is now observed internally by GlobalLoadingOverlay.
