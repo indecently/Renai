@@ -137,6 +137,7 @@ fun WaveformVisualizer(
 }
 
 internal enum class RightActionMode {
+    SENDING,
     STOP,
     SEND,
     VOICE_AND_MIC
@@ -145,9 +146,11 @@ internal enum class RightActionMode {
 internal fun resolveRightActionMode(
     isGenerating: Boolean,
     text: String,
-    hasAttachment: Boolean
+    hasAttachment: Boolean,
+    isSending: Boolean = false
 ): RightActionMode = when {
     isGenerating -> RightActionMode.STOP
+    isSending -> RightActionMode.SENDING
     text.isNotBlank() || hasAttachment -> RightActionMode.SEND
     else -> RightActionMode.VOICE_AND_MIC
 }
@@ -166,6 +169,7 @@ fun ChatInput(
     isReasoningMode: Boolean,
     onReasoningToggle: (Boolean) -> Unit,
     isGenerating: Boolean,
+    isSending: Boolean = false,
     isRecording: Boolean,
     amplitude: Float,
     enabled: Boolean,
@@ -219,8 +223,8 @@ fun ChatInput(
         label = "AuraAlpha"
     )
 
-    val rightMode = remember(isGenerating, text, hasAttachment) {
-        resolveRightActionMode(isGenerating, text, hasAttachment)
+    val rightMode = remember(isGenerating, isSending, text, hasAttachment) {
+        resolveRightActionMode(isGenerating, text, hasAttachment, isSending)
     }
 
     Column(
@@ -472,6 +476,19 @@ fun ChatInput(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         when (mode) {
+                            RightActionMode.SENDING -> {
+                                Box(
+                                    modifier = Modifier.size(40.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+
                             RightActionMode.STOP -> {
                                 Box(
                                     modifier = Modifier

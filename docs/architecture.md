@@ -21,6 +21,8 @@ Database messages and the active streaming response have separate flows. This ke
 
 `ChatInput` shows Send when the composer has text or a pending image, audio, or text-document attachment. The add menu keeps photo selection and text-file context as separate actions.
 
+Chat sends set an in-flight state before asynchronous media copying begins. The composer shows a sending indicator and rejects duplicate send requests until the user message is committed. If persistence fails, the draft and its attachments are restored with a retryable error.
+
 Text, Markdown, source-code, JSON, CSV, YAML, and XML documents are read locally through the Android document picker, capped at 128 KB, and stored as part of the user message. The active turn labels document content as untrusted reference data and fits an excerpt to the remaining input-token budget while preserving both the beginning and end. Incognito documents remain in the repository's volatile message state.
 
 `ImageGenerationScreen` is a separate destination opened from the home FAB menu. It owns the prompt, model setup, progress, and a private on-device history of generated images; image outputs are not added to chat transcripts.

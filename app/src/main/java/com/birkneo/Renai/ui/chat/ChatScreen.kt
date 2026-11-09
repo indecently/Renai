@@ -89,6 +89,8 @@ fun ChatScreen(
     val streamingMessage by viewModel.streamingMessage.collectAsStateWithLifecycle()
     val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
     val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
+    val isSendingMessage by viewModel.isSendingMessage.collectAsStateWithLifecycle()
+    val messageSendError by viewModel.messageSendError.collectAsStateWithLifecycle()
     val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
     val recordingAmplitude by viewModel.recordingAmplitude.collectAsStateWithLifecycle()
     val isCompressing by viewModel.isCompressingContext.collectAsStateWithLifecycle()
@@ -329,18 +331,28 @@ fun ChatScreen(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                         )
                     }
+                    AnimatedVisibility(visible = messageSendError != null) {
+                        Text(
+                            text = messageSendError.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                        )
+                    }
 
                     ChatInput(
                         text = inputText,
-                        onTextChange = { inputText = it },
+                        onTextChange = {
+                            inputText = it
+                            viewModel.clearMessageSendError()
+                        },
                         onSend = {
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            awaitingSproutForNextUserMessage = true
-                            viewModel.sendMessage(inputText)
-                            inputText = ""
-                            coroutineScope.launch {
-                                listState.animateScrollToItem(0)
+                            val accepted = viewModel.sendMessage(inputText) {
+                                inputText = ""
+                                coroutineScope.launch { listState.animateScrollToItem(0) }
                             }
+                            if (accepted) awaitingSproutForNextUserMessage = true
                         },
                         onStop = { viewModel.stopGeneration() },
                         onCameraClick = {
@@ -384,9 +396,10 @@ fun ChatScreen(
                             }
                         },
                         isGenerating = isGenerating,
+                        isSending = isSendingMessage,
                         isRecording = isRecording,
                         amplitude = recordingAmplitude,
-                        enabled = modelStatus is ModelStatus.Ready,
+                        enabled = modelStatus is ModelStatus.Ready && !isSendingMessage,
                         hasAttachment = pendingImage != null || pendingAudio != null || pendingDocument != null,
                         onVoiceCallClick = onNavigateToVoiceCall,
                         sessionId = sessionId
@@ -412,11 +425,13 @@ fun ChatScreen(
                         hasAttachment = pendingImage != null || pendingAudio != null || pendingDocument != null,
                         onSuggestionClick = { prompt ->
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            inputText = prompt
                             if (modelStatus is ModelStatus.Ready) {
-                                viewModel.sendMessage(prompt)
-                                coroutineScope.launch {
-                                    listState.animateScrollToItem(0)
+                                val accepted = viewModel.sendMessage(prompt) {
+                                    inputText = ""
+                                    coroutineScope.launch { listState.animateScrollToItem(0) }
                                 }
+                                if (accepted) awaitingSproutForNextUserMessage = true
                             } else {
                                 inputText = prompt
                             }
@@ -902,8 +917,10 @@ fun ChatScreen(
                     initialUrl = miniBrowserUrl!!,
                     onDismiss = { viewModel.closeMiniBrowser() },
                     onSendPageToChat = { pagePrompt ->
-                        if (modelStatus is ModelStatus.Ready && !isGenerating) {
-                            viewModel.sendMessage(pagePrompt)
+                        if (modelStatus is ModelStatus.Ready && !isGenerating && !isSendingMessage) {
+                            inputText = pagePrompt
+                            val accepted = viewModel.sendMessage(pagePrompt) { inputText = "" }
+                            if (accepted) awaitingSproutForNextUserMessage = true
                         } else {
                             inputText = pagePrompt
                         }

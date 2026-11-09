@@ -320,6 +320,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed (168 tests), covering text decoding/validation, prompt clipping and labeling, migration columns, and export redaction. No device was connected for document-picker and composer visual checks.
 - **Experiments / unsuccessful attempts:** The first budget draft counted the full file as the minimum turn size before deriving the cold-turn budget, which could starve history and prevent the document from being clipped correctly. The minimum is now based on the user's typed request; the document is fitted afterward into the computed turn budget.
 
+## 2026-11-09 — Guard chat sends during attachment persistence
+
+- **Finding:** `sendMessage` waited for media copies and Room insertion before `retriggerInference` set the generating flag. Rapid taps during that interval could enqueue duplicate user messages. The method also cleared attachments before confirming the message was durable, so a persistence failure discarded the draft.
+- **Decision:** Mark a send in flight synchronously before launching I/O, keep the composer from issuing another send, and retain the draft until Room insertion succeeds.
+- **Implementation:** Added a sending state with a Material progress indicator, a duplicate-request guard, send-error feedback, restoration of pending attachments when insertion fails, and best-effort cleanup for newly copied media. The normal composer, suggestions, and browser-to-chat path now clear their text only after the user message is committed.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Added action-mode coverage for the sending state and Stop precedence. No device was connected for rapid-tap or interaction testing.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound and constrain optional web fetching
 
 - **Finding:** Model-requested page fetches accepted redirect destinations without revalidation, used unbounded response reads, and did not consistently close OkHttp responses. A redirect could reach a private device or LAN address, and oversized pages could consume unnecessary memory.

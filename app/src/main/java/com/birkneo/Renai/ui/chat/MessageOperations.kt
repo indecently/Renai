@@ -14,10 +14,13 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-fun ChatViewModel.sendMessage(text: String) {
-    val sessionId = currentSessionId ?: return
-    if (text.isBlank() && pendingImageUri.value == null && pendingAudioUri.value == null && pendingTextDocument.value == null) return
-    if (isGenerating.value) return
+fun ChatViewModel.sendMessage(text: String, onSent: () -> Unit = {}): Boolean {
+    val sessionId = currentSessionId ?: return false
+    if (text.isBlank() && pendingImageUri.value == null && pendingAudioUri.value == null && pendingTextDocument.value == null) return false
+    if (isGenerating.value || _isSendingMessage.value) return false
+
+    _isSendingMessage.value = true
+    _messageSendError.value = null
 
     val imageUri = pendingImageUri.value
     val audioUri = pendingAudioUri.value
@@ -29,42 +32,117 @@ fun ChatViewModel.sendMessage(text: String) {
     _textDocumentError.value = null
 
     viewModelScope.launch {
-        val session = repository.getSessionById(sessionId)
         val msgId = UUID.randomUUID().toString()
-        
-        // PERSIST MEDIA: Move files from temp cache/content URIs to permanent internal storage
-        val (persistedImage, persistedAudio) = withContext(Dispatchers.IO) {
-            MediaPersistenceManager.persistMedia(getApplication(), imageUri) to
-                MediaPersistenceManager.persistMedia(getApplication(), audioUri)
-        }
+        var persistedImage: String? = null
+        var persistedAudio: String? = null
+        var messageCommitted = false
+        try {
+            val session = repository.getSessionById(sessionId)
 
-        repository.insertMessage(sessionId, ChatMessage(
-            id = msgId,
-            role = MessageRole.USER,
-            text = text,
-            imageUri = persistedImage,
-            audioUri = persistedAudio,
-            documentName = document?.name,
-            documentText = document?.text
-        ))
-        
-        if (session?.title == "New Chat") {
-            val newTitle = if (text.length > 20) text.take(17) + "..."
-                else if (text.isBlank()) document?.name ?: "Media Message"
-                else text
-            repository.updateSessionTitle(sessionId, newTitle)
+            // PERSIST MEDIA: Move files from temporary URIs to permanent storage off the UI thread.
+            val persistedMedia = withContext(Dispatchers.IO) {
+                MediaPersistenceManager.persistMedia(getApplication(), imageUri) to
+                    MediaPersistenceManager.persistMedia(getApplication(), audioUri)
+            }
+            persistedImage = persistedMedia.first
+            persistedAudio = persistedMedia.second
+
+            repository.insertMessage(
+                sessionId,
+                ChatMessage(
+                    id = msgId,
+                    role = MessageRole.USER,
+                    text = text,
+                    imageUri = persistedImage,
+                    audioUri = persistedAudio,
+                    documentName = document?.name,
+                    documentText = document?.text
+                )
+            )
+            messageCommitted = true
+
+            if (currentSessionId == sessionId) {
+                // Keep a committed user turn from being resubmitted if later setup fails.
+                clearPendingAttachments()
+                onSent()
+            }
+
+            if (session?.title == "New Chat") {
+                val newTitle = if (text.length > 20) text.take(17) + "..."
+                    else if (text.isBlank()) document?.name ?: "Media Message"
+                    else text
+                try {
+                    repository.updateSessionTitle(sessionId, newTitle)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    android.util.Log.w("MessageOperations", "Unable to update the session title", error)
+                }
+            }
+
+            if (currentSessionId == sessionId) {
+                // The message is durable before clearing draft attachments or starting inference.
+                clearPendingAttachments()
+                retriggerInference(
+                    text,
+                    persistedImage,
+                    persistedAudio,
+                    msgId,
+                    document?.name,
+                    document?.text
+                )
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            if (currentSessionId == sessionId && !messageCommitted) restorePendingSend(imageUri, audioUri, document)
+            throw cancelled
+        } catch (error: Exception) {
+            if (!messageCommitted) {
+                try {
+                    deleteUnreferencedMediaForMessages(
+                        listOf(
+                            ChatMessage(
+                                id = msgId,
+                                role = MessageRole.USER,
+                                text = text,
+                                imageUri = persistedImage,
+                                audioUri = persistedAudio
+                            )
+                        )
+                    )
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (cleanupError: Exception) {
+                    android.util.Log.w("MessageOperations", "Unable to clean up an unsent attachment", cleanupError)
+                }
+                if (currentSessionId == sessionId) restorePendingSend(imageUri, audioUri, document)
+            }
+            if (currentSessionId == sessionId) {
+                _messageSendError.value = if (messageCommitted) {
+                    "Message saved, but its response could not be started."
+                } else {
+                    error.message ?: "Could not send this message. Your draft is still available."
+                }
+            }
+            android.util.Log.e("MessageOperations", "Unable to send chat message $msgId", error)
+        } finally {
+            _isSendingMessage.value = false
         }
-        
-        // Use the persisted URIs for inference as well for consistency
-        retriggerInference(
-            text,
-            persistedImage,
-            persistedAudio,
-            msgId,
-            document?.name,
-            document?.text
-        )
     }
+    return true
+}
+
+private fun ChatViewModel.restorePendingSend(
+    imageUri: String?,
+    audioUri: String?,
+    document: com.birkneo.Renai.data.TextDocumentAttachment?
+) {
+    if (_pendingImageUri.value == null) _pendingImageUri.value = imageUri
+    if (_pendingAudioUri.value == null) _pendingAudioUri.value = audioUri
+    if (_pendingTextDocument.value == null) _pendingTextDocument.value = document
+}
+
+fun ChatViewModel.clearMessageSendError() {
+    _messageSendError.value = null
 }
 
 fun ChatViewModel.deleteMessageById(messageId: String) {

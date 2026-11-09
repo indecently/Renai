@@ -36,4 +36,30 @@ class ChatInputActionModeTest {
             resolveRightActionMode(isGenerating = true, text = "", hasAttachment = true)
         )
     }
+
+    @Test
+    fun pendingAttachmentPersistenceShowsSendingStateInsteadOfAnotherSendAction() {
+        assertEquals(
+            RightActionMode.SENDING,
+            resolveRightActionMode(
+                isGenerating = false,
+                text = "hello",
+                hasAttachment = true,
+                isSending = true
+            )
+        )
+    }
+
+    @Test
+    fun stopActionStillWinsAfterInferenceStarts() {
+        assertEquals(
+            RightActionMode.STOP,
+            resolveRightActionMode(
+                isGenerating = true,
+                text = "draft",
+                hasAttachment = false,
+                isSending = true
+            )
+        )
+    }
 }

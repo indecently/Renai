@@ -32,12 +32,14 @@ private const val WAV_HEADER_BYTES = 44L
 
 fun ChatViewModel.setPendingImage(uri: String?) {
     _pendingImageUri.value = uri
+    _messageSendError.value = null
     // PRACTICAL FIX: Prevent OpenCL crash by enforcing one media type per prompt
     if (uri != null) _pendingAudioUri.value = null
 }
 
 fun ChatViewModel.setPendingAudio(uri: String?) {
     _pendingAudioUri.value = uri
+    _messageSendError.value = null
     // PRACTICAL FIX: Prevent OpenCL crash by enforcing one media type per prompt
     if (uri != null) _pendingImageUri.value = null
 }
@@ -45,6 +47,7 @@ fun ChatViewModel.setPendingAudio(uri: String?) {
 fun ChatViewModel.setPendingTextDocument(document: TextDocumentAttachment?) {
     _pendingTextDocument.value = document
     _textDocumentError.value = null
+    _messageSendError.value = null
 }
 
 fun ChatViewModel.setTextDocumentError(message: String?) {
@@ -56,4 +59,5 @@ internal fun ChatViewModel.clearPendingAttachments() {
     _pendingAudioUri.value = null
     _pendingTextDocument.value = null
     _textDocumentError.value = null
+    _messageSendError.value = null
 }

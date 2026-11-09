@@ -79,6 +79,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     internal val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
 
+    internal val _isSendingMessage = MutableStateFlow(false)
+    val isSendingMessage: StateFlow<Boolean> = _isSendingMessage.asStateFlow()
+
+    internal val _messageSendError = MutableStateFlow<String?>(null)
+    val messageSendError: StateFlow<String?> = _messageSendError.asStateFlow()
+
     internal val _isRecording = MutableStateFlow(false)
     val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
 
