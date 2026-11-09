@@ -7,6 +7,17 @@ import java.time.Instant
 
 /** Formats an explicit user-requested plain-text conversation export without private media paths. */
 internal object ConversationExportFormatter {
+    fun fileName(title: String): String {
+        val safeTitle = title
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .filterNot { Character.isISOControl(it) }
+            .trim()
+            .trimEnd('.')
+            .take(80)
+            .ifBlank { "Renai conversation" }
+        return "$safeTitle.md"
+    }
+
     fun toMarkdown(session: ChatSession, messages: List<ChatMessage>): String = buildString {
         append("# ").append(session.title.lineSequence().joinToString(" ").trim()).append("\n\n")
         if (session.isIncognito) {

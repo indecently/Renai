@@ -10,6 +10,13 @@ import org.junit.Test
 class ConversationExportFormatterTest {
 
     @Test
+    fun markdownFileNameRemovesProviderInvalidCharactersAndUsesFallback() {
+        assertTrue(ConversationExportFormatter.fileName("A: plan?/today") == "A_ plan__today.md")
+        assertTrue(ConversationExportFormatter.fileName("  ") == "Renai conversation.md")
+        assertTrue(ConversationExportFormatter.fileName("notes.") == "notes.md")
+    }
+
+    @Test
     fun markdownExportPreservesChronologicalTextAndLabelsAttachmentsWithoutPaths() {
         val session = ChatSession(id = "s", title = "Planning notes")
         val messages = listOf(

@@ -559,3 +559,11 @@
 - **Implementation:** Generation now accepts an optional seed, persists the chosen seed with the PNG record, displays it in the preview, and repeats using the saved prompt and seed. The history reader tolerates missing or invalid seed values.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. Added seed parsing tests for valid, legacy, invalid, and out-of-range entries. No Android device was attached for generation determinism verification.
 - **Experiments / unsuccessful attempts:** The first history-test draft instantiated Android `JSONObject` in a local JVM test, where the SDK stub throws at runtime. Moved seed coercion into a pure helper and reran successfully.
+
+## 2026-11-09 — Save conversations as Markdown files
+
+- **Finding:** The home session menu could copy or share a conversation, but did not provide a direct way to save the existing Markdown export as a file.
+- **Decision:** Add a Save as Markdown action to the existing session menu and use Android's document picker so the user chooses the destination.
+- **Implementation:** Export writes UTF-8 Markdown through the selected document URI, uses a sanitized session title for the suggested `.md` filename, and reports save results through the existing Material snackbar pattern. Existing export formatting and attachment privacy behavior are reused.
+- **Validation:** Added filename sanitization tests. `testDebugUnitTest assembleDebug` passed. No Android device was attached for document-provider save verification.
+- **Experiments / unsuccessful attempts:** None.

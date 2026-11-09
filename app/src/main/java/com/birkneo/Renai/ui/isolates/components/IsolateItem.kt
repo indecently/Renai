@@ -55,6 +55,7 @@ fun IsolateItem(
     onRename: () -> Unit,
     onCopyAll: () -> Unit,
     onShare: () -> Unit,
+    onExportMarkdown: () -> Unit,
     onEnterSelectionMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -264,6 +265,7 @@ fun IsolateItem(
                                     Triple("Rename", AppIcons.Edit, onRename),
                                     Triple("Copy All Text", AppIcons.CopyAll, onCopyAll),
                                     Triple("Share Conversation", AppIcons.Share, onShare),
+                                    Triple("Save as Markdown", AppIcons.Download, onExportMarkdown),
                                     Triple("Select Multiple", AppIcons.Check, onEnterSelectionMode)
                                 )
 

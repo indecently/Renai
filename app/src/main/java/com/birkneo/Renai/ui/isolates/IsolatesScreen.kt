@@ -2,6 +2,8 @@ package com.birkneo.Renai.ui.isolates
 
 import android.content.Intent
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
@@ -35,6 +37,9 @@ import com.birkneo.Renai.ui.personalization.model.PersonalizationConfig
 import com.birkneo.Renai.ui.theme.AppIcons
 import com.birkneo.Renai.ui.theme.RenaiMotion
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.nio.charset.StandardCharsets
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,6 +66,30 @@ fun IsolatesScreen(
     val localImageGeneration by viewModel.localImageGenerationState.collectAsState()
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var markdownExportPending by remember { mutableStateOf<String?>(null) }
+    val markdownExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri ->
+        val markdown = markdownExportPending
+        markdownExportPending = null
+        if (uri != null && markdown != null) {
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(uri, "wt")
+                            ?: error("Could not open the selected file.")
+                        output.use { it.write(markdown.toByteArray(StandardCharsets.UTF_8)) }
+                    }
+                    snackbarHostState.showSnackbar("Conversation saved as Markdown.")
+                } catch (error: Exception) {
+                    snackbarHostState.showSnackbar(
+                        "Could not save conversation: ${error.message ?: "storage error"}"
+                    )
+                }
+            }
+        }
+    }
 
     var sessionToDelete by remember { mutableStateOf<ChatSession?>(null) }
 
@@ -92,6 +121,7 @@ fun IsolatesScreen(
 
         Scaffold(
             containerColor = if (personalizationConfig.engineType != com.birkneo.Renai.ui.personalization.model.WallpaperEngineType.DEFAULT) Color.Transparent else MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 AnimatedContent(
                     targetState = isSelectionMode,
@@ -272,6 +302,19 @@ fun IsolatesScreen(
                                         }
                                         context.startActivity(
                                             Intent.createChooser(shareIntent, "Share conversation")
+                                        )
+                                    }
+                                }
+                            },
+                            onExportMarkdown = {
+                                scope.launch {
+                                    val markdown = viewModel.getSessionMarkdown(session.id)
+                                    if (markdown.isBlank()) {
+                                        snackbarHostState.showSnackbar("This conversation has no content to save.")
+                                    } else {
+                                        markdownExportPending = markdown
+                                        markdownExportLauncher.launch(
+                                            ConversationExportFormatter.fileName(session.title)
                                         )
                                     }
                                 }
