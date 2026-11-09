@@ -464,12 +464,9 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                                         sessionMessageCounters[sessionId] = 0
                                         generateLongTermMemory(sessionId, allowAfterTurn = true)
                                     }
-                                    val contextCount = (sessionContextCounters[sessionId] ?: 0) + 1
-                                    sessionContextCounters[sessionId] = contextCount
-                                    if (contextCount >= 12) {
-                                        sessionContextCounters[sessionId] = 0
-                                        compactConversationContext(sessionId)
-                                    }
+                                    // Eligibility is determined from persisted messages and the
+                                    // digest cursor, so a process restart cannot lose the cadence.
+                                    compactConversationContext(sessionId)
                                 }
                                 return@withLock
                             } else {
