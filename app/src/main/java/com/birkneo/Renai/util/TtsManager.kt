@@ -60,14 +60,23 @@ class TtsManager(
     private var isSystemTtsInitialized = false
     private var activeSpeechJob: Job? = null
     private var systemAmplitudeSimJob: Job? = null
+    private var systemAmplitudeGeneration: Long? = null
+    @Volatile
     private var streamingClauseChannel: Channel<String>? = null
+    private val playbackGate = SpeechPlaybackGate()
+    @Volatile
+    private var activeSystemUtterancePrefix: String? = null
     @Volatile
     private var activeAudioTrack: AudioTrack? = null
     private val streamingCompletion = OneShotCompletion()
     @Volatile
     private var activeSystemTtsTurn: ActiveSystemTtsTurn? = null
 
-    private data class ActiveSystemTtsTurn(val utterancePrefix: String, val completionGeneration: Long)
+    private data class ActiveSystemTtsTurn(
+        val utterancePrefix: String,
+        val completionGeneration: Long,
+        val playbackGeneration: Long
+    )
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
@@ -105,8 +114,10 @@ class TtsManager(
                 isSystemTtsInitialized = true
                 systemTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
-                        _isSpeaking.value = true
-                        startSystemTtsAmplitudeSimulation()
+                        val generation = currentSystemUtteranceGeneration(utteranceId) ?: return
+                        if (playbackGate.publishIfCurrent(generation) { _isSpeaking.value = true }) {
+                            startSystemTtsAmplitudeSimulation(generation)
+                        }
                     }
 
                     override fun onDone(utteranceId: String?) {
@@ -125,46 +136,72 @@ class TtsManager(
                     }
 
                     override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                        finishSystemTtsPlayback(utteranceId)
+                        finishSystemTtsPlayback(utteranceId, stopQueuedSpeech = interrupted)
                     }
                 })
             }
         }
     }
 
-    private fun startSystemTtsAmplitudeSimulation() {
-        if (systemAmplitudeSimJob?.isActive == true) return
+    private fun startSystemTtsAmplitudeSimulation(generation: Long) {
+        if (systemAmplitudeGeneration == generation && systemAmplitudeSimJob?.isActive == true) return
+        stopSystemTtsAmplitudeSimulation()
+        systemAmplitudeGeneration = generation
         systemAmplitudeSimJob = scope.launch {
             var phase = 0.0
-            while (_isSpeaking.value && kotlinx.coroutines.currentCoroutineContext().isActive) {
+            while (playbackGate.isCurrent(generation) && _isSpeaking.value && kotlinx.coroutines.currentCoroutineContext().isActive) {
                 // Organic multi-sine speech envelope for the 60 FPS Voice Call Orb when using System TTS
                 val env = (0.38 + 0.28 * kotlin.math.sin(phase) + 0.18 * kotlin.math.sin(phase * 2.3 + 0.7)).toFloat()
-                _speechAmplitude.value = env.coerceIn(0.08f, 0.92f)
+                publishIfCurrent(generation) { _speechAmplitude.value = env.coerceIn(0.08f, 0.92f) }
                 phase += 0.42
                 kotlinx.coroutines.delay(45L)
             }
-            _speechAmplitude.value = 0f
+            publishIfCurrent(generation) { _speechAmplitude.value = 0f }
         }
     }
 
     private fun stopSystemTtsAmplitudeSimulation() {
         systemAmplitudeSimJob?.cancel()
         systemAmplitudeSimJob = null
+        systemAmplitudeGeneration = null
     }
 
+    private fun currentSystemUtteranceGeneration(utteranceId: String?): Long? {
+        val prefix = activeSystemUtterancePrefix ?: return null
+        if (utteranceId == null || !utteranceId.startsWith(prefix)) return null
+        val streamingTurn = activeSystemTtsTurn
+        if (streamingTurn != null && streamingTurn.utterancePrefix == prefix) {
+            return streamingTurn.playbackGeneration.takeIf(playbackGate::isCurrent)
+        }
+        return prefix.removePrefix("speech_").removeSuffix("_")
+            .toLongOrNull()
+            ?.takeIf(playbackGate::isCurrent)
+    }
+
+    @Synchronized
     private fun finishSystemTtsPlayback(utteranceId: String?, stopQueuedSpeech: Boolean = false) {
         val activeTurn = activeSystemTtsTurn
+        val prefix = activeSystemUtterancePrefix ?: return
+        val generation = currentSystemUtteranceGeneration(utteranceId) ?: return
         if (activeTurn != null && !belongsToStreamingTtsTurn(utteranceId, activeTurn.utterancePrefix)) return
-        if (activeTurn == null && utteranceId?.startsWith("voice_turn_") == true) return
-        stopSystemTtsAmplitudeSimulation()
-        _isSpeaking.value = false
-        _speechAmplitude.value = 0f
-        if (activeTurn == null) return
-        activeSystemTtsTurn = null
-        val callback = streamingCompletion.take(activeTurn.completionGeneration)
-        if (callback != null) {
-            if (stopQueuedSpeech) systemTts?.stop()
-            callback.invoke()
+        playbackGate.publishIfCurrent(generation) {
+            stopSystemTtsAmplitudeSimulation()
+            _isSpeaking.value = false
+            _speechAmplitude.value = 0f
+            if (activeTurn == null) {
+                if (stopQueuedSpeech || utteranceId?.endsWith("_last") == true) {
+                    activeSystemUtterancePrefix = null
+                }
+                if (stopQueuedSpeech) systemTts?.stop()
+                return@publishIfCurrent
+            }
+            activeSystemTtsTurn = null
+            activeSystemUtterancePrefix = null
+            val callback = streamingCompletion.take(activeTurn.completionGeneration)
+            if (callback != null) {
+                if (stopQueuedSpeech) systemTts?.stop()
+                callback.invoke()
+            }
         }
     }
 
@@ -172,45 +209,61 @@ class TtsManager(
      * Speaks [text] using the configured Neural TTS model (`Kokoro-82M` or `KittenTTS Nano`),
      * or falls back to Android's `TextToSpeech` if the neural model is not yet downloaded.
      */
+    @Synchronized
     fun speak(text: String) {
         if (text.isBlank()) return
         stop()
+        val playbackGeneration = playbackGate.begin()
 
-        activeSpeechJob = scope.launch {
-            val tier = TtsEngineTier.fromId(settingsManager.ttsEngineTier.first())
-            val primaryVoice = KokoroVoice.fromId(settingsManager.ttsPrimaryVoice.first())
-            val secondaryVoiceId = settingsManager.ttsSecondaryVoice.first()
-            val secondaryVoice = secondaryVoiceId?.let { KokoroVoice.fromId(it) }
-            val blendRatio = settingsManager.ttsVoiceBlend.first()
-            val speed = settingsManager.ttsSpeed.first().coerceIn(0.5f, 2.0f)
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                val tier = TtsEngineTier.fromId(settingsManager.ttsEngineTier.first())
+                val primaryVoice = KokoroVoice.fromId(settingsManager.ttsPrimaryVoice.first())
+                val secondaryVoiceId = settingsManager.ttsSecondaryVoice.first()
+                val secondaryVoice = secondaryVoiceId?.let { KokoroVoice.fromId(it) }
+                val blendRatio = settingsManager.ttsVoiceBlend.first()
+                val speed = settingsManager.ttsSpeed.first().coerceIn(0.5f, 2.0f)
 
-            modelManager.refreshStatus(tier)
+                modelManager.refreshStatus(tier)
+                if (!playbackGate.isCurrent(playbackGeneration)) return@launch
 
-            // Check if neural engine is selected & downloaded on disk
-            val modelFile = modelManager.getModelFile(tier)
-            val canUseNeural = tier != TtsEngineTier.SYSTEM_FALLBACK &&
-                modelFile != null &&
-                modelManager.isTierDownloaded(tier)
+                val modelFile = modelManager.getModelFile(tier)
+                val canUseNeural = tier != TtsEngineTier.SYSTEM_FALLBACK &&
+                    modelFile != null &&
+                    modelManager.isTierDownloaded(tier)
 
-            if (canUseNeural) {
-                val neuralModelFile = requireNotNull(modelFile)
-                _activeEngineLabel.value = "${tier.displayName} • ${primaryVoice.displayName}"
-                val spokeNaturally = speakWithNeuralEngine(
-                    rawText = text,
-                    tier = tier,
-                    modelFile = neuralModelFile,
-                    primaryVoice = primaryVoice,
-                    secondaryVoice = secondaryVoice,
-                    blendRatio = blendRatio,
-                    speed = speed
-                )
-                if (spokeNaturally) return@launch
+                if (canUseNeural) {
+                    val neuralModelFile = requireNotNull(modelFile)
+                    publishIfCurrent(playbackGeneration) {
+                        _activeEngineLabel.value = "${tier.displayName} • ${primaryVoice.displayName}"
+                    }
+                    val spokeNaturally = speakWithNeuralEngine(
+                        rawText = text,
+                        tier = tier,
+                        modelFile = neuralModelFile,
+                        primaryVoice = primaryVoice,
+                        secondaryVoice = secondaryVoice,
+                        blendRatio = blendRatio,
+                        speed = speed,
+                        playbackGeneration = playbackGeneration
+                    )
+                    if (spokeNaturally) return@launch
+                }
+
+                publishIfCurrent(playbackGeneration) { _activeEngineLabel.value = "System TTS" }
+                speakWithSystemTts(text, speed, playbackGeneration)
+            } finally {
+                publishIfCurrent(playbackGeneration) {
+                    _isSynthesizing.value = false
+                    if (activeSystemUtterancePrefix == null) {
+                        _isSpeaking.value = false
+                        _speechAmplitude.value = 0f
+                    }
+                }
             }
-
-            // Fallback to Android System TTS (cleaned of Markdown syntax + speed applied)
-            _activeEngineLabel.value = "System TTS"
-            speakWithSystemTts(text, speed)
         }
+        activeSpeechJob = job
+        job.start()
     }
 
     private suspend fun speakWithNeuralEngine(
@@ -220,15 +273,18 @@ class TtsManager(
         primaryVoice: KokoroVoice,
         secondaryVoice: KokoroVoice?,
         blendRatio: Float,
-        speed: Float
+        speed: Float,
+        playbackGeneration: Long
     ): Boolean {
-        _isSynthesizing.value = true
-        _isSpeaking.value = true
+        publishIfCurrent(playbackGeneration) {
+            _isSynthesizing.value = true
+            _isSpeaking.value = true
+        }
 
         try {
             val loaded = onnxEngine.ensureLoaded(tier, modelFile)
             if (!loaded) {
-                _isSynthesizing.value = false
+                publishIfCurrent(playbackGeneration) { _isSynthesizing.value = false }
                 return false
             }
 
@@ -237,8 +293,10 @@ class TtsManager(
             val maxTokensPerBatch = if (tier == TtsEngineTier.KITTEN_NANO_INT8) 260 else 150
             val tokenBatches = misakiG2P.textToTokenBatches(rawText, maxTokensPerBatch = maxTokensPerBatch)
             if (tokenBatches.isEmpty()) {
-                _isSynthesizing.value = false
-                _isSpeaking.value = false
+                publishIfCurrent(playbackGeneration) {
+                    _isSynthesizing.value = false
+                    _isSpeaking.value = false
+                }
                 return true
             }
 
@@ -261,13 +319,13 @@ class TtsManager(
                             styleVector = styleVector,
                             speed = speed
                         )
-                        _isSynthesizing.value = false
+                        publishIfCurrent(playbackGeneration) { _isSynthesizing.value = false }
                         if (audioSamples.isNotEmpty() && isActive) {
                             pcmChannel.send(audioSamples)
                         }
                     }
                 } finally {
-                    _isSynthesizing.value = false
+                    publishIfCurrent(playbackGeneration) { _isSynthesizing.value = false }
                     pcmChannel.close()
                 }
             }
@@ -298,7 +356,9 @@ class TtsManager(
                             sumSq += s * s
                         }
                         val rms = sqrt(sumSq / count.toFloat()).coerceIn(0f, 1f)
-                        _speechAmplitude.value = (rms * 3.2f).coerceIn(0f, 1f)
+                        publishIfCurrent(playbackGeneration) {
+                            _speechAmplitude.value = (rms * 3.2f).coerceIn(0f, 1f)
+                        }
 
                         val written = playbackTrack.write(pcmChunk, offset, count, AudioTrack.WRITE_BLOCKING)
                         if (written < 0) break
@@ -307,46 +367,56 @@ class TtsManager(
                 }
             } finally {
                 producerJob.cancel()
-                _speechAmplitude.value = 0f
-                _isSpeaking.value = false
+                publishIfCurrent(playbackGeneration) {
+                    _speechAmplitude.value = 0f
+                    _isSpeaking.value = false
+                }
                 releaseAudioTrack(track)
             }
 
-            _isSpeaking.value = false
+            publishIfCurrent(playbackGeneration) { _isSpeaking.value = false }
             return true
         } catch (ce: CancellationException) {
-            _isSynthesizing.value = false
-            _isSpeaking.value = false
-            _speechAmplitude.value = 0f
+            publishIfCurrent(playbackGeneration) {
+                _isSynthesizing.value = false
+                _isSpeaking.value = false
+                _speechAmplitude.value = 0f
+            }
             throw ce
         } catch (_: Exception) {
-            _isSynthesizing.value = false
-            _isSpeaking.value = false
-            _speechAmplitude.value = 0f
+            publishIfCurrent(playbackGeneration) {
+                _isSynthesizing.value = false
+                _isSpeaking.value = false
+                _speechAmplitude.value = 0f
+            }
             return false
         }
     }
 
-    private suspend fun speakWithSystemTts(rawText: String, speed: Float) {
+    private suspend fun speakWithSystemTts(rawText: String, speed: Float, playbackGeneration: Long) {
         if (!isSystemTtsInitialized) {
-            _isSpeaking.value = false
+            publishIfCurrent(playbackGeneration) { _isSpeaking.value = false }
             return
         }
         val cleanedText = misakiG2P.cleanMarkdownForSpeech(rawText)
         if (cleanedText.isBlank()) {
-            _isSpeaking.value = false
+            publishIfCurrent(playbackGeneration) { _isSpeaking.value = false }
             return
         }
 
         val chunks = chunkTextForSystemTts(cleanedText)
+        val utterancePrefix = "speech_${playbackGeneration}_"
+        if (!publishIfCurrent(playbackGeneration) { activeSystemUtterancePrefix = utterancePrefix }) return
         withContext(Dispatchers.Main) {
-            systemTts?.stop()
-            systemTts?.setSpeechRate(speed.coerceIn(0.5f, 2.0f))
-            _isSpeaking.value = true
-            chunks.forEachIndexed { index, chunk ->
-                val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-                val suffix = if (index == chunks.lastIndex) "_last" else ""
-                systemTts?.speak(chunk, queueMode, null, "chunk_${index}$suffix")
+            publishIfCurrent(playbackGeneration) {
+                systemTts?.stop()
+                systemTts?.setSpeechRate(speed.coerceIn(0.5f, 2.0f))
+                _isSpeaking.value = true
+                chunks.forEachIndexed { index, chunk ->
+                    val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                    val suffix = if (index == chunks.lastIndex) "_last" else ""
+                    systemTts?.speak(chunk, queueMode, null, "${utterancePrefix}chunk_${index}$suffix")
+                }
             }
         }
     }
@@ -407,15 +477,19 @@ class TtsManager(
      * As `GemmaInference` streams tokens, each completed sentence/clause is pushed via
      * [enqueueStreamingClause] so audio begins playing while the LLM is still generating!
      */
+    @Synchronized
     fun startStreamingTurn(onComplete: () -> Unit = {}) {
         stop()
+        val playbackGeneration = playbackGate.begin()
         val completionGeneration = streamingCompletion.set(onComplete)
         val turnPrefix = "voice_turn_${completionGeneration}_"
-        activeSystemTtsTurn = ActiveSystemTtsTurn(turnPrefix, completionGeneration)
+        activeSystemTtsTurn = ActiveSystemTtsTurn(turnPrefix, completionGeneration, playbackGeneration)
+        activeSystemUtterancePrefix = turnPrefix
         val clauseChannel = Channel<String>(capacity = Channel.UNLIMITED)
         streamingClauseChannel = clauseChannel
 
-        activeSpeechJob = scope.launch {
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            if (!playbackGate.isCurrent(playbackGeneration)) return@launch
             val tier = TtsEngineTier.fromId(settingsManager.ttsEngineTier.first())
             val primaryVoice = KokoroVoice.fromId(settingsManager.ttsPrimaryVoice.first())
             val secondaryVoiceId = settingsManager.ttsSecondaryVoice.first()
@@ -430,7 +504,9 @@ class TtsManager(
                 onnxEngine.ensureLoaded(tier, modelFile)
 
             if (canUseNeural) {
-                _activeEngineLabel.value = "${tier.displayName} • ${primaryVoice.displayName}"
+                publishIfCurrent(playbackGeneration) {
+                    _activeEngineLabel.value = "${tier.displayName} • ${primaryVoice.displayName}"
+                }
                 misakiG2P.loadExternalLexiconIfPresent(modelManager.getLexiconFile())
 
                 val pcmChannel = Channel<FloatArray>(capacity = 4)
@@ -440,7 +516,7 @@ class TtsManager(
                     try {
                         for (rawClause in clauseChannel) {
                             if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
-                            _isSynthesizing.value = true
+                            publishIfCurrent(playbackGeneration) { _isSynthesizing.value = true }
                             val batches = misakiG2P.textToTokenBatches(rawClause, maxTokensPerBatch = maxTokensPerBatch)
                             for (batch in batches) {
                                 if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
@@ -456,15 +532,15 @@ class TtsManager(
                                     styleVector = styleVector,
                                     speed = speed
                                 )
-                                _isSynthesizing.value = false
+                                publishIfCurrent(playbackGeneration) { _isSynthesizing.value = false }
                                 if (samples.isNotEmpty() && kotlinx.coroutines.currentCoroutineContext().isActive) {
-                                    _isSpeaking.value = true
+                                    publishIfCurrent(playbackGeneration) { _isSpeaking.value = true }
                                     pcmChannel.send(samples)
                                 }
                             }
                         }
                     } finally {
-                        _isSynthesizing.value = false
+                        publishIfCurrent(playbackGeneration) { _isSynthesizing.value = false }
                         pcmChannel.close()
                     }
                 }
@@ -493,7 +569,9 @@ class TtsManager(
                                 sumSq += s * s
                             }
                             val rms = sqrt(sumSq / count.toFloat()).coerceIn(0f, 1f)
-                            _speechAmplitude.value = (rms * 3.2f).coerceIn(0f, 1f)
+                            publishIfCurrent(playbackGeneration) {
+                                _speechAmplitude.value = (rms * 3.2f).coerceIn(0f, 1f)
+                            }
 
                             val written = playbackTrack.write(pcmChunk, offset, count, AudioTrack.WRITE_BLOCKING)
                             if (written < 0) break
@@ -502,14 +580,16 @@ class TtsManager(
                     }
                 } finally {
                     producerJob.cancel()
-                    _speechAmplitude.value = 0f
-                    _isSpeaking.value = false
+                    publishIfCurrent(playbackGeneration) {
+                        _speechAmplitude.value = 0f
+                        _isSpeaking.value = false
+                    }
                     releaseAudioTrack(track)
-                    finishStreamingTurn(completionGeneration)
+                    finishStreamingTurn(completionGeneration, playbackGeneration)
                 }
             } else {
                 // System TTS Clause Streaming Fallback
-                _activeEngineLabel.value = "System TTS • Streaming"
+                publishIfCurrent(playbackGeneration) { _activeEngineLabel.value = "System TTS • Streaming" }
                 var clauseIdx = 0
                 withContext(Dispatchers.Main) {
                     systemTts?.stop()
@@ -522,23 +602,29 @@ class TtsManager(
                         val isFirst = clauseIdx == 0
                         clauseIdx++
                         withContext(Dispatchers.Main) {
-                            _isSpeaking.value = true
-                            val mode = if (isFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-                            systemTts?.speak(cleaned, mode, null, "${turnPrefix}clause_$clauseIdx")
+                            publishIfCurrent(playbackGeneration) {
+                                _isSpeaking.value = true
+                                val mode = if (isFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                                systemTts?.speak(cleaned, mode, null, "${turnPrefix}clause_$clauseIdx")
+                            }
                         }
                     }
                 }
                 // Enqueue a tiny silent sentinel with "_last" so UtteranceProgressListener fires onDone
                 if (clauseIdx > 0 && isSystemTtsInitialized) {
                     withContext(Dispatchers.Main) {
-                        systemTts?.playSilentUtterance(40L, TextToSpeech.QUEUE_ADD, "${turnPrefix}end_last")
+                        publishIfCurrent(playbackGeneration) {
+                            systemTts?.playSilentUtterance(40L, TextToSpeech.QUEUE_ADD, "${turnPrefix}end_last")
+                        }
                     }
                 } else {
-                    _isSpeaking.value = false
-                    finishStreamingTurn(completionGeneration)
+                    publishIfCurrent(playbackGeneration) { _isSpeaking.value = false }
+                    finishStreamingTurn(completionGeneration, playbackGeneration)
                 }
             }
         }
+        activeSpeechJob = job
+        job.start()
     }
 
     fun enqueueStreamingClause(clause: String) {
@@ -546,16 +632,25 @@ class TtsManager(
         streamingClauseChannel?.trySend(clause)
     }
 
-    private fun finishStreamingTurn(completionGeneration: Long) {
-        if (activeSystemTtsTurn?.completionGeneration == completionGeneration) {
-            activeSystemTtsTurn = null
+    @Synchronized
+    private fun finishStreamingTurn(completionGeneration: Long, playbackGeneration: Long) {
+        var callback: (() -> Unit)? = null
+        val current = playbackGate.publishIfCurrent(playbackGeneration) {
+            if (activeSystemTtsTurn?.completionGeneration == completionGeneration) {
+                activeSystemTtsTurn = null
+                activeSystemUtterancePrefix = null
+            }
+            callback = streamingCompletion.take(completionGeneration)
         }
-        streamingCompletion.take(completionGeneration)?.invoke()
+        if (current) callback?.invoke()
     }
 
     fun finishStreamingTurn() {
         streamingClauseChannel?.close()
     }
+
+    private fun publishIfCurrent(playbackGeneration: Long, publish: () -> Unit): Boolean =
+        playbackGate.publishIfCurrent(playbackGeneration, publish)
 
     private fun createStreamingAudioTrack(sampleRate: Int, bufferSizeBytes: Int): AudioTrack =
         AudioTrack.Builder()
@@ -583,10 +678,13 @@ class TtsManager(
         if (activeAudioTrack === track) activeAudioTrack = null
     }
 
+    @Synchronized
     fun stop() {
+        playbackGate.invalidate()
         streamingClauseChannel?.close()
         streamingClauseChannel = null
         activeSystemTtsTurn = null
+        activeSystemUtterancePrefix = null
         streamingCompletion.clear()
         stopSystemTtsAmplitudeSimulation()
         activeSpeechJob?.cancel()

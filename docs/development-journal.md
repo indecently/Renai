@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Guard TTS playback ownership
+
+- **Finding:** Cancelling a neural speech job could run its catch/finalization after a newer utterance began and set shared speaking/amplitude state to idle. Android system TTS callbacks also used reusable utterance IDs, so delayed callbacks could finish a later utterance or voice-call turn.
+- **Decision:** Assign each playback a generation and require it to remain current before publishing state or handling a platform callback. Serialize start/stop transitions and use unique IDs for queued system TTS utterances.
+- **Implementation:** Added `SpeechPlaybackGate`, generation-aware state updates in neural and streaming playback, unique per-playback system TTS utterance prefixes, stale callback filtering, and lazy job publication before start. Voice-call completion callbacks are only consumed by their owning playback.
+- **Validation:** Added gate ownership and invalidation tests. `testDebugUnitTest assembleDebug` passed. Rapid start/stop behavior on Android hardware still needs device validation.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Guard assistant generation ownership
 
 - **Finding:** `submitPrompt` cancelled the previous assistant job, but its unconditional `finally` block could run after a newer request started, set `isGenerating` to false, and stop the foreground persistence service for that newer request.
