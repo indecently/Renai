@@ -1,6 +1,7 @@
 package com.birkneo.Renai.ui.theme
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.SpeakerNotes
@@ -32,6 +33,7 @@ object AppIcons {
     val Shield = Icons.Rounded.Shield
     val Copy = Icons.Rounded.ContentCopy
     val CopyAll = Icons.Rounded.CopyAll
+    val Branch = Icons.AutoMirrored.Rounded.CallSplit
     val Share = Icons.Rounded.Share
     val More = Icons.Rounded.MoreVert
     val Palette = Icons.Rounded.Palette

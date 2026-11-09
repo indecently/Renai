@@ -7,7 +7,10 @@ import com.birkneo.Renai.data.entity.ChatSession
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 import java.util.UUID
+
+private val branchingMessageIds = ConcurrentHashMap.newKeySet<String>()
 
 fun ChatViewModel.selectSession(sessionId: String) {
     if (currentSessionId == sessionId) return
@@ -126,6 +129,64 @@ fun ChatViewModel.duplicateSession(sessionId: String) {
     }
 }
 
+internal fun branchMessagesThroughTarget(
+    messages: List<ChatMessage>,
+    targetMessageId: String,
+    idFactory: () -> String = { UUID.randomUUID().toString() }
+): List<ChatMessage>? {
+    val chronological = messages.sortedWith(compareBy<ChatMessage>({ it.timestamp }, { it.id }))
+    val targetIndex = chronological.indexOfFirst { it.id == targetMessageId }
+    if (targetIndex < 0) return null
+
+    var previousTimestamp = Long.MIN_VALUE
+    return chronological.take(targetIndex + 1).map { message ->
+        val copiedTimestamp = maxOf(message.timestamp, previousTimestamp + 1L)
+        previousTimestamp = copiedTimestamp
+        message.copy(id = idFactory(), timestamp = copiedTimestamp)
+    }
+}
+
+fun ChatViewModel.branchConversationAt(
+    sessionId: String,
+    messageId: String,
+    onCreated: (String) -> Unit
+) {
+    if (currentSessionId == sessionId && (isGenerating.value || _isSendingMessage.value)) return
+    if (!branchingMessageIds.add(messageId)) return
+    _messageSendError.value = null
+
+    viewModelScope.launch {
+        try {
+            val sourceSession = repository.getSessionById(sessionId)
+                ?: throw IllegalStateException("This conversation is no longer available.")
+            val branchMessages = branchMessagesThroughTarget(
+                repository.getAllMessages(sessionId),
+                messageId
+            ) ?: throw IllegalStateException("That message is no longer available to branch from.")
+            val branchedSession = sourceSession.copy(
+                id = UUID.randomUUID().toString(),
+                title = "${sourceSession.title} (Branch)".take(80),
+                longTermMemory = null,
+                timestamp = System.currentTimeMillis(),
+                isFavorite = false,
+                conversationDigest = null,
+                conversationDigestThroughTimestamp = 0L,
+                conversationDigestThroughMessageId = null
+            )
+
+            repository.insertSessionWithMessages(branchedSession, branchMessages)
+            onCreated(branchedSession.id)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            _messageSendError.value = error.message ?: "Could not branch this conversation."
+            android.util.Log.e("SessionOperations", "Unable to branch conversation $sessionId", error)
+        } finally {
+            branchingMessageIds.remove(messageId)
+        }
+    }
+}
+
 fun ChatViewModel.updateSessionTitle(sessionId: String, title: String) {
     viewModelScope.launch {
         repository.updateSessionTitle(sessionId, title)
@@ -192,8 +253,9 @@ fun ChatViewModel.updateSessionMemory(sessionId: String, memory: String?) {
     }
 }
 
-fun ChatViewModel.closeSession() {
+fun ChatViewModel.closeSession(expectedSessionId: String? = null) {
     val sessionId = currentSessionId ?: return
+    if (expectedSessionId != null && sessionId != expectedSessionId) return
     clearMessageNavigationForSession(sessionId)
     val closeGeneration = sessionSelectionGeneration.incrementAndGet()
     stopGeneration()

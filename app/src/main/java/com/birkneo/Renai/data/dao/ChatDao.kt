@@ -26,6 +26,12 @@ interface ChatDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSession(session: ChatSession)
 
+    @Transaction
+    suspend fun insertSessionWithMessages(session: ChatSession, messages: List<ChatMessageEntity>) {
+        insertSession(session)
+        if (messages.isNotEmpty()) insertMessages(messages)
+    }
+
     @Delete
     suspend fun deleteSession(session: ChatSession)
 

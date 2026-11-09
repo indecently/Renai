@@ -7,6 +7,7 @@ import com.birkneo.Renai.data.entity.ChatSession
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatRepositoryIncognitoTest {
@@ -127,6 +128,41 @@ class ChatRepositoryIncognitoTest {
         )
     }
 
+    @Test
+    fun branchingIncognitoMessagesKeepsThemVolatileAndPreservesMediaReferences() = runBlocking {
+        val repository = ChatRepository(incognitoDao())
+        val originalMessage = ChatMessage(
+            id = "original-media",
+            role = MessageRole.USER,
+            text = "Original attachment",
+            imageUri = "/files/media/media_photo.jpg"
+        )
+        val branchedSession = ChatSession(
+            id = "branched-incognito-session",
+            title = "Branch",
+            isIncognito = true
+        )
+        val copiedMessage = ChatMessage(
+            id = "copied-media",
+            role = MessageRole.USER,
+            text = "Look at this",
+            imageUri = "/files/media/media_photo.jpg"
+        )
+
+        repository.insertMessage(sessionId, originalMessage)
+        repository.insertSessionWithMessages(branchedSession, listOf(copiedMessage))
+
+        assertEquals(listOf(copiedMessage.id), repository.getAllMessages(branchedSession.id).map { it.id })
+        assertTrue("Shared media stays referenced while either incognito session exists",
+            "/files/media/media_photo.jpg" in repository.getReferencedMediaPaths())
+
+        repository.deleteMessageById(branchedSession.id, copiedMessage.id)
+
+        assertEquals(listOf(originalMessage.id), repository.getAllMessages(sessionId).map { it.id })
+        assertTrue("Deleting a branch does not remove media still used by its parent",
+            "/files/media/media_photo.jpg" in repository.getReferencedMediaPaths())
+    }
+
     private fun incognitoDao(): ChatDao {
         val session = ChatSession(id = sessionId, title = "Incognito", isIncognito = true)
         return Proxy.newProxyInstance(
@@ -136,7 +172,7 @@ class ChatRepositoryIncognitoTest {
             when (method.name) {
                 "getSessionById" -> session
                 "getReferencedMediaPaths" -> emptyList<String>()
-                "deleteIncognitoLtmFacts", "deleteIncognitoSessions", "deleteAllIncognitoData",
+                "insertSession", "deleteIncognitoLtmFacts", "deleteIncognitoSessions", "deleteAllIncognitoData",
                 "deleteLtmFactsForSession", "deleteSession" -> Unit
                 else -> error("Unexpected DAO call in incognito repository test: ${method.name}")
             }

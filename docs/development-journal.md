@@ -407,3 +407,11 @@
 - **Implementation:** Project creation now writes the default file before adding the project to the persisted index and cleans up on failure. Deletion leaves state and files intact if index persistence fails, cancels pending proposal saves, switches away from the active project, and reports directory-cleanup failures. Storage reports unsuccessful recursive deletes.
 - **Validation:** Added a contained-directory deletion regression alongside existing traversal-boundary coverage. `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Branch conversations from a message
+
+- **Finding:** Users could duplicate an entire session, but could not explore an alternate answer from an earlier turn without manually creating another conversation and rebuilding its context.
+- **Decision:** Add a message-level branch action that copies the transcript only through the selected message, preserving session persona and reasoning settings while excluding memory summaries that may contain facts from later turns.
+- **Implementation:** Added chronological-prefix copying with new IDs, a Room transaction for regular session-plus-message creation, volatile storage for incognito branches, and parent-chat restoration when returning from a branch. Attachments remain shared by reference and media lookup accounts for volatile branches.
+- **Validation:** Added tests for branch cut-off/order, missing target handling, incognito transcript persistence, and attachment references. `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** The first build found a missing `selectSession` import and a missing JUnit assertion import; both were corrected before the passing run.

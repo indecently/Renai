@@ -177,6 +177,18 @@ class ChatRepository(private val chatDao: ChatDao) {
         }
     }
 
+    suspend fun insertSessionWithMessages(session: ChatSession, messages: List<ChatMessage>) {
+        if (session.isIncognito) {
+            chatDao.insertSession(session)
+            _volatileMessages.update { it + (session.id to messages) }
+        } else {
+            chatDao.insertSessionWithMessages(
+                session,
+                messages.map { it.toEntity(session.id) }
+            )
+        }
+    }
+
     suspend fun deleteMessageById(sessionId: String, messageId: String) {
         val session = chatDao.getSessionById(sessionId)
         if (session?.isIncognito == true) {

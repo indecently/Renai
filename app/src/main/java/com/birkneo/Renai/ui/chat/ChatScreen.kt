@@ -80,7 +80,8 @@ fun ChatScreen(
     sessionId: String,
     viewModel: ChatViewModel,
     onNavigateToSettings: () -> Unit,
-    onNavigateToVoiceCall: () -> Unit = {}
+    onNavigateToVoiceCall: () -> Unit = {},
+    onBranchSession: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val settingsManager = remember { GemmaContainer.getSettingsManager(context) }
@@ -554,6 +555,10 @@ fun ChatScreen(
                                 showAnimatedMascot = shouldShowMascot,
                                 lookAngleDegrees = if (shouldShowMascot) activeAssistantGazeAngle else null,
                                 canRegenerate = canRegenerateThis,
+                                onBranch = {
+                                    viewModel.branchConversationAt(sessionId, message.id, onBranchSession)
+                                },
+                                canBranch = !isGenerating && !isSendingMessage,
                                 onEdit = { viewModel.editMessage(message.id, it) },
                                 onCopy = { clipboardManager.setText(AnnotatedString(message.text)) },
                                 onDelete = { messageToDelete = message },

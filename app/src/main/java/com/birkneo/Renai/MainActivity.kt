@@ -45,6 +45,7 @@ import com.birkneo.Renai.ui.chat.ChatScreen
 import com.birkneo.Renai.ui.chat.ChatSettingsScreen
 import com.birkneo.Renai.ui.chat.ChatViewModel
 import com.birkneo.Renai.ui.chat.closeSession
+import com.birkneo.Renai.ui.chat.selectSession
 import com.birkneo.Renai.ui.chat.createNewSession
 import com.birkneo.Renai.ui.chat.endVoiceCall
 import com.birkneo.Renai.ui.components.GlobalLoadingOverlay
@@ -281,14 +282,16 @@ fun MainApp(
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             // Digital Assistant transient state handling
                             if (isTransientUnlock && backStack.size == 2 && backStack.last() is Screen.Chat) {
-                                viewModel.closeSession() // HARD WIPE ephemeral assistant session
+                                viewModel.closeSession((backStack.last() as? Screen.Chat)?.sessionId) // HARD WIPE ephemeral assistant session
                                 viewModel.setTransientUnlock(false)
                                 backStack.removeAt(backStack.size - 1) // FIX: Remove screen to avoid Ghost Chat
                             } else {
                                 // Regular back navigation - if leaving chat, close session to ensure cleanup
                                 val currentScreen = backStack.last()
                                 if (currentScreen is Screen.Chat) {
-                                    viewModel.closeSession()
+                                    viewModel.closeSession(currentScreen.sessionId)
+                                    val previousChat = backStack.getOrNull(backStack.lastIndex - 1) as? Screen.Chat
+                                    if (previousChat != null) viewModel.selectSession(previousChat.sessionId)
                                 } else if (currentScreen is Screen.VoiceCall) {
                                     viewModel.endVoiceCall()
                                 }
@@ -353,6 +356,11 @@ fun MainApp(
                                 onNavigateToVoiceCall = {
                                     if (backStack.last() !is Screen.VoiceCall) {
                                         backStack.add(Screen.VoiceCall(sessionId = key.sessionId))
+                                    }
+                                },
+                                onBranchSession = { branchedSessionId ->
+                                    if (!isGenerating && backStack.last() == key) {
+                                        backStack.add(Screen.Chat(sessionId = branchedSessionId))
                                     }
                                 }
                             )

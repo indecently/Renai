@@ -21,6 +21,8 @@ Database messages and the active streaming response have separate flows. This ke
 
 The home search filters session titles and searches persisted message text, text-document names/content, and RAM-only incognito messages. Database search returns a bounded match excerpt so large attached documents are not loaded into the session-list UI; opening a content result scrolls to the matching message.
 
+Message actions can branch a conversation at any persisted message. The branch contains only the chronological prefix through that point, copies attachments by reference, retains persona and reasoning settings, and starts without long-term memory or a continuity digest that could contain later-turn facts. Regular branches insert the session and transcript in one Room transaction; incognito branches keep transcript content in volatile state.
+
 `ChatInput` shows Send when the composer has text or a pending image, audio, or text-document attachment. The add menu keeps photo selection and text-file context as separate actions.
 
 Chat sends set an in-flight state before asynchronous media copying begins. The composer shows a sending indicator and rejects duplicate send requests until the user message is committed. If persistence fails, the draft and its attachments are restored with a retryable error.

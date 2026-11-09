@@ -119,6 +119,8 @@ fun MessageBubble(
     canRegenerate: Boolean = false,
     onEdit: (String) -> Unit = {},
     onCopy: () -> Unit = {},
+    onBranch: () -> Unit = {},
+    canBranch: Boolean = true,
     onDelete: () -> Unit = {},
     onRegenerate: () -> Unit = {},
     onUrlClick: ((String) -> Unit)? = null,
@@ -479,7 +481,8 @@ fun MessageBubble(
 
         // Compact Floating Action Pill Bar
         AnimatedVisibility(
-            visible = message.text.isNotBlank() && !message.isStreaming && !message.isThinking,
+            visible = (message.text.isNotBlank() || message.imageUri != null || message.audioUri != null || message.documentName != null) &&
+                !message.isStreaming && !message.isThinking,
             enter = fadeIn(tween(200)) + expandVertically(spring(dampingRatio = 0.75f, stiffness = 380f)) +
                 scaleIn(initialScale = 0.88f, animationSpec = spring(dampingRatio = 0.72f, stiffness = 400f)),
             exit = fadeOut(tween(140)) + shrinkVertically()
@@ -534,6 +537,23 @@ fun MessageBubble(
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                                     },
                                     modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+
+                        if (canBranch) {
+                            IconButton(
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                    onBranch()
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    AppIcons.Branch,
+                                    contentDescription = "Branch from this message",
+                                    tint = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
