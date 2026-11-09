@@ -35,8 +35,8 @@
 ## 2026-11-09 — Copy chat transcripts atomically
 
 - **Finding:** Chat duplication inserted the new session and then each message separately. Deleting the source during that window could make media cleanup see a partial duplicate and remove attachment files that later copied messages still referenced.
-- **Decision:** Use the repository's existing transaction-backed session-plus-messages insert for regular duplicates and its grouped in-memory path for incognito duplicates.
-- **Implementation:** Replaced the per-message duplicate inserts with `insertSessionWithMessages`, preserving the existing copied IDs, timestamps, persona, attachments, and digest rebase flow.
+- **Decision:** Use the repository's existing transaction-backed session-plus-messages insert for regular duplicates and publish incognito message references before the suspending session-row insert.
+- **Implementation:** Replaced the per-message duplicate inserts with `insertSessionWithMessages`, preserving the existing copied IDs, timestamps, persona, attachments, and digest rebase flow. Incognito insertion now rolls back its volatile message entry if the session-row insert fails, while ensuring shared attachment paths are visible to concurrent media cleanup.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. The transaction path uses the existing Room `@Transaction` DAO method; no connected device was available for concurrent delete/duplicate stress testing.
 - **Experiments / unsuccessful attempts:** None.
 

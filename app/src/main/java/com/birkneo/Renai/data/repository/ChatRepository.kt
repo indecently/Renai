@@ -179,8 +179,15 @@ class ChatRepository(private val chatDao: ChatDao) {
 
     suspend fun insertSessionWithMessages(session: ChatSession, messages: List<ChatMessage>) {
         if (session.isIncognito) {
-            chatDao.insertSession(session)
             _volatileMessages.update { it + (session.id to messages) }
+            try {
+                chatDao.insertSession(session)
+            } catch (error: Throwable) {
+                // Publish media references before the suspending session insert so cleanup
+                // cannot collect files shared by this still-being-created incognito copy.
+                _volatileMessages.update { it - session.id }
+                throw error
+            }
         } else {
             chatDao.insertSessionWithMessages(
                 session,
