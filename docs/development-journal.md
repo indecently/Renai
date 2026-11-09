@@ -511,3 +511,11 @@
 - **Implementation:** The compactor now selects 800, 1,000, 1,400, or 1,600 characters at 2K, 3K, 4K, or 8K+ context tiers. Its prompt, background generation limit, output truncation, and Room persistence use the same per-run budget.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. Added coverage for tier selection, token-budget bounds, and context-specific prompt limits. No Android device was attached for long-session runtime verification.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Reuse prompts from Image Studio history
+
+- **Finding:** Image Studio preserved generated prompts in its private history, but selecting an older image did not provide a direct way to continue iterating on that prompt.
+- **Decision:** Keep history prompt reuse in the existing preview controls and return focus to the prompt editor, without adding a new screen or sending image content to chat.
+- **Implementation:** Added a compact Reuse action to the selected image preview. It restores the saved prompt and scrolls the studio back to the prompt editor.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached for touch and scroll verification.
+- **Experiments / unsuccessful attempts:** None.

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -86,6 +87,7 @@ fun ImageGenerationScreen(
     val generationState by viewModel.localImageGenerationState.collectAsStateWithLifecycle()
     val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
     val chatIsGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
     var prompt by rememberSaveable { mutableStateOf("") }
     var selectedImagePath by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedImage = generationState.generatedImages.firstOrNull { it.imagePath == selectedImagePath }
@@ -130,6 +132,7 @@ fun ImageGenerationScreen(
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().widthIn(max = 860.dp),
+                state = listState,
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -342,6 +345,10 @@ fun ImageGenerationScreen(
                 if (selectedImage != null) {
                     GeneratedImagePreview(
                         image = selectedImage,
+                        onUsePrompt = {
+                            prompt = selectedImage.prompt
+                            scope.launch { listState.animateScrollToItem(2) }
+                        },
                         onShare = {
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             runCatching { shareGeneratedImage(context, selectedImage.imagePath) }
@@ -481,7 +488,12 @@ private fun ModelSetupCard(
 }
 
 @Composable
-private fun GeneratedImagePreview(image: GeneratedImageRecord, onShare: () -> Unit, onDelete: () -> Unit) {
+private fun GeneratedImagePreview(
+    image: GeneratedImageRecord,
+    onUsePrompt: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -508,6 +520,11 @@ private fun GeneratedImagePreview(image: GeneratedImageRecord, onShare: () -> Un
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2
                 )
+                TextButton(onClick = onUsePrompt) {
+                    Icon(AppIcons.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(4.dp))
+                    Text("Reuse")
+                }
                 IconButton(onClick = onShare) {
                     Icon(AppIcons.Share, contentDescription = "Share generated image")
                 }
