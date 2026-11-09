@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Set the Android app label to `Renai`; the application ID and Kotlin namespace are `com.birkneo.Renai`.
+- Add a per-session continuity digest that may compact older main-chat turns every 12 assistant responses while retaining the newest 24 messages verbatim. The digest is stored separately from long-term memory and retrieval; Room migration 9→10 adds its text and cursor fields.
+
 ## v0.8.0.2: Cognitive Memory, Extended RAG, Agentic Workspace & Web Intelligence
 A massive architectural and UX milestone bringing state-of-the-art on-device cognitive memory consolidation, Small-to-Big Extended RAG, an autonomous ReAct coding workspace, opt-in web browsing, and a refined borderless chat hierarchy.
 

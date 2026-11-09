@@ -1,6 +1,6 @@
 # Developing Renai
 
-Start with the [architecture guide](docs/architecture.md) and [repository map](docs/repository-layout.md). Dependency versions live in `gradle/libs.versions.toml`; SDK levels, ABI filters, packaging, and release optimization live in `app/build.gradle.kts`.
+Start with the [architecture guide](docs/architecture.md) and [repository map](docs/repository-layout.md). The app label is `Renai`; its intentionally selected application ID is `com.birkneo.Renai`. Dependency versions live in `gradle/libs.versions.toml`; app version, SDK levels, ABI filters, packaging, and release optimization live in `app/build.gradle.kts`.
 
 ## Build workflow
 
@@ -33,7 +33,7 @@ Web page fetching accepts arbitrary HTTP/HTTPS URLs, follows redirects, and read
 
 ## Persistence and agent operations
 
-Room schema version 9 has explicit migrations from versions 1 through 9. Migration 8→9 creates `session_ltm_facts` and backfills existing session memory into discrete fact records. Update migrations whenever entities change. App-lock credentials are salted PBKDF2-hashed and backup is disabled via manifest and extraction rules; chat data stored in Room SQLite is not encrypted.
+Room schema version 10 has explicit migrations from versions 1 through 10. Migration 8→9 creates `session_ltm_facts` and backfills existing session memory into discrete fact records; migration 9→10 adds a per-session conversation continuity digest and cursor. The digest summarizes older transcript turns outside the retrieval system and is seeded into the static prompt. Incognito digests are memory-only. Update migrations whenever entities change. App-lock credentials are salted PBKDF2-hashed and backup is disabled via manifest and extraction rules; chat data stored in Room SQLite is not encrypted.
 
 Workspace project/file metadata is stored separately as JSON with serialized atomic writes (temp file + fsync + atomic replacement) and surfaced errors; load failures return an empty list.
 

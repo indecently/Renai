@@ -12,6 +12,7 @@ data class ChatMessage(
     val text: String,
     val imageUri: String? = null,
     val audioUri: String? = null,
+    val timestamp: Long = System.currentTimeMillis(),
     val isStreaming: Boolean = false,
     val isThinking: Boolean = false
 )

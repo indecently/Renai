@@ -195,6 +195,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     internal var cachedTopP: Double? = null
     internal var cachedMaxTokens: Int? = null
     internal val sessionMessageCounters = mutableMapOf<String, Int>()
+    internal val sessionContextCounters = mutableMapOf<String, Int>()
     internal val sessionWarmTokens = mutableMapOf<String, Int>()
 
     internal val _pendingImageUri = MutableStateFlow<String?>(null)

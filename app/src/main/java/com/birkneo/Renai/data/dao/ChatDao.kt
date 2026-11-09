@@ -36,6 +36,25 @@ interface ChatDao {
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestamp DESC LIMIT :limit")
     suspend fun getRecentMessagesForSession(sessionId: String, limit: Int): List<ChatMessageEntity>
 
+    @Query("""
+        SELECT * FROM chat_messages
+        WHERE sessionId = :sessionId
+          AND (timestamp > :throughTimestamp OR (timestamp = :throughTimestamp AND id > :throughMessageId))
+          AND id NOT IN (
+              SELECT id FROM chat_messages WHERE sessionId = :sessionId
+              ORDER BY timestamp DESC, id DESC LIMIT :keepRecentCount
+          )
+        ORDER BY timestamp ASC, id ASC
+        LIMIT :batchSize
+    """)
+    suspend fun getMessagesForContextCompaction(
+        sessionId: String,
+        throughTimestamp: Long,
+        throughMessageId: String,
+        keepRecentCount: Int,
+        batchSize: Int
+    ): List<ChatMessageEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: ChatMessageEntity)
 
@@ -63,6 +82,20 @@ interface ChatDao {
     @Query("UPDATE chat_sessions SET isReasoningMode = :enabled WHERE id = :sessionId")
     suspend fun updateSessionReasoning(sessionId: String, enabled: Boolean)
 
+    @Query("""
+        UPDATE chat_sessions
+        SET conversationDigest = :digest,
+            conversationDigestThroughTimestamp = :throughTimestamp,
+            conversationDigestThroughMessageId = :throughMessageId
+        WHERE id = :sessionId
+    """)
+    suspend fun updateConversationDigest(
+        sessionId: String,
+        digest: String?,
+        throughTimestamp: Long,
+        throughMessageId: String?
+    )
+
     @Query("DELETE FROM chat_messages WHERE id = :messageId")
     suspend fun deleteMessageById(messageId: String)
 
@@ -74,6 +107,9 @@ interface ChatDao {
 
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestamp DESC LIMIT 1")
     suspend fun getLastMessageForSession(sessionId: String): ChatMessageEntity?
+
+    @Query("SELECT * FROM chat_messages WHERE id = :messageId LIMIT 1")
+    suspend fun getMessageById(messageId: String): ChatMessageEntity?
 
     @Query("DELETE FROM chat_sessions WHERE isIncognito = 1")
     suspend fun deleteIncognitoSessions()

@@ -1,6 +1,6 @@
 # Architecture
 
-Renai uses Compose screens, a shared `ChatViewModel`, Room and DataStore persistence, local inference engines, and optional connected tools. Dependencies are assembled manually in `GemmaContainer`.
+Renai is the Android app label; its Kotlin namespace and application ID are intentionally `com.birkneo.Renai`. It uses Compose screens, a shared `ChatViewModel`, Room and DataStore persistence, local inference engines, and optional connected tools. Dependencies are assembled manually in `GemmaContainer`.
 
 ## UI and orchestration
 
@@ -24,7 +24,7 @@ Message rendering is divided into focused components under `ui/chat/components/`
 
 `GemmaInference` owns LiteRT model/conversation resources and routes GGUF models to `GgufInference` through the common `LlmInferenceEngine` interface. Native GGUF compilation uses a local `.local/llama.cpp` checkout; if absent from the workspace, CMake builds a stub JNI bridge and GGUF inference is unavailable. The app targets `arm64-v8a`. User inference and background memory work use separate executor dispatchers. Lock acquisition follows `loadMutex` then `engineMutex`.
 
-`PromptArchitect` preserves static system instructions across warm conversation turns. Dynamic facts, episodic recall, workspace snippets, and web observations are inserted into the active user turn. Context construction must respect the configured mobile token limits.
+`PromptArchitect` preserves static system instructions across warm conversation turns. Dynamic facts, episodic recall, workspace snippets, and web observations are inserted into the active user turn. A separate per-session continuity digest may summarize older transcript turns every 12 main-chat assistant responses when enough eligible history exists; the newest 24 messages remain verbatim. The digest is included in the static system seed and is independent of retrieval. Transcript changes and explicit memory clearing invalidate it. Context construction must respect the runtime token capacity selected for the active engine and device.
 
 `LtmConsolidator` extracts tagged atomic facts, deduplicates or supersedes related facts, and constructs episodic exchanges. `EmbeddingInference` combines verified MediaPipe embeddings with lexical retrieval and diversity selection. The tokenizer fallback explicitly reports itself as unverified (`isSemanticVerified = false`), and dense retrieval is gated on verified embeddings, falling back to enhanced lexical matching when unverified.
 
@@ -48,8 +48,8 @@ Web browsing is optional. `WebBrowsingManager` accepts arbitrary HTTP/HTTPS URLs
 
 ## Persistence and compatibility
 
-- Room schema version 9 stores sessions, messages, workspace retrieval chunks, and discrete LTM facts. Explicit migrations cover versions 1 through 9; migration 8→9 backfills legacy session-memory text into fact rows. Stored chat data in Room SQLite is not encrypted.
+- Room schema version 10 stores sessions, messages, workspace retrieval chunks, discrete LTM facts, and conversation continuity digests. Explicit migrations cover versions 1 through 10; migration 8→9 backfills legacy session-memory text into fact rows, and 9→10 adds the digest and cursor fields. Stored chat data in Room SQLite is not encrypted. The version and migration list in `ChatDatabase.kt` are authoritative.
 - DataStore stores settings, including salted PBKDF2 app-lock credentials. The app lock does not encrypt stored conversation data.
 - `WorkspaceStorageManager` stores project/file JSON with a mutex, temporary files, replacement writes, and error reporting.
 - Android backup is disabled and the backup/extraction rules exclude internal data.
-- The current build targets Android 15+ and `arm64-v8a`; inspect `app/build.gradle.kts` for authoritative configuration.
+- The Android app label is Renai and the application ID is `com.birkneo.Renai`. The build targets Android 15+ and `arm64-v8a`; version and SDK settings in `app/build.gradle.kts` are authoritative.

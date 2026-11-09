@@ -2,12 +2,12 @@
 
 An Android AI assistant with on-device models, conversational voice, memory, web tools, and a coding workspace.
 
-**Version:** 0.8.0.2 (Samantabrain) · **Status:** In development · **License:** GPLv3
+**Version:** 0.8.0.2 · **Status:** In development · **License:** GPLv3
 
 ## Features
 
 - **Local model inference:** Run compatible `.litertlm` models through LiteRT or `.gguf` models through the native `llama.cpp` engine. Available acceleration depends on the model and device. GGUF inference requires the native engine to be built; without local `.local/llama.cpp` source, the build contains a stub bridge.
-- **Chat and memory:** Separate conversations, editable long-term memory, and retrieval of relevant earlier exchanges.
+- **Chat and memory:** Separate conversations, editable long-term memory, retrieval of relevant earlier exchanges, and rolling continuity summaries for long sessions.
 - **Voice:** Voice calls with speech detection, streaming replies, downloadable neural TTS, and Android speech service fallbacks.
 - **Web tools:** Optional search, page reading, and an integrated mini-browser with page-to-chat context.
 - **Coding workspace:** Template projects, file editing, code retrieval, and an agent that stages proposed file changes for review.

@@ -1,0 +1,68 @@
+package com.birkneo.Renai.ai
+
+import com.birkneo.Renai.data.ChatMessage
+import com.birkneo.Renai.data.MessageRole
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ConversationContextCompactorTest {
+
+    @Test
+    fun compactsOldMessagesInOrderAndKeepsRecentWindowUntouched() {
+        val messages = (1L..40L).map { index ->
+            ChatMessage(
+                id = "m%02d".format(index),
+                role = if (index % 2L == 0L) MessageRole.ASSISTANT else MessageRole.USER,
+                text = "turn $index",
+                timestamp = index
+            )
+        }.reversed()
+
+        val selected = ConversationContextCompactor.selectMessagesToCompact(
+            chronologicalMessages = messages,
+            digest = ConversationContextDigest(),
+            keepRecentCount = 24,
+            batchSize = 12
+        )
+
+        assertEquals((1L..12L).toList(), selected.map { it.timestamp })
+        assertFalse(selected.any { it.timestamp >= 17L })
+    }
+
+    @Test
+    fun digestCursorPreventsRecompactingAlreadySummarizedTurns() {
+        val messages = (1L..40L).map { index ->
+            ChatMessage(
+                id = "m%02d".format(index),
+                role = MessageRole.USER,
+                text = "turn $index",
+                timestamp = index
+            )
+        }
+
+        val selected = ConversationContextCompactor.selectMessagesToCompact(
+            chronologicalMessages = messages,
+            digest = ConversationContextDigest(text = "Earlier summary", throughTimestamp = 8L, throughMessageId = "m08"),
+            keepRecentCount = 24,
+            batchSize = 12
+        )
+
+        assertEquals((9L..16L).toList(), selected.map { it.timestamp })
+    }
+
+    @Test
+    fun promptCarriesPriorDigestAndNewTranscript() {
+        val prior = "Renai project uses a local model."
+        val turns = listOf(
+            ChatMessage(id = "u1", role = MessageRole.USER, text = "Keep the design stable.", timestamp = 1L)
+        )
+
+        val prompt = ConversationContextCompactor.buildPrompt(prior, turns)
+
+        assertTrue(prompt.contains(prior))
+        assertTrue(prompt.contains("Keep the design stable."))
+        assertTrue(prompt.contains("Do not invent facts"))
+    }
+}

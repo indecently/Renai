@@ -44,7 +44,7 @@ class AuditFixesVerificationTest {
             )
         )
 
-        // Run every migration step from v1 -> v8 sequentially
+        // Run every migration step from v1 -> current schema sequentially
         for (migration in ChatDatabase.ALL_MIGRATIONS) {
             migration.migrate(fakeDb)
         }
@@ -58,14 +58,15 @@ class AuditFixesVerificationTest {
             }
         )
 
-        // Verify all v8 columns exist on chat_sessions
+        // Verify current chat_sessions columns exist
         val sessionCols = fakeDb.tableColumns["chat_sessions"].orEmpty()
         assertTrue(sessionCols.containsAll(listOf(
             "id", "title", "longTermMemory", "timestamp", "isIncognito",
-            "persona", "imageUri", "backgroundUri", "isFavorite", "isReasoningMode"
+            "persona", "imageUri", "backgroundUri", "isFavorite", "isReasoningMode",
+            "conversationDigest", "conversationDigestThroughTimestamp", "conversationDigestThroughMessageId"
         )))
 
-        // Verify all v8 columns exist on chat_messages
+        // Verify persisted chat message columns exist
         val messageCols = fakeDb.tableColumns["chat_messages"].orEmpty()
         assertTrue(messageCols.containsAll(listOf(
             "id", "sessionId", "role", "text", "imageUri", "audioUri", "timestamp"

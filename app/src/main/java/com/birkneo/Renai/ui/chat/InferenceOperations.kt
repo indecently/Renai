@@ -36,6 +36,7 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     val transpilerReport = gemmaInference.lastTranspilationResult
 
     val session = repository.getSessionById(sessionId)
+    val conversationDigest = repository.getConversationDigest(sessionId)
     val activeLtmFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
     val fullLtm = if (activeLtmFacts.isNotEmpty()) {
         activeLtmFacts.joinToString("\n") { it.toTaggedLine() }
@@ -65,6 +66,7 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     val staticSystemPrompt = PromptArchitect.constructStaticSystemPrompt(
         session = session,
         persona = persona,
+        conversationDigest = conversationDigest.text,
         webBrowsingEnabled = isWebEnabled
     )
     val activeTurnPreview = PromptArchitect.constructUserTurnPrompt(
@@ -105,6 +107,7 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
                 Workspace RAG Attached: ${precalculatedWorkspaceContext.isNotBlank()}
                 Static Base + Turn Tokens: ${baseTokens + turnTokens} / $maxTokensTotal
                 Memory Anchor Size: ${fullLtm.length} chars (${activeLtmFacts.size} discrete facts)
+                Conversation Continuity Note: ${conversationDigest.text.length} chars
             """.trimIndent()
         )
         return
@@ -140,6 +143,7 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     val seededSystemPrompt = PromptArchitect.constructStaticSystemPrompt(
         session = session,
         persona = persona,
+            conversationDigest = conversationDigest.text,
         seedHistoryText = recentHistoryText,
         webBrowsingEnabled = isWebEnabled
     )
@@ -161,6 +165,7 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
             Total Estimated Tokens: $totalEstimatedTokens / $maxTokensTotal
             Seeded History Messages: ${historyToInclude.size}
             Memory Anchor Size: ${fullLtm.length} chars (${activeLtmFacts.size} discrete facts)
+            Conversation Continuity Note: ${conversationDigest.text.length} chars
         """.trimIndent()
     )
 
@@ -461,6 +466,12 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                                     if (count >= 4) {
                                         sessionMessageCounters[sessionId] = 0
                                         generateLongTermMemory(sessionId, allowAfterTurn = true)
+                                    }
+                                    val contextCount = (sessionContextCounters[sessionId] ?: 0) + 1
+                                    sessionContextCounters[sessionId] = contextCount
+                                    if (contextCount >= 12) {
+                                        sessionContextCounters[sessionId] = 0
+                                        compactConversationContext(sessionId)
                                     }
                                 }
                                 return@withLock

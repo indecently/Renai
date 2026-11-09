@@ -1,0 +1,60 @@
+package com.birkneo.Renai.ai
+
+import com.birkneo.Renai.data.ChatMessage
+
+/** A durable summary of conversation turns already folded into the session context. */
+data class ConversationContextDigest(
+    val text: String = "",
+    val throughTimestamp: Long = 0L,
+    val throughMessageId: String = ""
+)
+
+/** Utilities for compacting old transcript turns without changing retrieval or LTM behavior. */
+object ConversationContextCompactor {
+    const val RECENT_MESSAGES_TO_KEEP = 24
+    const val COMPACTION_BATCH_SIZE = 12
+    const val MIN_MESSAGES_TO_COMPACT = 8
+    const val MAX_MESSAGE_CHARS = 500
+    const val MAX_DIGEST_CHARS = 1_000
+
+    private val messageOrder = compareBy<ChatMessage>({ it.timestamp }, { it.id })
+
+    fun selectMessagesToCompact(
+        chronologicalMessages: List<ChatMessage>,
+        digest: ConversationContextDigest,
+        keepRecentCount: Int = RECENT_MESSAGES_TO_KEEP,
+        batchSize: Int = COMPACTION_BATCH_SIZE
+    ): List<ChatMessage> {
+        if (keepRecentCount < 0 || batchSize <= 0) return emptyList()
+        val ordered = chronologicalMessages.sortedWith(messageOrder)
+        val olderMessages = ordered.dropLast(keepRecentCount)
+        return olderMessages.asSequence()
+            .filter { message ->
+                message.timestamp > digest.throughTimestamp ||
+                    (message.timestamp == digest.throughTimestamp && message.id > digest.throughMessageId)
+            }
+            .take(batchSize)
+            .toList()
+    }
+
+    fun buildPrompt(previousDigest: String, messages: List<ChatMessage>): String {
+        val transcript = messages.joinToString("\n") { message ->
+            val content = message.text.trim().take(MAX_MESSAGE_CHARS)
+            "${message.role}: $content"
+        }.take(6_400)
+        val prior = previousDigest.trim().take(MAX_DIGEST_CHARS)
+        return buildString {
+            appendLine("Create a compact continuity note for this ongoing conversation.")
+            appendLine("Preserve concrete project names, decisions, preferences, constraints, identifiers, and unresolved tasks that may matter later.")
+            appendLine("Do not invent facts. Merge the prior note with the new transcript, remove repetition, and keep the result under 800 characters.")
+            if (prior.isNotBlank()) {
+                appendLine("PRIOR CONTINUITY NOTE:")
+                appendLine(prior)
+            }
+            appendLine("NEW OLDER TURNS:")
+            append(transcript)
+        }
+    }
+
+    fun canCompact(messages: List<ChatMessage>): Boolean = messages.size >= MIN_MESSAGES_TO_COMPACT
+}

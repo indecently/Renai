@@ -1,5 +1,6 @@
 package com.birkneo.Renai.data.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import java.util.UUID
@@ -15,5 +16,9 @@ data class ChatSession(
     val imageUri: String? = null,
     val backgroundUri: String? = null,
     val isFavorite: Boolean = false,
-    val isReasoningMode: Boolean = false
+    val isReasoningMode: Boolean = false,
+    val conversationDigest: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val conversationDigestThroughTimestamp: Long = 0L,
+    val conversationDigestThroughMessageId: String? = null
 )

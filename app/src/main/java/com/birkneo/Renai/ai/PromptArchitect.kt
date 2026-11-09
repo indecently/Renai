@@ -26,12 +26,14 @@ object PromptArchitect {
         session: ChatSession?,
         persona: String,
         seedHistoryText: String = "",
+        conversationDigest: String = "",
         webBrowsingEnabled: Boolean = false
     ): String = constructSystemPrompt(
         session = session,
         relevantLtmFragments = emptyList(),
         persona = persona,
         recentHistoryText = seedHistoryText,
+        conversationDigest = conversationDigest,
         webBrowsingEnabled = webBrowsingEnabled
     )
 
@@ -40,6 +42,7 @@ object PromptArchitect {
         relevantLtmFragments: List<String> = emptyList(),
         persona: String,
         recentHistoryText: String = "",
+        conversationDigest: String = "",
         webBrowsingEnabled: Boolean = false
     ): String = buildString {
         // 1. System Prompt: Core Static Instructions
@@ -48,6 +51,11 @@ object PromptArchitect {
         if (persona.isNotEmpty()) {
             append("\n\nIDENTITY & INSTRUCTIONS:\n")
             append(persona)
+        }
+
+        if (conversationDigest.isNotBlank()) {
+            append("\n\nONGOING CONVERSATION CONTINUITY:\n")
+            append(conversationDigest.trim())
         }
 
         if (webBrowsingEnabled) {

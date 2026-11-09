@@ -21,7 +21,7 @@ All Kotlin packages are rooted at `app/src/main/java/com/birkneo/Renai/`.
 
 | Package | Contents |
 | --- | --- |
-| `ai/` | LiteRT/GGUF inference, engine routing, prompts, memory, embeddings, persistence service |
+| `ai/` | LiteRT/GGUF inference, engine routing, prompts, memory and continuity compaction, embeddings, persistence service |
 | `ai/agent/` | Agent actions, parsing, execution loop, and tools |
 | `ai/engine/` | Shared inference interface, LiteRT adapter, GGUF engine, and JNI bridge |
 | `ai/tts/`, `ai/voice/`, `ai/assistant/` | Neural synthesis, speech/VAD, and digital-assistant inference/overlay state |
@@ -43,7 +43,7 @@ These paths are ignored and should not be committed:
 - `.gradle/`, `.kotlin/`, `.idea/`: tool caches and local IDE state.
 - `local.properties`: the developer's Android SDK path.
 - `.artifacts/`, `.agent/`: local agent plans and investigation history; an existing tracked `.agent/.aiexclude` remains part of repository configuration.
-- `.local/`: local scratch files, recoverable cleanup archives, and the optional local `.local/llama.cpp` checkout used for native GGUF engine builds (CMake falls back to a stub bridge if absent).
+- `.local/`: local development journal, recoverable cleanup archives, private database snapshots, disposable investigation output, and the optional `llama.cpp` checkout used for native GGUF builds (CMake falls back to a stub bridge if absent). Keep private data and recovery archives; remove disposable logs/screenshots when their investigation is complete.
 - `input_images/`: local reference input, separate from shipped application assets.
 
 The cleanup archive under `.local/cleanup-archive/` contains the former root `temp.txt` source snapshot and pre-cleanup copies of edited files. Keep new scratch output in `.local/` instead of adding loose files to the root.

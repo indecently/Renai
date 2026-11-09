@@ -699,6 +699,45 @@ class GemmaInference(private val context: Context) {
         }
     }
 
+    /** Produces a concise transcript continuity note without using or changing the RAG pipeline. */
+    suspend fun summarizeConversationContext(prompt: String): String? = withContext(backgroundTaskDispatcher) {
+        loadMutex.withLock {
+            val result = StringBuilder()
+            if (activeEngineType == EngineType.GGUF) {
+                val flow = ggufInference.statelessGenerate(
+                    StatelessGenerationRequest(
+                        prompt = prompt,
+                        samplingParams = SamplingParams(temperature = 0.1, topK = 1, topP = 1.0, maxTokens = 384)
+                    )
+                ) ?: return@withLock null
+                flow.collect { result.append(it) }
+            } else {
+                val currentEngine = engine ?: return@withLock null
+                var temporaryConversation: Conversation? = null
+                try {
+                    temporaryConversation = currentEngine.createConversation(
+                        ConversationConfig(
+                            samplerConfig = SamplerConfig(temperature = 0.1, topK = 1, topP = 1.0, seed = 0)
+                        )
+                    )
+                    temporaryConversation.sendMessageAsync(prompt).collect { message ->
+                        message.contents.contents.forEach { content ->
+                            if (content is Content.Text) result.append(content.text)
+                        }
+                    }
+                } finally {
+                    temporaryConversation?.close()
+                }
+            }
+            result.toString()
+                .replace(Regex("(?is)<think>.*?</think>"), "")
+                .replace(Regex("""(?is)<\|.*?\|>"""), "")
+                .trim()
+                .take(1_200)
+                .ifBlank { null }
+        }
+    }
+
     internal suspend fun summarizeInternal(textToSummarize: String): String? {
         val prompt = LtmConsolidator.buildInitialExtractionPrompt(textToSummarize)
 

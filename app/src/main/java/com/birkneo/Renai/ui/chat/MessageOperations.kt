@@ -126,6 +126,7 @@ fun ChatViewModel.clearChat() {
 fun ChatViewModel.clearChatMemory(sessionId: String) {
     viewModelScope.launch {
         repository.updateSessionMemory(sessionId, null)
+        repository.clearConversationDigest(sessionId)
     }
 }
 
