@@ -119,3 +119,11 @@
 - **Implementation:** Raised the active fact cap to 64; selected up to twice the active RAG fact allowance for consolidation; added runtime-token-budgeted initial extraction and reconciliation prompts; changed prompt instructions to avoid replaying unchanged facts.
 - **Validation:** Added coverage for the 64-fact active cap with overflow archival and for prompt fitting with a retained recent suffix and ranked memory facts. `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Relevance filtering for small workspace RAG sets
+
+- **Finding:** `retrieveExtendedContext` returned every workspace chunk directly whenever the candidate count was less than or equal to `topK`. Small projects therefore injected unrelated code for arbitrary queries and bypassed sparse/dense indexing on that path.
+- **Decision:** Run small candidate sets through the same retrieval and relevance filtering as larger projects so only query-supported chunks are returned and cache/index synchronization remains consistent.
+- **Implementation:** Removed the small-set early return; the standard sparse/dense ranking, fusion, and optional parent expansion now handle all candidate counts.
+- **Validation:** Added a regression test showing an unrelated query returns no chunks from a one-file workspace. Full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

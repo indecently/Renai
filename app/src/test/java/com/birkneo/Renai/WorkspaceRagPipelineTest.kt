@@ -198,6 +198,25 @@ class WorkspaceRagPipelineTest {
     }
 
     @Test
+    fun smallWorkspaceDoesNotReturnChunksWithoutAQueryMatch() = runBlocking {
+        val file = WorkspaceFile(
+            projectId = "proj",
+            path = "src/AuthManager.kt",
+            content = "class AuthManager { fun authenticate(token: String) = token.isNotBlank() }",
+            language = "kotlin"
+        )
+
+        val results = WorkspaceRagPipeline().retrieveExtendedContext(
+            query = "quantum telescope orbit",
+            files = listOf(file),
+            topK = 3,
+            enableParentExpansion = false
+        )
+
+        assertTrue(results.isEmpty())
+    }
+
+    @Test
     fun testVectorBlobRoundTripAndKvCacheTurnFormatting() {
         val original = floatArrayOf(0.25f, -0.5f, 0.75f, 0.125f)
         val entity = com.birkneo.Renai.data.entity.WorkspaceChunkEntity(

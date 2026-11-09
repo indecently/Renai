@@ -196,13 +196,6 @@ class WorkspaceRagPipeline(
         // 1. Chunk candidate files into granular child windows and build deterministic keys
         val allChunks = candidateFiles.flatMap { chunkFile(it) }.map { markQueryMatchLine(it, query) }
         if (allChunks.isEmpty()) return@withContext emptyList()
-        if (allChunks.size <= topK) {
-            return@withContext if (enableParentExpansion) {
-                expandAndMergeParentContexts(allChunks, fileByPath, parentMarginLines, maxParentSpanLines, topK)
-            } else {
-                mergeOverlappingChunks(allChunks).take(topK)
-            }
-        }
 
         val chunkByKey = LinkedHashMap<String, CodeChunk>(allChunks.size)
         val hashByKey = HashMap<String, String>(allChunks.size)
