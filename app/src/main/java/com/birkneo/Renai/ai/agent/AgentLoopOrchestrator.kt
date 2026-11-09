@@ -5,6 +5,7 @@ import com.birkneo.Renai.ai.AgentContextBudget
 import com.birkneo.Renai.ai.GemmaInference
 import com.birkneo.Renai.ui.workspace.models.WorkspaceFile
 import com.birkneo.Renai.ui.workspace.models.WorkspaceProject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 
@@ -147,6 +148,8 @@ class AgentLoopOrchestrator(
                         }
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (t: Throwable) {
                 jniFailed = true
                 val errMsg = "Context budget reached (${t.message?.take(120) ?: "inference limit"}). Finalizing with staged changes."

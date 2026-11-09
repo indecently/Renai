@@ -255,3 +255,11 @@
 - **Implementation:** Added atomic per-project `agent-proposals.json` persistence, restoration for edits/new files/deletes, stale-proposal cleanup, persistence error reporting, and file-first acceptance/deletion ordering. The workspace UI and accept/discard flow remain unchanged.
 - **Validation:** Added storage round-trip, clearing, malformed-file reporting, and restoration regressions for pending edits, new files, deletes, stale deletes, and already-applied edits. `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Quiet cancellation for workspace inference
+
+- **Finding:** The ReAct loop caught `CancellationException` as a generic inference failure, reported a misleading context-budget error, and could emit output after the user pressed Stop.
+- **Decision:** Let coroutine cancellation propagate through the inference collector so the existing workspace job cleanup handles it as a normal stop.
+- **Implementation:** Added an explicit cancellation catch before the generic throwable handler.
+- **Validation:** `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.
