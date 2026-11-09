@@ -93,6 +93,28 @@ I see it.
     }
 
     @Test
+    fun streamsLargeMarkdownWhenStructuredManifestIsAvailable() {
+        val root = Files.createTempDirectory("renai-chat-import-large-markdown").toFile()
+        val output = ByteArrayOutputStream()
+        val manifest = """{"format":"renai-conversation","version":1,"session":{"title":"Streaming","persona":null,"reasoningMode":false},"messages":[{"role":"user","text":"kept from manifest","timestamp":1,"image":null,"audio":null,"documentName":null,"document":null}]}"""
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("conversation.json"))
+            zip.write(manifest.toByteArray(StandardCharsets.UTF_8))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("conversation.md"))
+            val block = ByteArray(1024 * 1024) { 'x'.code.toByte() }
+            repeat(40) { zip.write(block) }
+            zip.closeEntry()
+        }
+
+        val restored = ConversationArchiveImporter.extract(ByteArrayInputStream(output.toByteArray()), File(root, "staging"))
+
+        assertEquals("kept from manifest", restored.messages.single().text)
+        assertTrue(File(root, "staging/conversation.md").length() > 32L * 1024L * 1024L)
+        root.deleteRecursively()
+    }
+
+    @Test
     fun rejectsUnsafeZipEntryPaths() {
         val root = Files.createTempDirectory("renai-chat-import-unsafe").toFile()
         val zipBytes = zipOf("../escape.txt" to byteArrayOf(1))

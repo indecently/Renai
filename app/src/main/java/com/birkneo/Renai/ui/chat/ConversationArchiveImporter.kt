@@ -40,6 +40,7 @@ internal object ConversationArchiveImporter {
     const val MAX_UNCOMPRESSED_BYTES = 512L * 1024L * 1024L
     private const val MAX_ENTRIES = 20_002
     private const val MAX_MANIFEST_BYTES = 8L * 1024L * 1024L
+    private const val MAX_LEGACY_MARKDOWN_BYTES = 32L * 1024L * 1024L
     private const val MAX_MESSAGE_TEXT_CHARS = 1_000_000
     private val safeAttachmentName = Regex("attachments/[A-Za-z0-9][A-Za-z0-9._-]{0,180}")
     private val legacyTurnHeader = Regex("(?m)^## (User|Renai) — (.+)$")
@@ -57,7 +58,8 @@ internal object ConversationArchiveImporter {
         val root = stagingDirectory.canonicalFile
         val attachments = linkedMapOf<String, File>()
         var manifestText: String? = null
-        var markdownText: String? = null
+        var markdownFile: File? = null
+        var readmeSeen = false
         var totalBytes = 0L
         var entryCount = 0
 
@@ -82,14 +84,15 @@ internal object ConversationArchiveImporter {
                         manifestText = bytes.toString(StandardCharsets.UTF_8)
                     }
                     name == "conversation.md" -> {
-                        require(markdownText == null) { "This archive contains duplicate transcripts." }
-                        val bytes = readBounded(zip, MAX_UNCOMPRESSED_BYTES, totalBytes)
-                        totalBytes += bytes.size
-                        markdownText = bytes.toString(StandardCharsets.UTF_8)
+                        require(markdownFile == null) { "This archive contains duplicate transcripts." }
+                        val destination = File(root, "conversation.md")
+                        totalBytes += copyEntryToFile(zip, destination, MAX_UNCOMPRESSED_BYTES - totalBytes)
+                        markdownFile = destination
                     }
                     name == "README.txt" -> {
-                        val bytes = readBounded(zip, MAX_UNCOMPRESSED_BYTES, totalBytes)
-                        totalBytes += bytes.size
+                        require(!readmeSeen) { "This archive contains duplicate readme files." }
+                        totalBytes += discardEntry(zip, MAX_UNCOMPRESSED_BYTES - totalBytes)
+                        readmeSeen = true
                     }
                     safeAttachmentName.matches(name) -> {
                         require(name !in attachments) { "This archive contains duplicate attachments." }
@@ -98,18 +101,7 @@ internal object ConversationArchiveImporter {
                             "This archive contains an unsafe file path."
                         }
                         destination.parentFile?.mkdirs()
-                        FileOutputStream(destination).use { output ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                            while (true) {
-                                val read = zip.read(buffer)
-                                if (read < 0) break
-                                require(read.toLong() <= MAX_UNCOMPRESSED_BYTES - totalBytes) {
-                                    "This archive expands beyond the 512 MB import limit."
-                                }
-                                output.write(buffer, 0, read)
-                                totalBytes += read
-                            }
-                        }
+                        totalBytes += copyEntryToFile(zip, destination, MAX_UNCOMPRESSED_BYTES - totalBytes)
                         attachments[name] = destination
                     }
                     else -> error("This is not a supported Renai conversation archive.")
@@ -122,7 +114,13 @@ internal object ConversationArchiveImporter {
         }
 
         val imported = manifestText?.let { parseManifest(it, attachments) }
-            ?: parseLegacyMarkdown(markdownText ?: error("This archive has no conversation transcript."), attachments)
+            ?: run {
+                val legacyTranscript = markdownFile ?: error("This archive has no conversation transcript.")
+                require(legacyTranscript.length() <= MAX_LEGACY_MARKDOWN_BYTES) {
+                    "This older archive transcript exceeds the 32 MB restore limit."
+                }
+                parseLegacyMarkdown(legacyTranscript.readText(StandardCharsets.UTF_8), attachments)
+            }
         require(imported.messages.isNotEmpty()) { "This archive contains no messages to restore." }
         return imported.copy(attachments = attachments)
     }
@@ -143,11 +141,45 @@ internal object ConversationArchiveImporter {
             val read = input.read(buffer)
             if (read < 0) break
             require(read.toLong() <= limit - output.size()) {
-                "This archive contains an oversized transcript or manifest."
+                "The conversation manifest exceeds the supported size."
             }
             output.write(buffer, 0, read)
         }
         return output.toByteArray()
+    }
+
+    private fun copyEntryToFile(input: InputStream, destination: File, maximumBytes: Long): Long {
+        require(maximumBytes >= 0L) { "This archive expands beyond the 512 MB import limit." }
+        destination.parentFile?.mkdirs()
+        var copied = 0L
+        FileOutputStream(destination).use { output ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                require(read.toLong() <= maximumBytes - copied) {
+                    "This archive expands beyond the 512 MB import limit."
+                }
+                output.write(buffer, 0, read)
+                copied += read
+            }
+        }
+        return copied
+    }
+
+    private fun discardEntry(input: InputStream, maximumBytes: Long): Long {
+        require(maximumBytes >= 0L) { "This archive expands beyond the 512 MB import limit." }
+        var consumed = 0L
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            require(read.toLong() <= maximumBytes - consumed) {
+                "This archive expands beyond the 512 MB import limit."
+            }
+            consumed += read
+        }
+        return consumed
     }
 
     private fun parseManifest(text: String, attachments: Map<String, File>): ExtractedConversationArchive {
