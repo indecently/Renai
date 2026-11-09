@@ -22,6 +22,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+private const val VOICE_CALL_MODEL_NOT_READY_MESSAGE = "Load a local AI model before starting a voice call turn."
+
 /**
  * State machine for the real-time Voice-to-Voice Conversational Call Mode.
  */
@@ -179,6 +181,17 @@ private fun ChatViewModel.processVoiceCallUserTurn(
         return
     }
 
+    if (_modelStatus.value !is ModelStatus.Ready) {
+        _voiceCallUserSubtitle.value = cleanUserText
+        _voiceCallAiSubtitle.value = VOICE_CALL_MODEL_NOT_READY_MESSAGE
+        if (_isVoiceCallActive.value && !_isVoiceCallMuted.value) {
+            armVoiceCallListening()
+        } else if (_isVoiceCallActive.value) {
+            _voiceCallState.value = VoiceCallState.MUTED
+        }
+        return
+    }
+
     _voiceCallUserSubtitle.value = if (fallbackAudioUri != null && cleanUserText.startsWith("Respond naturally")) {
         "🎤 [Voice Audio Turn]"
     } else {
@@ -304,6 +317,24 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                         try {
                             ModelPersistenceService.updateStatus(getApplication(), true)
 
+                            if (modelStatus.value !is ModelStatus.Ready) {
+                                _voiceCallAiSubtitle.value = VOICE_CALL_MODEL_NOT_READY_MESSAGE
+                                repository.insertMessage(
+                                    sessionId = sessionId,
+                                    message = ChatMessage(
+                                        id = assistantMessageId,
+                                        role = MessageRole.ASSISTANT,
+                                        text = "This voice turn was not answered because the local model became unavailable. $VOICE_CALL_MODEL_NOT_READY_MESSAGE"
+                                    )
+                                )
+                                if (_isVoiceCallActive.value && !_isVoiceCallMuted.value) {
+                                    armVoiceCallListening()
+                                } else if (_isVoiceCallActive.value) {
+                                    _voiceCallState.value = VoiceCallState.MUTED
+                                }
+                                return@withLock
+                            }
+
                             val turnPrompt = prepareInferenceForSession(
                                 sessionId = sessionId,
                                 userInput = cleanUserText,
@@ -314,14 +345,6 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                                 precalculatedWorkspaceChunks = matchedWorkspaceChunks,
                                 voiceCallMode = true
                             )
-
-                            if (modelStatus.value !is ModelStatus.Ready) {
-                                _voiceCallAiSubtitle.value = "AI Engine is not loaded. Please load a Gemma model in Settings."
-                            if (_isVoiceCallActive.value && !_isVoiceCallMuted.value) {
-                                armVoiceCallListening()
-                            }
-                                return@withLock
-                            }
 
                             // Start the incremental clause-streaming TTS turn
                             ttsManager.startStreamingTurn(

@@ -336,6 +336,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed. The existing suite covers parser, context-budget, and proposal-persistence behavior; there is no direct Android ViewModel scheduling test. No device was connected for rapid-switch interaction testing.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Guard voice-call turns when no model is ready
+
+- **Finding:** Voice Call began recording and persisting recognized user turns before checking model readiness. Without a loaded local model, those turns could be stored without any answer; prompt preparation also ran before the old readiness check.
+- **Decision:** Keep the call's listening loop responsive, but do not persist a recognized turn when no local model is ready. Recheck readiness under the inference locks before preparing the prompt.
+- **Implementation:** Added a readiness gate before user-turn persistence and moved the locked engine check ahead of `prepareInferenceForSession`. If the model becomes unavailable during retrieval, the saved user turn now receives an explicit assistant explanation; the call then returns to listening or remains muted.
+- **Validation:** `testDebugUnitTest assembleDebug` passed; no direct Voice Call state-machine unit test exists.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound and constrain optional web fetching
 
 - **Finding:** Model-requested page fetches accepted redirect destinations without revalidation, used unbounded response reads, and did not consistently close OkHttp responses. A redirect could reach a private device or LAN address, and oversized pages could consume unnecessary memory.
