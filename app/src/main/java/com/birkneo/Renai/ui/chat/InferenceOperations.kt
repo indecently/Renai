@@ -185,7 +185,10 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
         systemInstruction = seededSystemPrompt
     )
     inferenceSessionId = sessionId
-    sessionWarmTokens[sessionId] = totalEstimatedTokens
+    // The active user turn is sent after the system seed. Count it only when generation completes.
+    // `totalEstimatedTokens` includes it for diagnostics and budget planning, so using that here
+    // would count the same input again in the successful-turn accounting below.
+    sessionWarmTokens[sessionId] = gemmaInference.estimateTokens(seededSystemPrompt)
 }
 
 internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, audioUri: String?, currentMsgId: String? = null) {
