@@ -61,7 +61,8 @@ class AgentLoopOrchestrator(
                 query = userTask,
                 files = getFiles(),
                 topK = contextBudget.ragChunkCount,
-                excludedFilePaths = excluded
+                excludedFilePaths = excluded,
+                maxParentSpanLines = contextBudget.ragParentSpanLines
             )
             if (chunks.isNotEmpty()) {
                 executionTrace.addEvent(

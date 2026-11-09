@@ -215,6 +215,35 @@ class WorkspaceRagPipelineTest {
     }
 
     @Test
+    fun parentExpansionUsesLargerSpanAllowanceWhenEngineHasMoreContext() {
+        val file = WorkspaceFile(
+            projectId = "proj",
+            path = "src/Large.kt",
+            content = (1..140).joinToString("\n") { "val line$it = $it" },
+            language = "kotlin"
+        )
+        val child = CodeChunk(file.path, 60, 80, (60..80).joinToString("\n") { "val line$it = $it" })
+        val pipeline = WorkspaceRagPipeline()
+
+        val compact = pipeline.expandAndMergeParentContexts(
+            chunks = listOf(child),
+            fileByPath = mapOf(file.path to file),
+            marginLines = 100,
+            maxSpanLines = 55
+        ).single()
+        val extended = pipeline.expandAndMergeParentContexts(
+            chunks = listOf(child),
+            fileByPath = mapOf(file.path to file),
+            marginLines = 100,
+            maxSpanLines = 103
+        ).single()
+
+        assertEquals(55, compact.endLine - compact.startLine + 1)
+        assertEquals(103, extended.endLine - extended.startLine + 1)
+        assertTrue(extended.content.length > compact.content.length)
+    }
+
+    @Test
     fun testLtmConsolidatorAtomicParsingDeduplicationAndSupersession() {
         val rawModelOutput = """
             Here is the consolidated memory:

@@ -287,7 +287,7 @@ class WorkspaceRagPipeline(
             )
         }
 
-        return mergeOverlappingChunks(expanded, fileByPath, maxSpanLines).take(topK)
+        return mergeOverlappingChunks(expanded, fileByPath, maxSpanLines.coerceAtLeast(1)).take(topK)
     }
 
     /**

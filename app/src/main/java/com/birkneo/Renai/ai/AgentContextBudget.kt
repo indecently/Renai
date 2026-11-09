@@ -6,7 +6,8 @@ data class AgentContextBudget(
     val promptMaxTokens: Int,
     val ragChunkCount: Int,
     val ragChunkMaxChars: Int,
-    val toolObservationMaxChars: Int = 1_800
+    val toolObservationMaxChars: Int = 1_800,
+    val ragParentSpanLines: Int = 55
 ) {
     companion object {
         private const val BASE_CONTEXT_TOKENS = 4_096
@@ -24,7 +25,8 @@ data class AgentContextBudget(
                     .coerceAtMost(MAX_PROMPT_CHARS.toLong()).toInt(),
                 promptMaxTokens = (inputLimit - generationReserve).coerceAtLeast(1),
                 ragChunkCount = (2 + extraCapacity / 2_048).coerceAtMost(8),
-                ragChunkMaxChars = (900 + extraCapacity / 8).coerceAtMost(2_600)
+                ragChunkMaxChars = (900 + extraCapacity / 8).coerceAtMost(2_600),
+                ragParentSpanLines = (55 + extraCapacity / 256).coerceAtMost(180)
             )
         }
     }

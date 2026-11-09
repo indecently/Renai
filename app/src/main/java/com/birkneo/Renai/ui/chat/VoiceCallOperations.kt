@@ -255,7 +255,8 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                         query = cleanUserText,
                         files = workspaceFiles,
                         topK = retrievalBudget.workspaceTopK,
-                        enableParentExpansion = true
+                        enableParentExpansion = true,
+                        maxParentSpanLines = retrievalBudget.workspaceParentSpanLines
                     )
                     ragPipeline.formatExtendedContext(matched, maxChars = retrievalBudget.voiceWorkspaceMaxChars)
                 } else ""

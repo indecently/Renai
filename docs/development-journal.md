@@ -63,3 +63,11 @@
 - **Implementation:** Added `AgentContextBudget`; retrieval and prompt construction use it. Prompt assembly now fits the engine token estimator, drops older observations first, and preserves the user task when trimming oversized context. GGUF reserves the output limit used by stateless generation; LiteRT uses the shared 35% generation reserve. Shared `CodeChunk.toPromptSection(maxChars)` preserves whole source lines and accurate line ranges for agent RAG excerpts. List-file, read-file, and semantic-search observations are capped at 1,800 characters.
 - **Validation:** Targeted `AgentContextBudgetTest` and `WorkspaceRagPipelineTest` passed; full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** Character-only prompt scaling was insufficient as a context guarantee; replaced it with runtime token-estimate enforcement.
+
+## 2026-11-09 — Capacity-scaled workspace parent context
+
+- **Finding:** Workspace RAG increased result count for larger engines, but every selected code match still expanded to at most 55 source lines. Larger retrieval allowances could therefore omit the rest of a useful declaration or nearby implementation context before formatting.
+- **Decision:** Scale the RAG parent expansion span from 55 lines at or below 4K up to 180 lines, based on available engine capacity, across chat, voice, and coding-agent retrieval. Keep existing formatted-character and prompt-token caps to bound actual injected context.
+- **Implementation:** Added parent-span allowances to the shared chat/voice and coding-agent context budgets and pass them into workspace retrieval. Parent-expanded overlaps use the configured span when merging.
+- **Validation:** Added a regression test showing 4K retrieval stays within 55 lines while a 16K allowance expands to 103 lines. Full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

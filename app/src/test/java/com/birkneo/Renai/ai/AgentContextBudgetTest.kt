@@ -14,12 +14,13 @@ class AgentContextBudgetTest {
 
     @Test
     fun expandsRagAndPromptAllowancesForLargerEnginesWithCaps() {
-        assertEquals(AgentContextBudget(14_792, 3_850, 4, 1_412), AgentContextBudget.forTokenCapacity(8_192))
-        assertEquals(AgentContextBudget(31_176, 7_700, 8, 2_436), AgentContextBudget.forTokenCapacity(16_384))
+        assertEquals(AgentContextBudget(14_792, 3_850, 4, 1_412, 1_800, 71), AgentContextBudget.forTokenCapacity(8_192))
+        assertEquals(AgentContextBudget(31_176, 7_700, 8, 2_436, 1_800, 103), AgentContextBudget.forTokenCapacity(16_384))
         val huge = AgentContextBudget.forTokenCapacity(Int.MAX_VALUE)
         assertEquals(32_768, huge.promptMaxChars)
         assertEquals(8, huge.ragChunkCount)
         assertEquals(2_600, huge.ragChunkMaxChars)
+        assertEquals(180, huge.ragParentSpanLines)
         assertTrue(huge.promptMaxTokens > 0)
     }
 

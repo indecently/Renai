@@ -280,7 +280,8 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                     query = turnText,
                     files = workspaceFiles,
                     topK = retrievalBudget.workspaceTopK,
-                    enableParentExpansion = true
+                    enableParentExpansion = true,
+                    maxParentSpanLines = retrievalBudget.workspaceParentSpanLines
                 )
                 ragPipeline.formatExtendedContext(matchedChunks, maxChars = retrievalBudget.workspaceMaxChars)
             } else ""
