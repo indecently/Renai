@@ -210,9 +210,18 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                 val ragStartMs = System.currentTimeMillis()
                 val retrievalBudget = com.birkneo.Renai.ai.ExtendedContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
                 val session = repository.getSessionById(sessionId)
+                val activeLtmFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
                 val fullLtm = session?.longTermMemory ?: ""
 
-                val relevantLtmFragments = if (fullLtm.isNotEmpty() && cleanUserText.isNotBlank()) {
+                val relevantLtmFragments = if (activeLtmFacts.isNotEmpty() && cleanUserText.isNotBlank()) {
+                    val rankedFacts = embeddingInference.rankLtmFacts(
+                        cleanUserText,
+                        activeLtmFacts,
+                        topK = retrievalBudget.ltmFactTopK
+                    )
+                    repository.recordLtmFactAccess(sessionId, rankedFacts.map { it.id })
+                    rankedFacts.map { it.toTaggedLine() }
+                } else if (fullLtm.isNotEmpty() && cleanUserText.isNotBlank()) {
                     val chunks = LtmConsolidator.splitIntoAtomicFragments(fullLtm)
                     if (chunks.isNotEmpty()) {
                         embeddingInference.rankFragments(cleanUserText, chunks, topK = retrievalBudget.ltmFactTopK)
