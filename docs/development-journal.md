@@ -167,3 +167,11 @@
 - **Implementation:** Added `ContextualRetrievalQuery` and applied it to LTM and episodic ranking in main chat, voice calls, and the Android assistant. The same recent-message scan is reused for episodic construction.
 - **Validation:** Added a regression confirming a short follow-up includes its immediate Room/FTS5 exchange, excludes older unrelated history, and retains the current query first. Full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** The first full compile found a missing import in `AssistantInferenceManager`; added it and reran the complete build successfully.
+
+## 2026-11-09 — Workspace retrieval for contextual follow-ups
+
+- **Finding:** Recent-exchange context now improves LTM and episodic ranking, but workspace retrieval still checked only the current utterance. A follow-up like "What about that?" could resolve for memory search yet miss the active project's source context.
+- **Decision:** Reuse workspace intent from the retrieval query only when the current message has a short anaphoric or continuation form. Keep unrelated turns from inheriting workspace intent.
+- **Implementation:** Added `shouldRetrieveForTurn` to the workspace query policy and pass contextual retrieval text into workspace search in chat and voice paths when the gate allows it.
+- **Validation:** Added positive follow-up and negative unrelated-weather cases. Full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

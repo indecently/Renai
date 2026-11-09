@@ -35,4 +35,26 @@ object WorkspaceContextQueryPolicy {
         val words = normalized.split(Regex("[^a-z0-9_]+"))
         return words.any { it in engineeringTerms }
     }
+
+    fun shouldRetrieveForTurn(
+        currentQuery: String,
+        contextualRetrievalQuery: String,
+        filePaths: Collection<String>
+    ): Boolean {
+        if (shouldRetrieve(currentQuery, filePaths)) return true
+        if (!isLikelyFollowUp(currentQuery)) return false
+        return shouldRetrieve(contextualRetrievalQuery, filePaths)
+    }
+
+    private fun isLikelyFollowUp(query: String): Boolean {
+        val normalized = query.trim().lowercase()
+        if (normalized.length !in 2..120) return false
+        val words = normalized.split(Regex("[^a-z0-9_]+")).filter(String::isNotBlank)
+        if (words.size > 14) return false
+
+        val anaphoricReferences = setOf("it", "this", "that", "these", "those", "them", "same", "above", "earlier")
+        if (words.any { it in anaphoricReferences }) return true
+
+        return words.size <= 2 && words.firstOrNull() in setOf("why", "how", "what", "and", "also")
+    }
 }

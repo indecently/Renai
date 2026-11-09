@@ -252,12 +252,16 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                 val isWorkspaceOn = settingsManager.workspaceEnabled.first()
                 val workspaceFiles = _activeProjectFiles.value
                 val shouldAttachWorkspaceContext = isWorkspaceOn && workspaceFiles.isNotEmpty() &&
-                    WorkspaceContextQueryPolicy.shouldRetrieve(cleanUserText, workspaceFiles.map { it.path })
+                    WorkspaceContextQueryPolicy.shouldRetrieveForTurn(
+                        currentQuery = cleanUserText,
+                        contextualRetrievalQuery = retrievalQuery,
+                        filePaths = workspaceFiles.map { it.path }
+                    )
                 var matchedWorkspaceChunks: List<com.birkneo.Renai.data.workspace.CodeChunk> = emptyList()
                 val extendedWorkspaceContext = if (shouldAttachWorkspaceContext) {
                     val ragPipeline = GemmaContainer.getWorkspaceRagPipeline(getApplication())
                     matchedWorkspaceChunks = ragPipeline.retrieveExtendedContext(
-                        query = cleanUserText,
+                        query = retrievalQuery,
                         files = workspaceFiles,
                         topK = retrievalBudget.workspaceTopK,
                         enableParentExpansion = true,

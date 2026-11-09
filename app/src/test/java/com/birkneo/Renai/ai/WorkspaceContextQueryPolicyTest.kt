@@ -29,4 +29,24 @@ class WorkspaceContextQueryPolicyTest {
         assertFalse(WorkspaceContextQueryPolicy.shouldRetrieve("What is the weather today?", files))
         assertFalse(WorkspaceContextQueryPolicy.shouldRetrieve("How was your weekend?", emptyList()))
     }
+
+    @Test
+    fun contextualFollowUpsReuseWorkspaceIntentWithoutLeakingIntoUnrelatedTurns() {
+        val recentContext = "What does SessionOperations do? Assistant: SessionOperations manages session persistence."
+
+        assertTrue(
+            WorkspaceContextQueryPolicy.shouldRetrieveForTurn(
+                currentQuery = "What about that?",
+                contextualRetrievalQuery = "What about that? $recentContext",
+                filePaths = files
+            )
+        )
+        assertFalse(
+            WorkspaceContextQueryPolicy.shouldRetrieveForTurn(
+                currentQuery = "What is the weather today?",
+                contextualRetrievalQuery = "What is the weather today? $recentContext",
+                filePaths = files
+            )
+        )
+    }
 }
