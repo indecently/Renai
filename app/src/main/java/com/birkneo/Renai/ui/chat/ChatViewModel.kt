@@ -25,6 +25,8 @@ import com.birkneo.Renai.util.ModelFileStoragePolicy
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -295,6 +297,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _hfFormatFilter = MutableStateFlow(com.birkneo.Renai.ai.HFModelFormatFilter.ALL)
     val hfFormatFilter: StateFlow<com.birkneo.Renai.ai.HFModelFormatFilter> = _hfFormatFilter.asStateFlow()
     private val _downloadProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
+    private val hfModelDownloadJobs = ConcurrentHashMap<String, Job>()
     private val _selectedVariants = MutableStateFlow<Map<String, String>>(emptyMap())
     private val _isFetchingHF = MutableStateFlow(false)
     val isFetchingHF: StateFlow<Boolean> = _isFetchingHF.asStateFlow()
@@ -570,6 +573,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadHFModel(model: HFModel, explicitFileName: String? = null) {
+        if (hfModelDownloadJobs[model.id]?.isActive == true) return
         val selectedFile = explicitFileName ?: _selectedVariants.value[model.id]
         val targetSibling = model.siblings?.firstOrNull { it.rfilename == selectedFile }
             ?: HuggingFaceClient.selectBestSibling(model.siblings, _hfFormatFilter.value)
@@ -579,36 +583,56 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val modelsDir = File(getApplication<Application>().filesDir, "models")
         val sanitizedId = model.id.replace("/", "_")
 
-        viewModelScope.launch(Dispatchers.IO) {
-            _downloadProgress.update { it + (model.id to 0f) }
-
+        val downloadJob = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             val shardsToDownload = if (isGguf) {
                 HuggingFaceClient.resolveAllShardsForFile(model.siblings, fileName)
             } else {
                 listOf(fileName)
             }
 
-            var allSucceeded = true
-            for ((index, shardPath) in shardsToDownload.withIndex()) {
-                val destFile = if (isGguf) {
-                    File(modelsDir, "${sanitizedId}__${shardPath.substringAfterLast('/')}")
-                } else {
-                    File(modelsDir, "$sanitizedId.litertlm")
+            try {
+                var allSucceeded = true
+                for ((index, shardPath) in shardsToDownload.withIndex()) {
+                    val destFile = if (isGguf) {
+                        File(modelsDir, "${sanitizedId}__${shardPath.substringAfterLast('/')}")
+                    } else {
+                        File(modelsDir, "$sanitizedId.litertlm")
+                    }
+                    val success = hfClient.downloadModel(model.id, shardPath, destFile) { shardProgress ->
+                        val overall = (index.toFloat() + shardProgress) / shardsToDownload.size.toFloat()
+                        _downloadProgress.update { it + (model.id to overall) }
+                    }
+                    if (!success) {
+                        allSucceeded = false
+                        break
+                    }
                 }
-                val success = hfClient.downloadModel(model.id, shardPath, destFile) { shardProgress ->
-                    val overall = (index.toFloat() + shardProgress) / shardsToDownload.size.toFloat()
-                    _downloadProgress.update { it + (model.id to overall) }
-                }
-                if (!success) {
-                    allSucceeded = false
-                    break
-                }
-            }
 
-            _downloadProgress.update { it - model.id }
-            if (allSucceeded) {
-                refreshDownloadedModels()
+                if (allSucceeded) refreshDownloadedModels()
+            } finally {
+                val ownJob = currentCoroutineContext()[Job]
+                if (hfModelDownloadJobs.remove(model.id, ownJob)) {
+                    _downloadProgress.update { it - model.id }
+                }
             }
+        }
+
+        synchronized(hfModelDownloadJobs) {
+            if (hfModelDownloadJobs[model.id]?.isActive == true) {
+                downloadJob.cancel()
+                return
+            }
+            hfModelDownloadJobs[model.id] = downloadJob
+            _downloadProgress.update { it + (model.id to 0f) }
+            downloadJob.start()
+        }
+    }
+
+    fun cancelHFModelDownload(modelId: String) {
+        synchronized(hfModelDownloadJobs) {
+            hfModelDownloadJobs[modelId]?.cancel(
+                kotlinx.coroutines.CancellationException("Download cancelled by user")
+            )
         }
     }
 

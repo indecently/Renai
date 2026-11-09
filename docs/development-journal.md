@@ -471,3 +471,11 @@
 - **Implementation:** Hugging Face deletion now selects exact model files and shard prefixes. Local deletion canonicalizes and validates targets, rejects symlinks, closes a matching active model under the model-operation lock, clears the matching configured path, and refreshes the downloaded-model list after deletion.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. Path containment and repository filename tests passed; the symlink regression was skipped because Windows denied symlink creation in this environment.
 - **Experiments / unsuccessful attempts:** The initial symlink test could not run under the current Windows privilege policy, so it remains conditionally skipped where symlinks are unavailable.
+
+## 2026-11-09 — Cancel local model downloads
+
+- **Finding:** Large model downloads had progress reporting and resumable partial files, but no in-app cancel action. Cancelling the coroutine alone could leave OkHttp blocked on a read timeout before cleanup.
+- **Decision:** Give each repository download a single tracked job and expose cancellation beside its progress indicator. Cancel the active OkHttp call when its coroutine is cancelled so the partial file can be retained promptly for a later resume.
+- **Implementation:** Added duplicate-download protection, per-model job cleanup, an accessible cancel control, and an OkHttp call cancellation hook. The existing ETag-validated partial download remains available for resume.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached for live network cancellation and visual verification.
+- **Experiments / unsuccessful attempts:** None.

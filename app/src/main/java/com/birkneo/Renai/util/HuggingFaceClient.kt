@@ -5,6 +5,8 @@ import com.birkneo.Renai.ai.HFModelFormatFilter
 import com.birkneo.Renai.ai.HFSibling
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -237,6 +239,7 @@ class HuggingFaceClient {
         }
     }
 
+    @OptIn(InternalCoroutinesApi::class)
     suspend fun downloadModel(
         modelId: String,
         fileName: String,
@@ -269,81 +272,93 @@ class HuggingFaceClient {
                 requestBuilder.header("If-Range", savedEtag)
             }
 
-            client.newCall(requestBuilder.build()).execute().use { response ->
-                val body = response.body
-                if (response.code == 416) {
-                    val total = Regex("(?i)^bytes\\s+\\*/(\\d+)$")
-                        .matchEntire(response.header("Content-Range").orEmpty().trim())
-                        ?.groupValues?.getOrNull(1)?.toLongOrNull()
-                    if (total != null && tempFile.length() == total) {
-                        return@withContext promoteDownloadedFile(tempFile, etagFile, destFile)
-                    }
-                    return@withContext false
-                }
-                if (!response.isSuccessful || body == null) return@withContext false
-
-                val transfer = resolveDownloadTransferPlan(
-                    responseCode = response.code,
-                    existingBytes = existingBytes,
-                    contentRange = response.header("Content-Range"),
-                    contentLength = body.contentLength()
-                ) ?: return@withContext false
-
-                val responseEtag = response.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
-                if (transfer.append && savedEtag != null && responseEtag != null && responseEtag != savedEtag) {
-                    return@withContext false
-                }
-
-                val totalBytes = transfer.totalBytes
-                    ?: response.header("Content-Range")
-                        ?.let { Regex("(?i)^bytes\\s+\\d+-\\d+/(\\d+)$").matchEntire(it.trim()) }
-                        ?.groupValues?.getOrNull(1)?.toLongOrNull()
-
-                if (!transfer.append && tempFile.exists() && !tempFile.delete()) return@withContext false
-                if (transfer.append && tempFile.length() != transfer.expectedStart) return@withContext false
-                if (responseEtag != null) {
-                    etagFile.writeText(responseEtag)
-                } else if (!transfer.append) {
-                    etagFile.delete()
-                }
-
-                FileOutputStream(tempFile, transfer.append).use { output ->
-                    body.byteStream().use { input ->
-                        val buffer = ByteArray(64 * 1024)
-                        var totalBytesRead = transfer.expectedStart
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val bytesRead = input.read(buffer)
-                            if (bytesRead == -1) break
-                            output.write(buffer, 0, bytesRead)
-                            totalBytesRead += bytesRead
-                            if (totalBytes != null && totalBytes > 0L) {
-                                onProgress((totalBytesRead.toFloat() / totalBytes).coerceIn(0f, 1f))
-                            }
+            val call = client.newCall(requestBuilder.build())
+            val cancellationHandle = currentCoroutineContext()[Job]?.invokeOnCompletion(
+                onCancelling = true,
+                invokeImmediately = true
+            ) { cause ->
+                if (cause != null) call.cancel()
+            }
+            try {
+                call.execute().use { response ->
+                    val body = response.body
+                    if (response.code == 416) {
+                        val total = Regex("(?i)^bytes\\s+\\*/(\\d+)$")
+                            .matchEntire(response.header("Content-Range").orEmpty().trim())
+                            ?.groupValues?.getOrNull(1)?.toLongOrNull()
+                        if (total != null && tempFile.length() == total) {
+                            return@withContext promoteDownloadedFile(tempFile, etagFile, destFile)
                         }
-                        output.fd.sync()
+                        return@withContext false
+                    }
+                    if (!response.isSuccessful || body == null) return@withContext false
+
+                    val transfer = resolveDownloadTransferPlan(
+                        responseCode = response.code,
+                        existingBytes = existingBytes,
+                        contentRange = response.header("Content-Range"),
+                        contentLength = body.contentLength()
+                    ) ?: return@withContext false
+
+                    val responseEtag = response.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+                    if (transfer.append && savedEtag != null && responseEtag != null && responseEtag != savedEtag) {
+                        return@withContext false
+                    }
+
+                    val totalBytes = transfer.totalBytes
+                        ?: response.header("Content-Range")
+                            ?.let { Regex("(?i)^bytes\\s+\\d+-\\d+/(\\d+)$").matchEntire(it.trim()) }
+                            ?.groupValues?.getOrNull(1)?.toLongOrNull()
+
+                    if (!transfer.append && tempFile.exists() && !tempFile.delete()) return@withContext false
+                    if (transfer.append && tempFile.length() != transfer.expectedStart) return@withContext false
+                    if (responseEtag != null) {
+                        etagFile.writeText(responseEtag)
+                    } else if (!transfer.append) {
+                        etagFile.delete()
+                    }
+
+                    FileOutputStream(tempFile, transfer.append).use { output ->
+                        body.byteStream().use { input ->
+                            val buffer = ByteArray(64 * 1024)
+                            var totalBytesRead = transfer.expectedStart
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val bytesRead = input.read(buffer)
+                                if (bytesRead == -1) break
+                                output.write(buffer, 0, bytesRead)
+                                totalBytesRead += bytesRead
+                                if (totalBytes != null && totalBytes > 0L) {
+                                    onProgress((totalBytesRead.toFloat() / totalBytes).coerceIn(0f, 1f))
+                                }
+                            }
+                            output.fd.sync()
+                        }
+                    }
+
+                    val actualBytes = tempFile.length()
+                    if (totalBytes != null && actualBytes != totalBytes) {
+                        android.util.Log.e(
+                            "HFClient",
+                            "Download incomplete: expected $totalBytes bytes, received $actualBytes. Partial file kept for resume."
+                        )
+                        return@withContext false
+                    }
+                    if (actualBytes <= 0L) return@withContext false
+                    if (promoteDownloadedFile(tempFile, etagFile, destFile)) {
+                        onProgress(1f)
+                        true
+                    } else {
+                        false
                     }
                 }
-
-                val actualBytes = tempFile.length()
-                if (totalBytes != null && actualBytes != totalBytes) {
-                    android.util.Log.e(
-                        "HFClient",
-                        "Download incomplete: expected $totalBytes bytes, received $actualBytes. Partial file kept for resume."
-                    )
-                    return@withContext false
-                }
-                if (actualBytes <= 0L) return@withContext false
-                if (promoteDownloadedFile(tempFile, etagFile, destFile)) {
-                    onProgress(1f)
-                    true
-                } else {
-                    false
-                }
+            } finally {
+                cancellationHandle?.dispose()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             e.printStackTrace()
             false
         }

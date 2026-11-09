@@ -513,6 +513,10 @@ fun HuggingFaceSection(
                                                 uiState.selectedVariant?.rfilename
                                             )
                                         },
+                                        onCancelDownload = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                            viewModel.cancelHFModelDownload(uiState.model.id)
+                                        },
                                         onLoad = {
                                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                             uiState.localPath?.let { viewModel.loadModel(it) }
@@ -617,6 +621,7 @@ fun HFModelItem(
     onSelectVariant: (HFModelVariant) -> Unit,
     onRequestSizes: () -> Unit,
     onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
     onLoad: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -787,6 +792,23 @@ fun HFModelItem(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onCancelDownload),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = AppIcons.Close,
+                                    contentDescription = "Cancel download",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
