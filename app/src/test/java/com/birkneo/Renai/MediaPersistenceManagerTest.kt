@@ -83,6 +83,32 @@ class MediaPersistenceManagerTest {
     }
 
     @Test
+    fun strictPersistenceDoesNotReturnAnUnmanagedSourceAfterCopyFailure() {
+        val directory = Files.createTempDirectory("renai-media-strict-failure-").toFile()
+        val failingInput = object : InputStream() {
+            private var delivered = false
+            override fun read(): Int {
+                if (!delivered) {
+                    delivered = true
+                    return 7
+                }
+                throw IllegalStateException("simulated provider failure")
+            }
+        }
+
+        try {
+            val error = runCatching {
+                MediaPersistenceManager.persistStreamOrThrow(failingInput, directory, "wav")
+            }.exceptionOrNull()
+
+            assertTrue(error is com.birkneo.Renai.util.MediaPersistenceException)
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun extensionSanitizationCannotEscapeManagedDirectory() {
         val directory = Files.createTempDirectory("renai-media-extension-").toFile()
         try {

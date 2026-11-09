@@ -6,6 +6,7 @@ import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -15,7 +16,8 @@ import java.util.UUID
 object MediaPersistenceManager {
     /**
      * Copies media from a temporary URI (cache or content provider) to permanent internal storage.
-     * Returns the absolute path of the persisted file, or the original if it's already persisted.
+     * Returns the absolute path of the persisted file. Throws if the source cannot be copied so
+     * callers do not save a temporary provider URI as though it were durable media.
      */
     fun persistMedia(context: Context, uriString: String?): String? {
         if (uriString == null) return null
@@ -30,18 +32,20 @@ object MediaPersistenceManager {
             val extension = inferExtension(uri, appContext.contentResolver.getType(uri))
             val input = when (uri.scheme?.lowercase()) {
                 null, "" -> FileInputStream(uriString)
-                "file" -> FileInputStream(uri.path ?: return uriString)
+                "file" -> FileInputStream(uri.path ?: throw MediaPersistenceException("The attachment path is invalid."))
                 else -> appContext.contentResolver.openInputStream(uri)
             }
-            copyStreamToManagedMedia(
+            persistStreamOrThrow(
                 input = input,
                 mediaDirectory = File(appContext.filesDir, "media"),
                 extension = extension
-            )?.absolutePath ?: uriString
+            ).absolutePath
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: MediaPersistenceException) {
+            throw error
         } catch (e: Exception) {
-            e.printStackTrace()
-            // If copying fails, return the original URI so the UI can still try to read it.
-            uriString
+            throw MediaPersistenceException("Could not save the attachment. Select it again and retry.", e)
         }
     }
 
@@ -95,12 +99,23 @@ object MediaPersistenceManager {
                 destination.delete()
                 null
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            temporary.delete()
+            destination.delete()
+            throw cancelled
         } catch (_: Exception) {
             temporary.delete()
             destination.delete()
             null
         }
     }
+
+    internal fun persistStreamOrThrow(
+        input: InputStream?,
+        mediaDirectory: File,
+        extension: String
+    ): File = copyStreamToManagedMedia(input, mediaDirectory, extension)
+        ?: throw MediaPersistenceException("Could not save the attachment. Select it again and retry.")
 
     /** Delete only a file directly owned by this app's media directory. */
     fun deleteMedia(context: Context, path: String?) {
@@ -135,3 +150,5 @@ object MediaPersistenceManager {
         return deletedCount
     }
 }
+
+class MediaPersistenceException(message: String, cause: Throwable? = null) : IOException(message, cause)

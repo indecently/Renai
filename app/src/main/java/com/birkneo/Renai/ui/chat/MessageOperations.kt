@@ -40,12 +40,12 @@ fun ChatViewModel.sendMessage(text: String, onSent: () -> Unit = {}): Boolean {
             val session = repository.getSessionById(sessionId)
 
             // PERSIST MEDIA: Move files from temporary URIs to permanent storage off the UI thread.
-            val persistedMedia = withContext(Dispatchers.IO) {
-                MediaPersistenceManager.persistMedia(getApplication(), imageUri) to
-                    MediaPersistenceManager.persistMedia(getApplication(), audioUri)
+            persistedImage = withContext(Dispatchers.IO) {
+                MediaPersistenceManager.persistMedia(getApplication(), imageUri)
             }
-            persistedImage = persistedMedia.first
-            persistedAudio = persistedMedia.second
+            persistedAudio = withContext(Dispatchers.IO) {
+                MediaPersistenceManager.persistMedia(getApplication(), audioUri)
+            }
 
             repository.insertMessage(
                 sessionId,

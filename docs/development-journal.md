@@ -487,3 +487,11 @@
 - **Implementation:** Centralized streaming `AudioTrack` creation/release, moved initialization inside `try/finally`, and reset speaking/synthesis state on the system fallback path.
 - **Validation:** `testDebugUnitTest assembleDebug` passed with no Kotlin warnings. No Android device was attached to exercise audio hardware failure or playback interruption at runtime.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Keep temporary attachment URIs out of chat history
+
+- **Finding:** Media copy failures were silently converted back to the source URI. Gallery selection uses temporary `GetContent` grants, so a saved message could point to media the app could no longer open after the grant expired. Voice-call audio was also copied on a general-purpose dispatcher.
+- **Decision:** Fail message submission with a recoverable draft when media cannot be persisted. Voice calls can continue from a real recognized transcript if only the fallback audio copy fails; audio-only fallback turns retry instead of saving a broken reference.
+- **Implementation:** `MediaPersistenceManager.persistMedia` now returns only app-managed durable paths or throws a user-readable persistence error. Chat attachment persistence is sequential so partial success is available for existing orphan cleanup. Voice-call media copying now runs on I/O and degrades to transcript-only when possible.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Added a strict-copy failure test that verifies no temporary residue remains. No Android device was attached for picker permission-expiry verification.
+- **Experiments / unsuccessful attempts:** None.

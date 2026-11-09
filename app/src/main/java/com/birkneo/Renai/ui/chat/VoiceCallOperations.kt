@@ -207,7 +207,23 @@ private fun ChatViewModel.processVoiceCallUserTurn(
             withContext(Dispatchers.Default) {
                 val userMsgId = UUID.randomUUID().toString()
                 val persistedAudioUri = fallbackAudioUri?.let {
-                    MediaPersistenceManager.persistMedia(getApplication(), it)
+                    try {
+                        withContext(Dispatchers.IO) {
+                            MediaPersistenceManager.persistMedia(getApplication(), it)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        if (cleanUserText.isBlank() || cleanUserText.startsWith("Respond naturally")) {
+                            throw error
+                        }
+                        android.util.Log.w(
+                            "VoiceCallOperations",
+                            "Could not persist voice audio; continuing with its recognized transcript",
+                            error
+                        )
+                        null
+                    }
                 }
 
                 // 1. Persist user message to Room DB & auto-title session if first message
