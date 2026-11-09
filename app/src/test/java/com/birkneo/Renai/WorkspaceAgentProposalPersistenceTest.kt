@@ -5,12 +5,14 @@ import com.birkneo.Renai.data.workspace.WorkspaceStorageManager
 import com.birkneo.Renai.ui.chat.AGENT_PROPOSED_DELETE_SENTINEL
 import com.birkneo.Renai.ui.chat.restoreWorkspaceAgentProposals
 import com.birkneo.Renai.ui.workspace.models.WorkspaceFile
+import com.birkneo.Renai.ui.workspace.models.WorkspaceProject
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.UUID
 
 class WorkspaceAgentProposalPersistenceTest {
 
@@ -58,6 +60,33 @@ class WorkspaceAgentProposalPersistenceTest {
             assertTrue(storage.lastPersistenceError?.contains("pending agent proposals") == true)
         } finally {
             root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun projectTraversalIdsCannotReadWriteOrDeleteOutsideWorkspaceRoot() = runBlocking {
+        val root = Files.createTempDirectory("renai-workspace-boundary-").toFile()
+        val outside = File(root.parentFile, "${root.name}-outside-${UUID.randomUUID()}").apply { mkdirs() }
+        val sentinel = File(outside, "keep.txt").apply { writeText("preserve") }
+        try {
+            val storage = WorkspaceStorageManager(context = null, customRootDir = root)
+            val traversalId = "../${outside.name}"
+            val invalidProject = WorkspaceProject(
+                id = traversalId,
+                name = "Invalid",
+                description = ""
+            )
+
+            assertTrue(storage.deleteProject(traversalId).isFailure)
+            assertTrue(storage.saveAgentProposals(traversalId, emptyList()).isFailure)
+            assertTrue(storage.saveFilesForProject(traversalId, emptyList()).isFailure)
+            assertTrue(storage.loadAgentProposals(traversalId).isEmpty())
+            assertTrue(storage.loadFilesForProject(invalidProject).isEmpty())
+            assertTrue(sentinel.exists())
+            assertEquals("preserve", sentinel.readText())
+        } finally {
+            root.deleteRecursively()
+            outside.deleteRecursively()
         }
     }
 

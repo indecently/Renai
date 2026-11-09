@@ -50,8 +50,17 @@ class WorkspaceStorageManager(
     private val projectsJsonFile: File
         get() = File(workspacesDir, "projects.json")
 
+    private fun projectDirectory(projectId: String): File {
+        require(SAFE_PROJECT_ID.matches(projectId)) { "Invalid workspace project id." }
+        val root = workspacesDir.canonicalFile
+        val projectDirectory = File(root, projectId).canonicalFile
+        require(projectDirectory.parentFile == root) { "Workspace project path escapes its storage root." }
+        return projectDirectory
+    }
+
     companion object {
         private const val TAG = "WorkspaceStorageManager"
+        private val SAFE_PROJECT_ID = Regex("[A-Za-z0-9_-]{1,128}")
         private val prettyJson = Json {
             prettyPrint = true
             ignoreUnknownKeys = true
@@ -223,7 +232,7 @@ class WorkspaceStorageManager(
     suspend fun deleteProject(projectId: String): Result<Unit> = withContext(Dispatchers.IO) {
         storageMutex.withLock {
             try {
-                val projDir = File(workspacesDir, projectId)
+                val projDir = projectDirectory(projectId)
                 if (projDir.exists()) {
                     projDir.deleteRecursively()
                 }
@@ -236,7 +245,12 @@ class WorkspaceStorageManager(
 
     suspend fun loadFilesForProject(project: WorkspaceProject): List<WorkspaceFile> = withContext(Dispatchers.IO) {
         storageMutex.withLock {
-            val projDir = File(workspacesDir, project.id).also { if (!it.exists()) it.mkdirs() }
+            val projDir = try {
+                projectDirectory(project.id).also { if (!it.exists()) it.mkdirs() }
+            } catch (error: Exception) {
+                lastPersistenceError = "Invalid workspace project path: ${error.message ?: error.javaClass.simpleName}"
+                return@withLock emptyList()
+            }
             val indexFile = File(projDir, "files.json")
 
             if (!indexFile.exists()) {
@@ -298,7 +312,12 @@ class WorkspaceStorageManager(
 
     suspend fun loadAgentProposals(projectId: String): List<WorkspaceAgentProposal> = withContext(Dispatchers.IO) {
         storageMutex.withLock {
-            val file = File(File(workspacesDir, projectId), "agent-proposals.json")
+            val file = try {
+                File(projectDirectory(projectId), "agent-proposals.json")
+            } catch (error: Exception) {
+                lastPersistenceError = "Invalid workspace project path: ${error.message ?: error.javaClass.simpleName}"
+                return@withLock emptyList()
+            }
             if (!file.exists()) return@withLock emptyList()
             try {
                 val array = prettyJson.parseToJsonElement(file.readText(Charsets.UTF_8)).jsonArray
@@ -330,7 +349,7 @@ class WorkspaceStorageManager(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         storageMutex.withLock {
             try {
-                val projectDirectory = File(workspacesDir, projectId)
+                val projectDirectory = projectDirectory(projectId)
                 if (!projectDirectory.exists() && !projectDirectory.mkdirs()) {
                     return@withLock Result.failure(java.io.IOException("Failed to create project directory."))
                 }
@@ -374,7 +393,7 @@ class WorkspaceStorageManager(
 
     private fun saveFilesForProjectUnlocked(projectId: String, files: List<WorkspaceFile>): Result<Unit> {
         return try {
-            val projDir = File(workspacesDir, projectId).also { if (!it.exists()) it.mkdirs() }
+            val projDir = projectDirectory(projectId).also { if (!it.exists()) it.mkdirs() }
             val indexFile = File(projDir, "files.json")
             val array = buildJsonArray {
                 files.forEach { file ->

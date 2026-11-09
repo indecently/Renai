@@ -383,3 +383,11 @@
 - **Implementation:** Made ONNX session release suspendable and added a serialized release-and-mutate operation. Neural voice deletion now stops playback and closes/deletes through that operation. TTS manager shutdown waits on the inference lock before closing ONNX resources.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No device was attached for native ONNX concurrency validation.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Constrain workspace project storage paths
+
+- **Finding:** Workspace project IDs were interpolated directly into file paths, including recursive project deletion. Generated IDs are UUIDs, but malformed project metadata or a bad call could target directories outside the workspace root.
+- **Decision:** Accept only bounded alphanumeric, underscore, and hyphen project IDs, then verify the canonical project directory remains an immediate child of the workspace root before any project file operation.
+- **Implementation:** Routed project reads, writes, proposal persistence, and deletion through the shared path validator. Invalid IDs now fail writes/deletes and produce empty reads with a persistence error instead of touching external paths.
+- **Validation:** Added a regression test that points all project operations at a sibling directory and verifies its sentinel file remains unchanged. `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.
