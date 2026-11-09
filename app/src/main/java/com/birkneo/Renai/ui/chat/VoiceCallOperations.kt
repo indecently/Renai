@@ -307,10 +307,11 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                     )
                 }
 
-                // 3. Acquire Strict Lock Ordering (loadMutex -> engineMutex) and Stream LLM -> Clause TTS
+                // Serialize against model changes and Image Studio, then acquire the engine locks.
                 _voiceCallState.value = VoiceCallState.THINKING
                 _isGenerating.value = true
 
+                modelOperationMutex.withLock {
                 gemmaInference.loadMutex.withLock {
                     engineMutex.withLock {
                         val assistantMessageId = UUID.randomUUID().toString()
@@ -486,6 +487,7 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                             }
                         }
                     }
+                }
                 }
             }
         } catch (cancelled: CancellationException) {

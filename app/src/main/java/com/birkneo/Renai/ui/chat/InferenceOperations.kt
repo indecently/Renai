@@ -347,8 +347,9 @@ internal fun ChatViewModel.retriggerInference(
                 ragPipeline.formatExtendedContext(matchedWorkspaceChunks, maxChars = retrievalBudget.workspaceMaxChars)
             } else ""
 
-            // CRITICAL: Synchronize with background LTM tasks using the engine-level loadMutex.
-            // This prevents background summarization from closing the session mid-inference.
+            // Serialize against model replacement and temporary Image Studio suspension first,
+            // then follow the engine lock order for inference and background memory work.
+            modelOperationMutex.withLock {
             gemmaInference.loadMutex.withLock {
                 engineMutex.withLock {
                 var retryCount = 0
@@ -609,6 +610,7 @@ internal fun ChatViewModel.retriggerInference(
                         )
                     }
                 }
+            }
             }
         }
         }

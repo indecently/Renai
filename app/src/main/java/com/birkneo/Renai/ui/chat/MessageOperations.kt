@@ -275,7 +275,8 @@ fun ChatViewModel.generateLongTermMemory(sessionId: String, allowAfterTurn: Bool
         }
         if (isGenerating.value || isRecording.value || isCompressingContext.value) return@launch
 
-        // CRITICAL: Strict mutex ordering (loadMutex -> engineMutex) to match retriggerInference
+        // Serialize with model replacement / Image Studio before acquiring engine locks.
+        modelOperationMutex.withLock {
         gemmaInference.loadMutex.withLock {
             engineMutex.withLock {
                 if (isGenerating.value || isRecording.value) return@withLock
@@ -338,6 +339,7 @@ fun ChatViewModel.generateLongTermMemory(sessionId: String, allowAfterTurn: Bool
                     _isCompressingContext.value = false
                 }
             }
+        }
         }
     }
 }

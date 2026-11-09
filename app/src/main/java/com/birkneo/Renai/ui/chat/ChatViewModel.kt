@@ -78,7 +78,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     internal val _modelStatus = MutableStateFlow<ModelStatus>(ModelStatus.NotLoaded)
     val modelStatus: StateFlow<ModelStatus> = _modelStatus.asStateFlow()
     internal val modelOperationGeneration = AtomicLong(0L)
-    private val modelOperationMutex = Mutex()
+    internal val modelOperationMutex = Mutex()
 
     internal val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()

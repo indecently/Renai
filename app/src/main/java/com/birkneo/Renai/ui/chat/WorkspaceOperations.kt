@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -413,42 +414,44 @@ fun ChatViewModel.runWorkspaceAgentPrompt(userPrompt: String) {
 
     activeAgentJob = viewModelScope.launch(Dispatchers.Default) {
         try {
-            orchestrator.executeTask(
-                project = project,
-                activeFile = activeFile,
-                allFiles = allFiles,
-                userTask = userPrompt,
-                onOutputToken = { token ->
-                    synchronized(workspaceAgentPublicationLock) {
-                        if (isCurrentRun()) _workspaceAgentOutputText.value += token
-                    }
-                },
-                onPendingDiff = { fileName, code ->
-                    synchronized(workspaceAgentPublicationLock) {
-                        if (isCurrentRun()) stageAgentFileProposal(fileName, code)
-                    }
-                },
-                onCreateFile = { fileName, code ->
-                    synchronized(workspaceAgentPublicationLock) {
-                        if (isCurrentRun()) stageAgentFileProposal(fileName, code)
-                    }
-                },
-                onDeleteFile = { path ->
-                    synchronized(workspaceAgentPublicationLock) {
-                        if (isCurrentRun()) stageAgentDeleteProposal(path)
-                    }
-                },
-                filesProvider = { _activeProjectFiles.value },
-                workspaceRagPipeline = GemmaContainer.getWorkspaceRagPipeline(getApplication()),
-                onMetrics = { ttft, speed ->
-                    synchronized(workspaceAgentPublicationLock) {
-                        if (isCurrentRun()) {
-                            _ttftMs.value = ttft
-                            _generationSpeed.value = speed
+            modelOperationMutex.withLock {
+                orchestrator.executeTask(
+                    project = project,
+                    activeFile = activeFile,
+                    allFiles = allFiles,
+                    userTask = userPrompt,
+                    onOutputToken = { token ->
+                        synchronized(workspaceAgentPublicationLock) {
+                            if (isCurrentRun()) _workspaceAgentOutputText.value += token
+                        }
+                    },
+                    onPendingDiff = { fileName, code ->
+                        synchronized(workspaceAgentPublicationLock) {
+                            if (isCurrentRun()) stageAgentFileProposal(fileName, code)
+                        }
+                    },
+                    onCreateFile = { fileName, code ->
+                        synchronized(workspaceAgentPublicationLock) {
+                            if (isCurrentRun()) stageAgentFileProposal(fileName, code)
+                        }
+                    },
+                    onDeleteFile = { path ->
+                        synchronized(workspaceAgentPublicationLock) {
+                            if (isCurrentRun()) stageAgentDeleteProposal(path)
+                        }
+                    },
+                    filesProvider = { _activeProjectFiles.value },
+                    workspaceRagPipeline = GemmaContainer.getWorkspaceRagPipeline(getApplication()),
+                    onMetrics = { ttft, speed ->
+                        synchronized(workspaceAgentPublicationLock) {
+                            if (isCurrentRun()) {
+                                _ttftMs.value = ttft
+                                _generationSpeed.value = speed
+                            }
                         }
                     }
-                }
-            )
+                )
+            }
         } finally {
             synchronized(workspaceAgentPublicationLock) {
                 if (workspaceAgentRunGeneration.get() == runGeneration) {
