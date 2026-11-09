@@ -551,3 +551,11 @@
 - **Implementation:** HTML attachments now become a compact readable text excerpt before they enter the existing user-message and prompt-budget path. The file picker and layout are unchanged.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. Added coverage for title/body extraction, entity decoding, and script/style removal. No Android device was attached for picker verification.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Repeat generated images with their saved seed
+
+- **Finding:** Image Studio stored prompts but discarded the MediaPipe random seed, so an image from history could not be rerun with the same generation inputs.
+- **Decision:** Store the seed with each new history item and expose a repeat action on seeded images. Keep legacy entries and recovered images usable without a repeat action.
+- **Implementation:** Generation now accepts an optional seed, persists the chosen seed with the PNG record, displays it in the preview, and repeats using the saved prompt and seed. The history reader tolerates missing or invalid seed values.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Added seed parsing tests for valid, legacy, invalid, and out-of-range entries. No Android device was attached for generation determinism verification.
+- **Experiments / unsuccessful attempts:** The first history-test draft instantiated Android `JSONObject` in a local JVM test, where the SDK stub throws at runtime. Moved seed coercion into a pure helper and reran successfully.

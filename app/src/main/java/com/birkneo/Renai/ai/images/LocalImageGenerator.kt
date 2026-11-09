@@ -40,7 +40,8 @@ data class LocalImageGenerationState(
 data class GeneratedImageRecord(
     val imagePath: String,
     val prompt: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val seed: Int? = null
 )
 
 /** Runs Stable Diffusion locally through MediaPipe ImageGenerator; the network is used only to fetch weights. */
@@ -164,7 +165,7 @@ class LocalImageGenerator(private val context: Context) {
         }
     }
 
-    suspend fun generate(prompt: String): String = withContext(Dispatchers.Default) {
+    suspend fun generate(prompt: String, seed: Int? = null): String = withContext(Dispatchers.Default) {
         require(prompt.isNotBlank()) { "Enter a description for the image." }
         check(isModelInstalled()) { "Download the local image model in Settings before generating." }
         _state.value = _state.value.copy(
@@ -179,7 +180,8 @@ class LocalImageGenerator(private val context: Context) {
                 .setImageGeneratorModelDirectory(modelDirectory.absolutePath)
                 .build()
             generator = ImageGenerator.createFromOptions(applicationContext, options)
-            generator.setInputs(prompt.trim().take(2_000), DEFAULT_STEPS, UUID.randomUUID().hashCode())
+            val generationSeed = seed ?: UUID.randomUUID().hashCode()
+            generator.setInputs(prompt.trim().take(2_000), DEFAULT_STEPS, generationSeed)
 
             var result: com.google.mediapipe.tasks.vision.imagegenerator.ImageGeneratorResult? = null
             for (step in 1..DEFAULT_STEPS) {
@@ -189,7 +191,7 @@ class LocalImageGenerator(private val context: Context) {
             }
             val bitmap = BitmapExtractor.extract(requireNotNull(result).generatedImage())
             val generatedImage = try {
-                withContext(Dispatchers.IO) { persistBitmap(bitmap, prompt.trim().take(2_000)) }
+                withContext(Dispatchers.IO) { persistBitmap(bitmap, prompt.trim().take(2_000), generationSeed) }
             } finally {
                 bitmap.recycle()
             }
@@ -257,7 +259,7 @@ class LocalImageGenerator(private val context: Context) {
         imageFile.delete()
     }
 
-    private fun persistBitmap(bitmap: Bitmap, prompt: String): GeneratedImageRecord {
+    private fun persistBitmap(bitmap: Bitmap, prompt: String, seed: Int): GeneratedImageRecord {
         generatedDirectory.mkdirs()
         val imageFile = File(generatedDirectory, "${UUID.randomUUID()}.png")
         val tempFile = File(generatedDirectory, "${imageFile.name}.tmp")
@@ -274,7 +276,7 @@ class LocalImageGenerator(private val context: Context) {
         } finally {
             tempFile.delete()
         }
-        return GeneratedImageRecord(imageFile.absolutePath, prompt, System.currentTimeMillis())
+        return GeneratedImageRecord(imageFile.absolutePath, prompt, System.currentTimeMillis(), seed)
     }
 
     private fun readGeneratedImages(): List<GeneratedImageRecord> {
@@ -289,7 +291,8 @@ class LocalImageGenerator(private val context: Context) {
                 GeneratedImageRecord(
                     imagePath = imageFile.absolutePath,
                     prompt = item.optString("prompt").take(2_000),
-                    createdAt = item.optLong("createdAt")
+                    createdAt = item.optLong("createdAt"),
+                    seed = generatedImageSeedFromHistoryValue(item.opt("seed"))
                 )
             }
         }.getOrDefault(emptyList())
@@ -309,7 +312,8 @@ class LocalImageGenerator(private val context: Context) {
                 GeneratedImageRecord(
                     imagePath = file.canonicalPath,
                     prompt = "Recovered image",
-                    createdAt = file.lastModified()
+                    createdAt = file.lastModified(),
+                    seed = null
                 )
             }
         val allImages = (indexedImages + recoveredImages).distinctBy { it.imagePath }
@@ -322,12 +326,12 @@ class LocalImageGenerator(private val context: Context) {
     private fun persistGeneratedImageIndex(images: List<GeneratedImageRecord>) {
         val json = JSONArray()
         images.forEach { image ->
-            json.put(
-                JSONObject()
-                    .put("file", File(image.imagePath).name)
-                    .put("prompt", image.prompt)
-                    .put("createdAt", image.createdAt)
-            )
+            val item = JSONObject()
+                .put("file", File(image.imagePath).name)
+                .put("prompt", image.prompt)
+                .put("createdAt", image.createdAt)
+            image.seed?.let { item.put("seed", it) }
+            json.put(item)
         }
         val tempFile = File(rootDirectory, "${generatedHistoryFile.name}.tmp")
         FileOutputStream(tempFile).use { output ->
@@ -363,6 +367,12 @@ class LocalImageGenerator(private val context: Context) {
     private suspend fun extractArchiveSafely(archive: File, destination: File) =
         extractImageModelArchiveSafely(archive, destination)
 }
+
+internal fun generatedImageSeedFromHistoryValue(value: Any?): Int? =
+    (value as? Number)
+        ?.toLong()
+        ?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }
+        ?.toInt()
 
 internal suspend fun extractImageModelArchiveSafely(archive: File, destination: File) {
     val canonicalRoot = destination.canonicalFile

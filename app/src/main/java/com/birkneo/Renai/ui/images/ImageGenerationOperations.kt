@@ -33,7 +33,7 @@ fun ChatViewModel.cancelLocalImageGeneration() {
     localImageGenerationJob = null
 }
 
-fun ChatViewModel.generateLocalImage(prompt: String) {
+fun ChatViewModel.generateLocalImage(prompt: String, seed: Int? = null) {
     if (localImageGenerationState.value.isGenerating) return
     if (_isGenerating.value) {
         localImageGenerator.reportError("Wait for the current chat response to finish before generating an image.")
@@ -46,7 +46,7 @@ fun ChatViewModel.generateLocalImage(prompt: String) {
     localImageGenerationJob = viewModelScope.launch {
         try {
             withChatModelTemporarilyUnloaded {
-                localImageGenerator.generate(prompt)
+                localImageGenerator.generate(prompt, seed)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

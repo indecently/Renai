@@ -349,6 +349,10 @@ fun ImageGenerationScreen(
                             prompt = selectedImage.prompt
                             scope.launch { listState.animateScrollToItem(2) }
                         },
+                        onRepeat = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            viewModel.generateLocalImage(selectedImage.prompt, selectedImage.seed)
+                        },
                         onShare = {
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             runCatching { shareGeneratedImage(context, selectedImage.imagePath) }
@@ -491,6 +495,7 @@ private fun ModelSetupCard(
 private fun GeneratedImagePreview(
     image: GeneratedImageRecord,
     onUsePrompt: () -> Unit,
+    onRepeat: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -513,17 +518,26 @@ private fun GeneratedImagePreview(
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    image.prompt,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        image.prompt,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2
+                    )
+                    image.seed?.let { seed ->
+                        Text("Seed $seed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 TextButton(onClick = onUsePrompt) {
                     Icon(AppIcons.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.size(4.dp))
                     Text("Reuse")
+                }
+                if (image.seed != null) {
+                    IconButton(onClick = onRepeat) {
+                        Icon(AppIcons.Refresh, contentDescription = "Repeat generation with seed ${image.seed}")
+                    }
                 }
                 IconButton(onClick = onShare) {
                     Icon(AppIcons.Share, contentDescription = "Share generated image")
