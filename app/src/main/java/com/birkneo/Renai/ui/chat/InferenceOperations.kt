@@ -485,8 +485,19 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                             } else throw e
                         }
                     }
-                } catch (e: Exception) {
-                    throw e
+                } finally {
+                    // A failed or cancelled multimodal turn may already have appended the
+                    // user turn or partial assistant output to the engine's KV cache. Do not
+                    // mark that conversation warm; the next input must cold-seed it.
+                    if (!assistantResponsePersisted) {
+                        cachedSystemPrompt = null
+                        inferenceSessionId = null
+                        sessionWarmTokens.remove(sessionId)
+                        android.util.Log.w(
+                            "InferenceOperations",
+                            "Discarded warm conversation after incomplete turn for session $sessionId"
+                        )
+                    }
                 }
             }
         }

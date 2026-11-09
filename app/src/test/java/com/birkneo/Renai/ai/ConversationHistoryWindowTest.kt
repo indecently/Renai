@@ -65,4 +65,31 @@ class ConversationHistoryWindowTest {
 
         assertTrue(selected.isEmpty())
     }
+
+    @Test
+    fun oversizedNewestMessageIsExcerptedToFitAndKeepsBothEnds() {
+        val beginning = "Goal: A"
+        val ending = "End: B"
+        val selected = ConversationHistoryWindow.selectMostRecent(
+            chronologicalMessages = listOf(
+                ChatMessage(
+                    id = "long",
+                    role = MessageRole.USER,
+                    text = beginning + "x".repeat(700) + ending,
+                    audioUri = "file:///audio.wav",
+                    timestamp = 1L
+                )
+            ),
+            tokenBudget = 90,
+            estimateTokens = String::length
+        )
+
+        assertEquals(1, selected.size)
+        assertTrue(selected.single().startsWith("USER: "))
+        assertTrue(selected.single().contains(beginning))
+        assertTrue(selected.single().contains(ending))
+        assertTrue(selected.single().contains("[middle omitted]"))
+        assertTrue(selected.single().contains("[audio recording attached]"))
+        assertTrue((selected.single() + "\n").length <= 90)
+    }
 }

@@ -3,8 +3,10 @@
 ## Unreleased
 
 - Set the Android app label to `Renai`; the application ID and Kotlin namespace are `com.birkneo.Renai`.
-- Add a per-session continuity digest that may compact older main-chat turns every 12 assistant responses while retaining the newest 24 messages verbatim. The digest is stored separately from long-term memory and retrieval; Room migration 9→10 adds its text and cursor fields.
+- Add a per-session continuity digest checked after each successful main-chat assistant response. Once at least 8 eligible messages remain outside the newest 24, up to 12 are compacted and a persisted timestamp/message-ID cursor tracks progress. The digest is stored separately from long-term memory and retrieval; Room migration 9→10 adds its text and cursor fields.
 - Scale the number of retrieved memory facts, prior exchanges, workspace chunks, and workspace context size with the active engine context window.
+- Seed cold sessions from the newest contiguous transcript suffix that fits the engine's estimated input budget, preserving a bounded head-and-tail excerpt and attachment markers when the newest message alone is too large.
+- Discard the warm conversation cache under the inference locks after a chat turn fails or is cancelled before its assistant response is persisted, so later inputs rebuild from saved history.
 
 ## v0.8.0.2: Cognitive Memory, Extended RAG, Agentic Workspace & Web Intelligence
 A massive architectural and UX milestone bringing state-of-the-art on-device cognitive memory consolidation, Small-to-Big Extended RAG, an autonomous ReAct coding workspace, opt-in web browsing, and a refined borderless chat hierarchy.
