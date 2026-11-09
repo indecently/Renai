@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Bound voice-note recording and recover microphone read errors
+
+- **Finding:** Audio recording had no duration or byte cap. Negative `AudioRecord.read` results were ignored, which could spin in a tight loop while the UI continued to show an active recording.
+- **Decision:** Limit a voice note to ten minutes of 16 kHz mono PCM, truncate the final read exactly at the cap, and stop/finalize on capture errors while preserving any usable partial audio.
+- **Implementation:** Added a shared recording-limit policy, error handling for negative capture reads, and a callback into ChatViewModel to stop the UI recording state and expose a retry/send message. The WAV header is finalized before the partial note becomes available. The microphone action now exposes its start/stop behavior and ten-minute limit to accessibility services.
+- **Validation:** Added boundary tests for the ten-minute byte limit and partial buffer truncation. Full `testDebugUnitTest assembleDebug` passed. Microphone and driver error handling needs device testing; no Android device is connected.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Hide protected task previews while away
 
 - **Finding:** Background relock protects the next app frame, but Android may capture a task preview as the activity pauses, before the 30-second timeout expires.

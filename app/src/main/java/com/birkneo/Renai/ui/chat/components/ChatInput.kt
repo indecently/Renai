@@ -43,6 +43,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -534,12 +539,25 @@ fun ChatInput(
                                                     onRecordToggle(false)
                                                 }
                                             }
+                                        }
+                                        .semantics(mergeDescendants = true) {
+                                            contentDescription = if (isRecording) {
+                                                "Stop voice recording"
+                                            } else {
+                                                "Record a voice note, up to ten minutes"
+                                            }
+                                            role = Role.Button
+                                            onClick(label = if (isRecording) "Stop recording" else "Start recording") {
+                                                if (!enabled) return@onClick false
+                                                onRecordToggle(!isRecording)
+                                                true
+                                            }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         AppIcons.Mic,
-                                        contentDescription = "Record",
+                                        contentDescription = null,
                                         tint = recordingColor,
                                         modifier = Modifier.size(20.dp)
                                     )

@@ -34,13 +34,13 @@ class AudioRecorder(private val context: Context) {
     private val _amplitude = MutableStateFlow(0f)
     val amplitude = _amplitude.asStateFlow()
 
-    private val sampleRate = 16000
+    private val sampleRate = AudioRecordingLimitPolicy.SAMPLE_RATE_HZ
     private val channelConfig = AudioFormat.CHANNEL_IN_MONO
     private val audioFormat = AudioFormat.ENCODING_PCM_16BIT
     private val bufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
 
     @SuppressLint("MissingPermission")
-    fun start(outputFile: File): Boolean {
+    fun start(outputFile: File, onCaptureStopped: (String) -> Unit = {}): Boolean {
         return synchronized(recordingLock) {
             stopLocked(expectedOutputFile = null)
             if (bufferSize <= 0) {
@@ -78,6 +78,7 @@ class AudioRecorder(private val context: Context) {
             recordingOutputFile = outputFile
 
             val job = scope.launch(start = CoroutineStart.LAZY) {
+                var captureStopMessage: String? = null
                 try {
                     FileOutputStream(outputFile).use { fos ->
                         // Write a placeholder header (44 bytes).
@@ -88,23 +89,41 @@ class AudioRecorder(private val context: Context) {
 
                         try {
                             while (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                                if (AudioRecordingLimitPolicy.hasReachedLimit(totalAudioLen)) {
+                                    captureStopMessage = MAX_DURATION_REACHED_MESSAGE
+                                    break
+                                }
                                 val read = record.read(shortBuffer, 0, shortBuffer.size)
                                 if (read > 0) {
+                                    val samplesToWrite = AudioRecordingLimitPolicy.samplesAllowed(read, totalAudioLen)
+                                    if (samplesToWrite == 0) {
+                                        captureStopMessage = MAX_DURATION_REACHED_MESSAGE
+                                        break
+                                    }
                                     var sum = 0.0
-                                    for (i in 0 until read) {
+                                    for (i in 0 until samplesToWrite) {
                                         sum += shortBuffer[i] * shortBuffer[i]
                                     }
-                                    val rms = Math.sqrt(sum / read)
+                                    val rms = Math.sqrt(sum / samplesToWrite)
                                     _amplitude.value = ((rms.toFloat() / Short.MAX_VALUE) * 2f).coerceIn(0f, 1f)
 
-                                    val byteBuffer = ByteArray(read * 2)
-                                    for (i in 0 until read) {
+                                    val byteBuffer = ByteArray(samplesToWrite * 2)
+                                    for (i in 0 until samplesToWrite) {
                                         val sample = shortBuffer[i].toInt()
                                         byteBuffer[i * 2] = (sample and 0xff).toByte()
                                         byteBuffer[i * 2 + 1] = (sample shr 8 and 0xff).toByte()
                                     }
                                     fos.write(byteBuffer, 0, byteBuffer.size)
                                     totalAudioLen += byteBuffer.size
+                                    if (samplesToWrite < read || AudioRecordingLimitPolicy.hasReachedLimit(totalAudioLen)) {
+                                        captureStopMessage = MAX_DURATION_REACHED_MESSAGE
+                                        break
+                                    }
+                                } else if (read < 0) {
+                                    captureStopMessage = CAPTURE_READ_ERROR_MESSAGE
+                                    break
+                                } else {
+                                    Thread.yield()
                                 }
                             }
                         } finally {
@@ -121,18 +140,34 @@ class AudioRecorder(private val context: Context) {
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
                     Log.e(TAG, "Could not save recorded audio", error)
-                    synchronized(recordingLock) {
-                        if (audioRecord === record) {
-                            audioRecord = null
-                            recordingJob = null
-                            recordingOutputFile = null
-                            runCatching { record.stop() }
-                            runCatching { record.release() }
-                        }
-                    }
+                    captureStopMessage = CAPTURE_READ_ERROR_MESSAGE
                 } finally {
                     if (synchronized(recordingLock) { recordingOutputFile == null }) {
                         _amplitude.value = 0f
+                    }
+                }
+
+                captureStopMessage?.let { message ->
+                    val ownsActiveRecording = synchronized(recordingLock) {
+                        if (audioRecord === record && recordingOutputFile == outputFile) {
+                            audioRecord = null
+                            recordingJob = null
+                            recordingOutputFile = null
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (ownsActiveRecording) {
+                        runCatching { record.stop() }
+                        runCatching { record.release() }
+                        _amplitude.value = 0f
+                        val userMessage = if (outputFile.isFile && outputFile.length() > WAV_HEADER_BYTES) {
+                            message
+                        } else {
+                            "Recording stopped before any audio could be saved. Try recording again."
+                        }
+                        onCaptureStopped(userMessage)
                     }
                 }
             }
@@ -253,5 +288,10 @@ class AudioRecorder(private val context: Context) {
 
     private companion object {
         const val TAG = "AudioRecorder"
+        const val WAV_HEADER_BYTES = 44L
+        const val MAX_DURATION_REACHED_MESSAGE =
+            "Voice recording reached the 10-minute limit. The partial note is ready to send."
+        const val CAPTURE_READ_ERROR_MESSAGE =
+            "Microphone capture stopped unexpectedly. The partial note is ready to send."
     }
 }

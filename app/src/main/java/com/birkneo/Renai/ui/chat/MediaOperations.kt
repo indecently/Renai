@@ -10,7 +10,13 @@ import java.util.UUID
 
 fun ChatViewModel.startRecording() {
     val file = File(getApplication<android.app.Application>().cacheDir, "audio_${UUID.randomUUID()}.wav")
-    val started = audioRecorder.start(file)
+    val started = audioRecorder.start(file) { message ->
+        viewModelScope.launch {
+            if (currentAudioFile != file || !_isRecording.value) return@launch
+            _messageSendError.value = message
+            stopRecording()
+        }
+    }
     currentAudioFile = file.takeIf { started }
     _isRecording.value = started
 }
