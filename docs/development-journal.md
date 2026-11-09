@@ -47,3 +47,11 @@
 - **Implementation:** Added `WorkspaceContextQueryPolicy`, wired both chat paths through it, and added positive/negative intent tests.
 - **Validation:** `testDebugUnitTest assembleDebug` passed for the full JVM test suite and debug APK.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Android assistant context alignment
+
+- **Finding:** The system assistant overlay used fixed LTM/episodic counts, scanned only 40 messages, seeded at most eight 280-character history lines, and omitted the session continuity digest.
+- **Decision:** Reuse the same capacity-aware retrieval and transcript policies as chat/voice, and include the digest in the assistant's static prompt so digest changes invalidate its warm seed consistently.
+- **Implementation:** Assistant retrieval now scales fact count, episodic count/snippet size, and transcript scan depth with model capacity. Cold seeding uses the token-estimated history window instead of fixed line truncation and incorporates the conversation digest.
+- **Validation:** `testDebugUnitTest assembleDebug` passed for the full JVM test suite and debug APK.
+- **Experiments / unsuccessful attempts:** None.

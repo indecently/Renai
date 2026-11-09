@@ -4,7 +4,10 @@ import android.app.assist.AssistContent
 import android.app.assist.AssistStructure
 import android.content.Context
 import android.graphics.Bitmap
+import com.birkneo.Renai.ai.ConversationBudgetPolicy
+import com.birkneo.Renai.ai.ConversationHistoryWindow
 import com.birkneo.Renai.ai.EmbeddingInference
+import com.birkneo.Renai.ai.ExtendedContextBudget
 import com.birkneo.Renai.ai.GemmaInference
 import com.birkneo.Renai.ai.LtmConsolidator
 import com.birkneo.Renai.ai.ModelPersistenceService
@@ -549,21 +552,35 @@ class AssistantInferenceManager(
                 }
 
                 // 1. Hybrid RAG Pre-pass (outside loadMutex)
+                val maxTokensTotal = gemmaInference.currentMaxTokens
+                val retrievalBudget = ExtendedContextBudget.forTokenCapacity(maxTokensTotal)
                 val activeLtmFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
                 val relevantLtmFragments = if (activeLtmFacts.isNotEmpty() && trimmed.isNotBlank()) {
-                    val ranked = embeddingInference.rankLtmFacts(trimmed, activeLtmFacts, topK = 4)
+                    val ranked = embeddingInference.rankLtmFacts(
+                        trimmed,
+                        activeLtmFacts,
+                        topK = retrievalBudget.ltmFactTopK
+                    )
                     repository.recordLtmFactAccess(sessionId, ranked.map { it.id })
                     ranked.map { it.toTaggedLine() }
                 } else emptyList()
 
-                val recentChrono = repository.getRecentMessages(sessionId, 40)
+                val recentChrono = repository.getRecentMessages(
+                    sessionId,
+                    ConversationBudgetPolicy.historyScanLimit(maxTokensTotal, baselineLimit = 40)
+                )
                 val episodicCandidates = LtmConsolidator.buildEpisodicExchangeChunks(
                     allMessagesChronological = recentChrono,
                     seededMessageCount = 8,
-                    excludeMsgId = userMsg.id
+                    excludeMsgId = userMsg.id,
+                    maxSnippetChars = retrievalBudget.episodicMaxSnippetChars
                 )
                 val episodicFragments = if (episodicCandidates.isNotEmpty() && trimmed.isNotBlank()) {
-                    embeddingInference.rankFragments(trimmed, episodicCandidates, topK = 2)
+                    embeddingInference.rankFragments(
+                        trimmed,
+                        episodicCandidates,
+                        topK = retrievalBudget.episodicTopK
+                    )
                 } else emptyList()
 
                 val screenContextBlock = if (includeScreen && !stateSnapshot.screenContextSummary.isNullOrBlank()) {
@@ -587,15 +604,23 @@ class AssistantInferenceManager(
                     val topP = settingsManager.topP.first()
                     val minP = settingsManager.minP.first()
                     val repeatPenalty = settingsManager.repeatPenalty.first()
-                    val maxTokensTotal = gemmaInference.currentMaxTokens
                     val isWebEnabled = settingsManager.webBrowsingEnabled.first()
                     val customPersona = settingsManager.customInstructions.first()
 
                     val session = repository.getSessionById(sessionId)
+                    val conversationDigest = repository.getConversationDigest(sessionId)
                     val staticSystemPrompt = PromptArchitect.constructStaticSystemPrompt(
                         session = session,
                         persona = customPersona,
+                        conversationDigest = conversationDigest.text,
                         webBrowsingEnabled = isWebEnabled
+                    )
+                    val activeTurnPrompt = PromptArchitect.constructUserTurnPrompt(
+                        userInput = trimmed,
+                        relevantLtmFragments = relevantLtmFragments,
+                        episodicRecallFragments = episodicFragments,
+                        extendedWorkspaceContext = screenContextBlock,
+                        isReasoningMode = session?.isReasoningMode ?: false
                     )
 
                     val needsReseed = lastSeededSessionId != sessionId ||
@@ -603,15 +628,23 @@ class AssistantInferenceManager(
                         !gemmaInference.isConversationActive()
 
                     if (needsReseed) {
-                        val historyLines = recentChrono
-                            .filter { it.id != userMsg.id }
-                            .takeLast(8)
-                            .joinToString("\n") { "${it.role}: ${it.text.take(280)}" }
+                        val maxGenTokens = (maxTokensTotal * 0.35).toInt().coerceAtLeast(512)
+                        val inputContextLimit = (maxTokensTotal * 0.82).toInt() - maxGenTokens
+                        val historySectionPrefix = "\n\nRECENT CONVERSATION HISTORY:\n"
+                        val baseTokens = gemmaInference.estimateTokens(staticSystemPrompt + historySectionPrefix) +
+                            gemmaInference.estimateTokens(activeTurnPrompt)
+                        val historyBudget = (inputContextLimit - baseTokens).coerceAtLeast(0)
+                        val historyLines = ConversationHistoryWindow.selectMostRecent(
+                            chronologicalMessages = recentChrono.filter { it.id != userMsg.id },
+                            tokenBudget = historyBudget,
+                            estimateTokens = gemmaInference::estimateTokens
+                        ).joinToString("\n")
 
                         val seededPrompt = PromptArchitect.constructStaticSystemPrompt(
                             session = session,
                             persona = customPersona,
                             seedHistoryText = historyLines,
+                            conversationDigest = conversationDigest.text,
                             webBrowsingEnabled = isWebEnabled
                         )
 
@@ -627,14 +660,6 @@ class AssistantInferenceManager(
                         lastSeededSessionId = sessionId
                         lastSeededSystemPrompt = staticSystemPrompt
                     }
-
-                    val activeTurnPrompt = PromptArchitect.constructUserTurnPrompt(
-                        userInput = trimmed,
-                        relevantLtmFragments = relevantLtmFragments,
-                        episodicRecallFragments = episodicFragments,
-                        extendedWorkspaceContext = screenContextBlock,
-                        isReasoningMode = session?.isReasoningMode ?: false
-                    )
 
                     val accumulator = StringBuilder()
                     val customStopTokens = gemmaInference.lastInspectedGgufMetadata?.stopTokens ?: emptyList()
