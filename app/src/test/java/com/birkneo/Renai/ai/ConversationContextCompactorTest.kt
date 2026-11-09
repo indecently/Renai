@@ -65,4 +65,29 @@ class ConversationContextCompactorTest {
         assertTrue(prompt.contains("Keep the design stable."))
         assertTrue(prompt.contains("Do not invent facts"))
     }
+
+    @Test
+    fun promptRetainsImageAndAudioAttachmentMarkers() {
+        val turns = listOf(
+            ChatMessage(
+                id = "image",
+                role = MessageRole.USER,
+                text = "What is shown?",
+                imageUri = "file:///image.jpg",
+                timestamp = 1L
+            ),
+            ChatMessage(
+                id = "audio",
+                role = MessageRole.USER,
+                text = "",
+                audioUri = "file:///audio.wav",
+                timestamp = 2L
+            )
+        )
+
+        val prompt = ConversationContextCompactor.buildPrompt("", turns)
+
+        assertTrue(prompt.contains("[image attached]"))
+        assertTrue(prompt.contains("[audio recording attached]"))
+    }
 }

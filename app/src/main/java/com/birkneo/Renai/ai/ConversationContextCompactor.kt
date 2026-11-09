@@ -39,7 +39,13 @@ object ConversationContextCompactor {
 
     fun buildPrompt(previousDigest: String, messages: List<ChatMessage>): String {
         val transcript = messages.joinToString("\n") { message ->
-            val content = message.text.trim().take(MAX_MESSAGE_CHARS)
+            val attachmentMarkers = buildList {
+                if (message.imageUri != null) add("[image attached]")
+                if (message.audioUri != null) add("[audio recording attached]")
+            }
+            val content = listOf(message.text.trim().take(MAX_MESSAGE_CHARS), attachmentMarkers.joinToString(" "))
+                .filter(String::isNotBlank)
+                .joinToString(" ")
             "${message.role}: $content"
         }.take(6_400)
         val prior = previousDigest.trim().take(MAX_DIGEST_CHARS)
