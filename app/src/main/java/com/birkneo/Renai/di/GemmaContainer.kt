@@ -3,6 +3,7 @@ package com.birkneo.Renai.di
 import android.content.Context
 import com.birkneo.Renai.ai.EmbeddingInference
 import com.birkneo.Renai.ai.GemmaInference
+import com.birkneo.Renai.ai.images.LocalImageGenerator
 import com.birkneo.Renai.ai.assistant.AssistantInferenceManager
 import com.birkneo.Renai.data.database.ChatDatabase
 import com.birkneo.Renai.data.repository.ChatRepository
@@ -18,6 +19,13 @@ object GemmaContainer {
     private var ttsManager: TtsManager? = null
     private var chatRepository: ChatRepository? = null
     private var assistantInferenceManager: AssistantInferenceManager? = null
+    private var localImageGenerator: LocalImageGenerator? = null
+
+    fun getLocalImageGenerator(context: Context): LocalImageGenerator {
+        return localImageGenerator ?: synchronized(this) {
+            localImageGenerator ?: LocalImageGenerator(context.applicationContext).also { localImageGenerator = it }
+        }
+    }
 
     fun getEmbeddingInference(context: Context): EmbeddingInference {
         return embeddingInference ?: synchronized(this) {

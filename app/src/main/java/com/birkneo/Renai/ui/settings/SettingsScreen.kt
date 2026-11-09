@@ -42,6 +42,7 @@ fun SettingsScreen(
     val personalizationConfig by settingsManager.personalizationConfig.collectAsState(initial = PersonalizationConfig())
     val bottomSearchBar by settingsManager.bottomSearchBar.collectAsState(initial = false)
     val modelStatus by viewModel.modelStatus.collectAsState()
+    val localImageGenerationState by viewModel.localImageGenerationState.collectAsState()
 
     val lockEnabled by settingsManager.appLockEnabled.collectAsState(initial = false)
     val lockPassword by settingsManager.appLockPassword.collectAsState(initial = "")
@@ -52,6 +53,7 @@ fun SettingsScreen(
     var securityExpanded by remember { mutableStateOf(false) }
     var modelExpanded by remember { mutableStateOf(false) }
     var hfExpanded by remember { mutableStateOf(false) }
+    var localImageGenerationExpanded by remember { mutableStateOf(false) }
     var voiceTtsExpanded by remember { mutableStateOf(false) }
     var webBrowsingExpanded by remember { mutableStateOf(false) }
     var wallpaperExpanded by remember { mutableStateOf(false) }
@@ -115,6 +117,18 @@ fun SettingsScreen(
                 }
 
                 Box(modifier = Modifier.renaiStaggeredCapsuleEntrance(index = 3)) {
+                    LocalImageGenerationSection(
+                        viewModel = viewModel,
+                        state = localImageGenerationState,
+                        expanded = localImageGenerationExpanded,
+                        onExpandToggle = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            localImageGenerationExpanded = !localImageGenerationExpanded
+                        }
+                    )
+                }
+
+                Box(modifier = Modifier.renaiStaggeredCapsuleEntrance(index = 4)) {
                     VoiceTtsSection(
                         viewModel = viewModel,
                         settingsManager = settingsManager,
@@ -127,7 +141,7 @@ fun SettingsScreen(
                     )
                 }
 
-                Box(modifier = Modifier.renaiStaggeredCapsuleEntrance(index = 4)) {
+                Box(modifier = Modifier.renaiStaggeredCapsuleEntrance(index = 5)) {
                     WebBrowsingSection(
                         viewModel = viewModel,
                         settingsManager = settingsManager,
@@ -142,7 +156,7 @@ fun SettingsScreen(
                     )
                 }
 
-                Box(modifier = Modifier.renaiStaggeredCapsuleEntrance(index = 5)) {
+                Box(modifier = Modifier.renaiStaggeredCapsuleEntrance(index = 6)) {
                     AppearanceSection(
                         settingsManager = settingsManager,
                         scope = scope,
@@ -160,7 +174,7 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .padding(bottom = 32.dp)
-                        .renaiStaggeredCapsuleEntrance(index = 6)
+                        .renaiStaggeredCapsuleEntrance(index = 7)
                 ) {
                     AboutSection(
                         settingsManager = settingsManager,

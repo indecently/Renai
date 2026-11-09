@@ -9,6 +9,8 @@ import com.birkneo.Renai.ai.HFModel
 import com.birkneo.Renai.ai.HFModelUIState
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.ai.ModelPersistenceService
+import com.birkneo.Renai.ai.images.LocalImageGenerator
+import com.birkneo.Renai.ai.images.LocalImageGenerationState
 import com.birkneo.Renai.ai.voice.RecordedAudioTranscriber
 import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
@@ -50,6 +52,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     internal val recordedAudioTranscriber = RecordedAudioTranscriber(application)
     internal val ttsManager = GemmaContainer.getTtsManager(application)
     internal val voiceSttEngine = GemmaContainer.getVoiceSttEngine(application)
+    internal val localImageGenerator: LocalImageGenerator = GemmaContainer.getLocalImageGenerator(application)
+    val localImageGenerationState: StateFlow<LocalImageGenerationState> = localImageGenerator.state
 
     internal val _currentSessionIdFlow = MutableStateFlow<String?>(null)
     internal val _streamingMessage = MutableStateFlow<ChatMessage?>(null)
@@ -187,6 +191,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     internal var currentSessionId: String? = null
     internal var inferenceSessionId: String? = null
     internal var inferenceJob: Job? = null
+    internal var imageModelInstallJob: Job? = null
+    internal var localImageGenerationJob: Job? = null
     internal var messageCollectionJob: Job? = null
     internal var currentAudioFile: File? = null
     

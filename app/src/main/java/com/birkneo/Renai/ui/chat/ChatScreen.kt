@@ -92,6 +92,7 @@ fun ChatScreen(
     val speakingMessageId by viewModel.speakingMessageId.collectAsStateWithLifecycle()
     val pendingImage by viewModel.pendingImageUri.collectAsStateWithLifecycle()
     val pendingAudio by viewModel.pendingAudioUri.collectAsStateWithLifecycle()
+    val localImageGeneration by viewModel.localImageGenerationState.collectAsStateWithLifecycle()
     val webBrowsingEnabled by viewModel.webBrowsingEnabled.collectAsStateWithLifecycle()
     val isMiniBrowserOpen by viewModel.isMiniBrowserOpen.collectAsStateWithLifecycle()
     val miniBrowserUrl by viewModel.miniBrowserUrl.collectAsStateWithLifecycle()
@@ -166,7 +167,14 @@ fun ChatScreen(
     }
     var showClearConfirmation by remember { mutableStateOf(false) }
     var showUndoConfirmation by remember { mutableStateOf(false) }
+    var showImagePromptDialog by remember { mutableStateOf(false) }
+    var imagePrompt by remember { mutableStateOf("") }
+    var showImageGenerationError by remember { mutableStateOf(false) }
     var messageToDelete by remember { mutableStateOf<ChatMessage?>(null) }
+
+    LaunchedEffect(localImageGeneration.error) {
+        if (localImageGeneration.error != null) showImageGenerationError = true
+    }
 
     var showReasoningToast by remember { mutableStateOf(false) }
     val session by viewModel.getSessionFlow(sessionId).collectAsStateWithLifecycle(initialValue = null)
@@ -292,6 +300,25 @@ fun ChatScreen(
                         }
                     }
 
+                    AnimatedVisibility(visible = localImageGeneration.isGenerating) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "Creating image on device · ${(localImageGeneration.generationProgress * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LinearProgressIndicator(
+                                progress = { localImageGeneration.generationProgress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
                     ChatInput(
                         text = inputText,
                         onTextChange = { inputText = it },
@@ -304,7 +331,10 @@ fun ChatScreen(
                                 listState.animateScrollToItem(0)
                             }
                         },
-                        onStop = { viewModel.stopGeneration() },
+                        onStop = {
+                            if (localImageGeneration.isGenerating) viewModel.cancelLocalImageGeneration()
+                            else viewModel.stopGeneration()
+                        },
                         onCameraClick = {
                             if (cameraPermission.status.isGranted) {
                                 val uri = createTempImageUri(context)
@@ -315,6 +345,10 @@ fun ChatScreen(
                             }
                         },
                         onGalleryClick = { galleryLauncher.launch("image/*") },
+                        onGenerateImage = {
+                            imagePrompt = inputText
+                            showImagePromptDialog = true
+                        },
                         onRecordToggle = { recording ->
                             if (micPermission.status.isGranted) {
                                 if (recording) {
@@ -335,7 +369,7 @@ fun ChatScreen(
                                 showReasoningToast = true
                             }
                         },
-                        isGenerating = isGenerating,
+                        isGenerating = isGenerating || localImageGeneration.isGenerating,
                         isRecording = isRecording,
                         amplitude = recordingAmplitude,
                         enabled = modelStatus is ModelStatus.Ready,
@@ -795,6 +829,76 @@ fun ChatScreen(
                         TextButton(onClick = { showClearConfirmation = false }) {
                             Text("Cancel")
                         }
+                    }
+                )
+            }
+
+            if (showImagePromptDialog) {
+                AlertDialog(
+                    onDismissRequest = { showImagePromptDialog = false },
+                    icon = { Icon(AppIcons.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    title = { Text("Generate image on device") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = imagePrompt,
+                                onValueChange = { imagePrompt = it.take(2_000) },
+                                modifier = Modifier.fillMaxWidth(),
+                                minLines = 3,
+                                maxLines = 6,
+                                placeholder = { Text("Describe the photo or artwork to create") }
+                            )
+                            Text(
+                                text = if (localImageGeneration.modelInstalled) {
+                                    "Runs locally. The prompt and generated image are not sent to a cloud service."
+                                } else {
+                                    "Download the local 2.1 GB image model in Settings before generating."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        if (localImageGeneration.modelInstalled) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.generateLocalImage(imagePrompt)
+                                    showImagePromptDialog = false
+                                },
+                                enabled = imagePrompt.isNotBlank() && !localImageGeneration.isGenerating
+                            ) { Text("Generate") }
+                        } else {
+                            TextButton(
+                                onClick = {
+                                    showImagePromptDialog = false
+                                    onNavigateToSettings()
+                                }
+                            ) { Text("Open Settings") }
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showImagePromptDialog = false }) { Text("Cancel") }
+                    }
+                )
+            }
+
+            if (showImageGenerationError && localImageGeneration.error != null) {
+                AlertDialog(
+                    onDismissRequest = {
+                        showImageGenerationError = false
+                        viewModel.localImageGenerator.clearError()
+                    },
+                    icon = { Icon(AppIcons.Image, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                    title = { Text("Image generation") },
+                    text = { Text(localImageGeneration.error.orEmpty()) },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                showImageGenerationError = false
+                                viewModel.localImageGenerator.clearError()
+                            }
+                        ) { Text("OK") }
                     }
                 )
             }

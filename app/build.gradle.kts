@@ -122,6 +122,7 @@ dependencies {
     implementation(libs.onnxruntime.android)
     implementation(libs.litertlm.android)
     implementation(libs.mediapipe.tasks.text)
+    implementation(libs.mediapipe.tasks.image.generator)
     implementation(libs.litert.gpu)
     implementation(libs.tensorflow.lite)
     implementation(libs.tensorflow.lite.gpu)

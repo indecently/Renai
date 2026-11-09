@@ -271,3 +271,11 @@
 - **Implementation:** Added a digest rebasing helper, reset inherited digest metadata before creating the copied session, and save the digest against its corresponding copied message. This preserves the same context through both regular and incognito repository paths.
 - **Validation:** Added a regression with same-timestamp source messages and verified the next compaction batch begins after the copied boundary. `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — On-device text-to-image generation
+
+- **Finding:** RenAI had image attachment support but no way to create images locally. A cloud generation service would conflict with the app's local-inference model.
+- **Decision:** Add an opt-in, on-device Stable Diffusion 1.5 path using MediaPipe ImageGenerator. Network access is limited to downloading model weights; prompts and generated images are processed and stored on the device.
+- **Implementation:** Added resumable model download and guarded archive extraction, model installation/removal controls in Settings, a Generate Image action in the existing chat attachment menu, prompt entry, progress and cancellation, assistant-message persistence with the generated image, and chat-model unload/reload around generation to free memory. Added archive traversal and model-integrity tests. Verified the archive is about 2.1 GB and its unpacked model about 3.95 GB, so the installer requires 6.5 GB free before download. Generated bitmap memory is released after persistence, and dismissed errors are cleared.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached, so full native model generation and runtime memory behavior have not been exercised here.
+- **Experiments / unsuccessful attempts:** None.
