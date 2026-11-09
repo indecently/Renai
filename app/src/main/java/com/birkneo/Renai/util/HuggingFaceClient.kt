@@ -2,6 +2,7 @@ package com.birkneo.Renai.util
 
 import com.birkneo.Renai.ai.HFModel
 import com.birkneo.Renai.ai.HFModelFormatFilter
+import com.birkneo.Renai.ai.HFModelTreeEntry
 import com.birkneo.Renai.ai.HFSibling
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -14,11 +15,13 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.URLEncoder
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 class HuggingFaceClient {
@@ -170,6 +173,26 @@ class HuggingFaceClient {
             if (total != null && end >= total) return null
             return DownloadTransferPlan(append = true, expectedStart = start, totalBytes = total)
         }
+
+        internal suspend fun fileMatchesSha256(file: File, expectedSha256: String): Boolean {
+            val normalizedHash = expectedSha256.trim().lowercase()
+            if (!Regex("^[0-9a-f]{64}$").matches(normalizedHash) || !file.isFile) return false
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(file).use { input ->
+                val buffer = ByteArray(1024 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            val actualHash = digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xFF) }
+            return MessageDigest.isEqual(
+                actualHash.toByteArray(Charsets.US_ASCII),
+                normalizedHash.toByteArray(Charsets.US_ASCII)
+            )
+        }
     }
 
     suspend fun fetchModels(
@@ -218,7 +241,9 @@ class HuggingFaceClient {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext emptyList<HFSibling>()
                 val body = response.body?.string() ?: return@withContext emptyList<HFSibling>()
-                json.decodeFromString<List<HFSibling>>(body)
+                json.decodeFromString<List<HFModelTreeEntry>>(body).map { entry ->
+                    HFSibling(rfilename = entry.path, size = entry.size, lfs = entry.lfs)
+                }
             }
         } catch (e: Exception) {
             emptyList<HFSibling>()
@@ -244,8 +269,13 @@ class HuggingFaceClient {
         modelId: String,
         fileName: String,
         destFile: File,
+        expectedSha256: String? = null,
         onProgress: (Float) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
+        val normalizedExpectedSha256 = expectedSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (normalizedExpectedSha256 != null && !Regex("^[0-9a-f]{64}$").matches(normalizedExpectedSha256)) {
+            return@withContext false
+        }
         val url = "https://huggingface.co/$modelId/resolve/main/$fileName"
         val tempFile = File(destFile.parentFile ?: File("."), "${destFile.name}.download")
         val etagFile = File(tempFile.parentFile ?: File("."), "${tempFile.name}.etag")
@@ -286,8 +316,14 @@ class HuggingFaceClient {
                         val total = Regex("(?i)^bytes\\s+\\*/(\\d+)$")
                             .matchEntire(response.header("Content-Range").orEmpty().trim())
                             ?.groupValues?.getOrNull(1)?.toLongOrNull()
-                        if (total != null && tempFile.length() == total) {
+                        if (total != null && tempFile.length() == total &&
+                            (normalizedExpectedSha256 == null || fileMatchesSha256(tempFile, normalizedExpectedSha256))
+                        ) {
                             return@withContext promoteDownloadedFile(tempFile, etagFile, destFile)
+                        }
+                        if (normalizedExpectedSha256 != null) {
+                            tempFile.delete()
+                            etagFile.delete()
                         }
                         return@withContext false
                     }
@@ -345,6 +381,12 @@ class HuggingFaceClient {
                         return@withContext false
                     }
                     if (actualBytes <= 0L) return@withContext false
+                    if (normalizedExpectedSha256 != null && !fileMatchesSha256(tempFile, normalizedExpectedSha256)) {
+                        android.util.Log.e("HFClient", "Downloaded file failed SHA-256 verification; discarding it.")
+                        tempFile.delete()
+                        etagFile.delete()
+                        return@withContext false
+                    }
                     if (promoteDownloadedFile(tempFile, etagFile, destFile)) {
                         onProgress(1f)
                         true

@@ -535,3 +535,11 @@
 - **Implementation:** Removed standard-recognizer creation and added per-turn on-device failure gating so the same failed recognizer is not retried repeatedly during one utterance. Documented the behavior and added policy tests.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached to exercise on-device recognizer failure and raw-audio fallback.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Verify downloaded model shards before promotion
+
+- **Finding:** Hugging Face downloads checked transfer length and resume validators but promoted files without comparing their SHA-256 metadata. The repository tree API returns file paths as `path` and LFS checksums as `lfs.oid`, which the prior parser did not model.
+- **Decision:** Verify downloaded chat-model shards and the Image Studio archive against Hub SHA-256 metadata before atomic promotion. Preserve resumability for partial data, but discard a complete checksum mismatch so a later attempt starts fresh. Require a checksum for the large Image Studio archive.
+- **Implementation:** Added tree-entry and LFS OID parsing, cancellable streaming SHA-256 verification, and verification on both fresh transfers and the already-complete HTTP 416 resume path. Chat model shards use their per-file LFS hash when provided; Image Studio retrieves the archive hash from the repository tree before downloading.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Added checksum match/mismatch and Hub metadata-shape tests. No Android device or multi-gigabyte transfer was used for runtime verification.
+- **Experiments / unsuccessful attempts:** The first repository-tree model decoded `rfilename`, but current Hub tree responses use `path`; corrected the response model after checking the live API payload.

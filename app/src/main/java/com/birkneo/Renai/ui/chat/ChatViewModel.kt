@@ -480,6 +480,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         return memoryInfo.totalMem
     }
 
+    private fun needsHuggingFaceTreeMetadata(siblings: List<com.birkneo.Renai.ai.HFSibling>?): Boolean {
+        val compatible = HuggingFaceClient.extractCompatibleSiblings(siblings)
+        return compatible.isEmpty() || compatible.any { sibling ->
+            val size = sibling.size ?: sibling.lfs?.size ?: 0L
+            size <= 0L || (size >= 1024L * 1024L && sibling.lfs?.checksumSha256 == null)
+        }
+    }
+
     fun selectHFModelVariant(modelId: String, rfilename: String) {
         _selectedVariants.update { it + (modelId to rfilename) }
     }
@@ -487,8 +495,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun enrichModelTreeSizes(modelId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val currentModel = _hfModels.value.firstOrNull { it.id == modelId } ?: return@launch
-            val alreadyHasSizes = currentModel.siblings?.any { (it.size ?: it.lfs?.size ?: 0L) > 0L } == true
-            if (alreadyHasSizes) return@launch
+            if (!needsHuggingFaceTreeMetadata(currentModel.siblings)) return@launch
             val treeSiblings = hfClient.fetchModelTree(modelId)
             if (treeSiblings.isNotEmpty()) {
                 _hfModels.update { list ->
@@ -519,10 +526,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _hfModels.value = models
             _isFetchingHF.value = false
 
-            // Asynchronously enrich the top 8 results with exact tree file sizes if missing
+            // Asynchronously enrich the top 8 results with file sizes and LFS checksums if missing
             models.take(8).forEach { model ->
-                val hasSize = model.siblings?.any { (it.size ?: it.lfs?.size ?: 0L) > 0L } == true
-                if (!hasSize) {
+                if (needsHuggingFaceTreeMetadata(model.siblings)) {
                     launch(Dispatchers.IO) {
                         val tree = hfClient.fetchModelTree(model.id)
                         if (tree.isNotEmpty()) {
@@ -598,7 +604,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         File(modelsDir, "$sanitizedId.litertlm")
                     }
-                    val success = hfClient.downloadModel(model.id, shardPath, destFile) { shardProgress ->
+                    val expectedSha256 = model.siblings
+                        ?.firstOrNull { it.rfilename == shardPath }
+                        ?.lfs
+                        ?.checksumSha256
+                    val success = hfClient.downloadModel(
+                        modelId = model.id,
+                        fileName = shardPath,
+                        destFile = destFile,
+                        expectedSha256 = expectedSha256
+                    ) { shardProgress ->
                         val overall = (index.toFloat() + shardProgress) / shardsToDownload.size.toFloat()
                         _downloadProgress.update { it + (model.id to overall) }
                     }

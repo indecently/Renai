@@ -22,10 +22,22 @@ data class HFSibling(
 )
 
 @Serializable
+data class HFModelTreeEntry(
+    @SerialName("path") val path: String,
+    @SerialName("size") val size: Long? = null,
+    @SerialName("lfs") val lfs: HFLfs? = null
+)
+
+@Serializable
 data class HFLfs(
     @SerialName("size") val size: Long? = null,
-    @SerialName("sha256") val sha256: String? = null
-)
+    @SerialName("sha256") val sha256: String? = null,
+    @SerialName("oid") val oid: String? = null
+) {
+    val checksumSha256: String?
+        get() = (sha256 ?: oid?.removePrefix("sha256:"))
+            ?.takeIf { Regex("^[0-9a-fA-F]{64}$").matches(it) }
+}
 
 enum class HFModelFormatFilter(val label: String) {
     ALL("All"),

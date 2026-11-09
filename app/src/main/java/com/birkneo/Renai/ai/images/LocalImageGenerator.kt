@@ -105,7 +105,18 @@ class LocalImageGenerator(private val context: Context) {
                     downloadProgress = 0f,
                     error = null
                 )
-                val downloaded = client.downloadModel(MODEL_REPOSITORY, MODEL_ARCHIVE_NAME, archiveFile) { progress ->
+                val expectedArchiveSha256 = client.fetchModelTree(MODEL_REPOSITORY)
+                    .firstOrNull { it.rfilename == MODEL_ARCHIVE_NAME }
+                    ?.lfs
+                    ?.checksumSha256
+                    ?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Could not verify the local image model archive. Please try again later.")
+                val downloaded = client.downloadModel(
+                    modelId = MODEL_REPOSITORY,
+                    fileName = MODEL_ARCHIVE_NAME,
+                    destFile = archiveFile,
+                    expectedSha256 = expectedArchiveSha256
+                ) { progress ->
                     _state.value = _state.value.copy(isDownloading = true, downloadProgress = progress)
                 }
                 currentCoroutineContext().ensureActive()
