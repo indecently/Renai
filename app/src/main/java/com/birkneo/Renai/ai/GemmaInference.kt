@@ -477,7 +477,7 @@ class GemmaInference(private val context: Context) {
         }
 
         check(audioUri == null || hasAudioExecutor) {
-            "The selected LiteRT model variant does not support audio input. Download the base model file instead of a GPU or web variant."
+            "The selected LiteRT model bundle has no audio encoder. Use a model bundle with audio input support, or provide a text transcript."
         }
 
         val contents = mutableListOf<Content>()

@@ -9,7 +9,10 @@ import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
 import com.birkneo.Renai.di.GemmaContainer
 import com.birkneo.Renai.util.MediaPersistenceManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -82,6 +85,7 @@ fun ChatViewModel.endVoiceCall() {
     voiceSttEngine.stopListening()
     stopSpeaking()
     stopGeneration()
+    ModelPersistenceService.updateStatus(getApplication(), false)
 }
 
 fun ChatViewModel.toggleVoiceCallMute() {
@@ -177,253 +181,287 @@ private fun ChatViewModel.processVoiceCallUserTurn(
 
     voiceCallTurnJob?.cancel()
     voiceCallTurnJob = viewModelScope.launch {
-        withContext(Dispatchers.Default) {
-            val userMsgId = UUID.randomUUID().toString()
-            val persistedAudioUri = fallbackAudioUri?.let {
-                MediaPersistenceManager.persistMedia(getApplication(), it)
-            }
+        val thisTurn = currentCoroutineContext()[Job]
+        try {
+            withContext(Dispatchers.Default) {
+                val userMsgId = UUID.randomUUID().toString()
+                val persistedAudioUri = fallbackAudioUri?.let {
+                    MediaPersistenceManager.persistMedia(getApplication(), it)
+                }
 
-            // 1. Persist user message to Room DB & auto-title session if first message
-            val currentMessages = repository.getMessagesForSession(sessionId).first()
-            if (currentMessages.isEmpty() && cleanUserText.isNotBlank()) {
-                val newTitle = cleanUserText.take(30) + if (cleanUserText.length > 30) "..." else ""
-                repository.updateSessionTitle(sessionId, newTitle)
-            }
+                // 1. Persist user message to Room DB & auto-title session if first message
+                val currentMessages = repository.getMessagesForSession(sessionId).first()
+                if (currentMessages.isEmpty() && cleanUserText.isNotBlank()) {
+                    val newTitle = cleanUserText.take(30) + if (cleanUserText.length > 30) "..." else ""
+                    repository.updateSessionTitle(sessionId, newTitle)
+                }
 
-            repository.insertMessage(
-                sessionId = sessionId,
-                message = ChatMessage(
-                    id = userMsgId,
-                    role = MessageRole.USER,
-                    text = cleanUserText,
-                    audioUri = persistedAudioUri
-                )
-            )
-
-            // 2. Execute 3-Tier Extended RAG Pre-Pass (Semantic LTM + Episodic Chat Recall + Workspace Context)
-            val ragStartMs = System.currentTimeMillis()
-            val retrievalBudget = com.birkneo.Renai.ai.ExtendedContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
-            val session = repository.getSessionById(sessionId)
-            val fullLtm = session?.longTermMemory ?: ""
-
-            val relevantLtmFragments = if (fullLtm.isNotEmpty() && cleanUserText.isNotBlank()) {
-                val chunks = LtmConsolidator.splitIntoAtomicFragments(fullLtm)
-                if (chunks.isNotEmpty()) {
-                    embeddingInference.rankFragments(cleanUserText, chunks, topK = retrievalBudget.ltmFactTopK)
-                } else emptyList()
-            } else emptyList()
-
-            val allRecentChrono = repository.getRecentMessages(sessionId, 80)
-            val episodicCandidates = LtmConsolidator.buildEpisodicExchangeChunks(
-                allMessagesChronological = allRecentChrono,
-                seededMessageCount = 10,
-                excludeMsgId = userMsgId
-            )
-            val relevantEpisodicFragments = if (episodicCandidates.isNotEmpty() && cleanUserText.isNotBlank()) {
-                embeddingInference.rankFragments(cleanUserText, episodicCandidates, topK = retrievalBudget.episodicTopK)
-            } else emptyList()
-
-            val isWorkspaceOn = settingsManager.workspaceEnabled.first()
-            val workspaceFiles = _activeProjectFiles.value
-            val extendedWorkspaceContext = if (isWorkspaceOn && workspaceFiles.isNotEmpty() && cleanUserText.length >= 6) {
-                val lowerText = cleanUserText.lowercase()
-                val mentionsProject = workspaceFiles.any { f ->
-                    val baseName = f.path.substringAfterLast('/').lowercase()
-                    lowerText.contains(baseName) || lowerText.contains(baseName.substringBeforeLast('.'))
-                } || lowerText.contains("workspace") || lowerText.contains("project") ||
-                    lowerText.contains("code") || lowerText.contains("file")
-                if (mentionsProject) {
-                    val ragPipeline = GemmaContainer.getWorkspaceRagPipeline(getApplication())
-                    val matched = ragPipeline.retrieveExtendedContext(
-                        query = cleanUserText,
-                        files = workspaceFiles,
-                        topK = retrievalBudget.workspaceTopK,
-                        enableParentExpansion = true
+                repository.insertMessage(
+                    sessionId = sessionId,
+                    message = ChatMessage(
+                        id = userMsgId,
+                        role = MessageRole.USER,
+                        text = cleanUserText,
+                        audioUri = persistedAudioUri
                     )
-                    ragPipeline.formatExtendedContext(matched, maxChars = retrievalBudget.voiceWorkspaceMaxChars)
-                } else ""
-            } else ""
-
-            val ragElapsedMs = System.currentTimeMillis() - ragStartMs
-            val wasKvWarmBeforeTurn = inferenceSessionId == sessionId && gemmaInference.isConversationActive()
-
-            _voiceCallMemoryTelemetry.update { prev ->
-                VoiceCallMemoryTelemetry(
-                    ltmAnchorsCount = relevantLtmFragments.size,
-                    episodicRecallsCount = relevantEpisodicFragments.size,
-                    workspaceChunksAttached = extendedWorkspaceContext.isNotBlank(),
-                    kvCacheWarm = wasKvWarmBeforeTurn,
-                    ragLatencyMs = ragElapsedMs,
-                    turnCountInCall = prev.turnCountInCall + 1
                 )
-            }
 
-            // 3. Acquire Strict Lock Ordering (loadMutex -> engineMutex) and Stream LLM -> Clause TTS
-            _voiceCallState.value = VoiceCallState.THINKING
-            _isGenerating.value = true
+                // 2. Execute 3-Tier Extended RAG Pre-Pass (Semantic LTM + Episodic Chat Recall + Workspace Context)
+                val ragStartMs = System.currentTimeMillis()
+                val retrievalBudget = com.birkneo.Renai.ai.ExtendedContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
+                val session = repository.getSessionById(sessionId)
+                val fullLtm = session?.longTermMemory ?: ""
 
-            gemmaInference.loadMutex.withLock {
-                engineMutex.withLock {
-                    val assistantMessageId = UUID.randomUUID().toString()
-                    try {
-                        ModelPersistenceService.updateStatus(getApplication(), true)
+                val relevantLtmFragments = if (fullLtm.isNotEmpty() && cleanUserText.isNotBlank()) {
+                    val chunks = LtmConsolidator.splitIntoAtomicFragments(fullLtm)
+                    if (chunks.isNotEmpty()) {
+                        embeddingInference.rankFragments(cleanUserText, chunks, topK = retrievalBudget.ltmFactTopK)
+                    } else emptyList()
+                } else emptyList()
 
-                        prepareInferenceForSession(
-                            sessionId = sessionId,
-                            userInput = cleanUserText,
-                            excludeMsgId = userMsgId,
-                            precalculatedRagFragments = relevantLtmFragments,
-                            precalculatedEpisodicFragments = relevantEpisodicFragments,
-                            precalculatedWorkspaceContext = extendedWorkspaceContext
+                val allRecentChrono = repository.getRecentMessages(sessionId, 80)
+                val episodicCandidates = LtmConsolidator.buildEpisodicExchangeChunks(
+                    allMessagesChronological = allRecentChrono,
+                    seededMessageCount = 10,
+                    excludeMsgId = userMsgId
+                )
+                val relevantEpisodicFragments = if (episodicCandidates.isNotEmpty() && cleanUserText.isNotBlank()) {
+                    embeddingInference.rankFragments(cleanUserText, episodicCandidates, topK = retrievalBudget.episodicTopK)
+                } else emptyList()
+
+                val isWorkspaceOn = settingsManager.workspaceEnabled.first()
+                val workspaceFiles = _activeProjectFiles.value
+                val extendedWorkspaceContext = if (isWorkspaceOn && workspaceFiles.isNotEmpty() && cleanUserText.length >= 6) {
+                    val lowerText = cleanUserText.lowercase()
+                    val mentionsProject = workspaceFiles.any { f ->
+                        val baseName = f.path.substringAfterLast('/').lowercase()
+                        lowerText.contains(baseName) || lowerText.contains(baseName.substringBeforeLast('.'))
+                    } || lowerText.contains("workspace") || lowerText.contains("project") ||
+                        lowerText.contains("code") || lowerText.contains("file")
+                    if (mentionsProject) {
+                        val ragPipeline = GemmaContainer.getWorkspaceRagPipeline(getApplication())
+                        val matched = ragPipeline.retrieveExtendedContext(
+                            query = cleanUserText,
+                            files = workspaceFiles,
+                            topK = retrievalBudget.workspaceTopK,
+                            enableParentExpansion = true
                         )
+                        ragPipeline.formatExtendedContext(matched, maxChars = retrievalBudget.voiceWorkspaceMaxChars)
+                    } else ""
+                } else ""
 
-                        if (modelStatus.value !is ModelStatus.Ready) {
-                            _voiceCallAiSubtitle.value = "AI Engine is not loaded. Please load a Gemma model in Settings."
-                            ttsManager.speak("Please load a Gemma model in Settings to start a voice conversation.")
-                            return@withLock
-                        }
+                val ragElapsedMs = System.currentTimeMillis() - ragStartMs
+                val wasKvWarmBeforeTurn = inferenceSessionId == sessionId && gemmaInference.isConversationActive()
 
-                        val turnPrompt = PromptArchitect.constructUserTurnPrompt(
-                            userInput = cleanUserText,
-                            relevantLtmFragments = relevantLtmFragments,
-                            episodicRecallFragments = relevantEpisodicFragments,
-                            extendedWorkspaceContext = extendedWorkspaceContext,
-                            voiceCallMode = true,
-                            isReasoningMode = false
-                        )
+                _voiceCallMemoryTelemetry.update { prev ->
+                    VoiceCallMemoryTelemetry(
+                        ltmAnchorsCount = relevantLtmFragments.size,
+                        episodicRecallsCount = relevantEpisodicFragments.size,
+                        workspaceChunksAttached = extendedWorkspaceContext.isNotBlank(),
+                        kvCacheWarm = wasKvWarmBeforeTurn,
+                        ragLatencyMs = ragElapsedMs,
+                        turnCountInCall = prev.turnCountInCall + 1
+                    )
+                }
 
-                        // Start the incremental clause-streaming TTS turn
-                        ttsManager.startStreamingTurn(
-                            onComplete = {
-                                // As soon as the AI finishes speaking all clauses, automatically re-arm listening!
-                                if (_isVoiceCallActive.value && !_isVoiceCallMuted.value) {
-                                    armVoiceCallListening()
-                                } else if (_isVoiceCallActive.value && _isVoiceCallMuted.value) {
-                                    _voiceCallState.value = VoiceCallState.MUTED
-                                }
+                // 3. Acquire Strict Lock Ordering (loadMutex -> engineMutex) and Stream LLM -> Clause TTS
+                _voiceCallState.value = VoiceCallState.THINKING
+                _isGenerating.value = true
+
+                gemmaInference.loadMutex.withLock {
+                    engineMutex.withLock {
+                        val assistantMessageId = UUID.randomUUID().toString()
+                        try {
+                            ModelPersistenceService.updateStatus(getApplication(), true)
+
+                            prepareInferenceForSession(
+                                sessionId = sessionId,
+                                userInput = cleanUserText,
+                                excludeMsgId = userMsgId,
+                                precalculatedRagFragments = relevantLtmFragments,
+                                precalculatedEpisodicFragments = relevantEpisodicFragments,
+                                precalculatedWorkspaceContext = extendedWorkspaceContext
+                            )
+
+                            if (modelStatus.value !is ModelStatus.Ready) {
+                                _voiceCallAiSubtitle.value = "AI Engine is not loaded. Please load a Gemma model in Settings."
+                            if (_isVoiceCallActive.value && !_isVoiceCallMuted.value) {
+                                armVoiceCallListening()
                             }
-                        )
+                                return@withLock
+                            }
 
-                        val fullResponseAccumulator = StringBuilder()
-                        val pendingClauseBuffer = StringBuilder()
-                        var inThoughtBlock = false
-                        var firstClauseDispatched = false
-                        val startTime = System.currentTimeMillis()
-                        var firstTokenTime = 0L
-                        var tokenCount = 0
+                            val turnPrompt = PromptArchitect.constructUserTurnPrompt(
+                                userInput = cleanUserText,
+                                relevantLtmFragments = relevantLtmFragments,
+                                episodicRecallFragments = relevantEpisodicFragments,
+                                extendedWorkspaceContext = extendedWorkspaceContext,
+                                voiceCallMode = true,
+                                isReasoningMode = false
+                            )
 
-                        _streamingMessage.value = ChatMessage(
-                            id = assistantMessageId,
-                            role = MessageRole.ASSISTANT,
-                            text = "",
-                            isStreaming = true,
-                            isThinking = false
-                        )
-
-                        gemmaInference.sendMessage(
-                            text = turnPrompt,
-                            imageUri = null,
-                            audioUri = persistedAudioUri
-                        )?.collect { token ->
-                            if (firstTokenTime == 0L) firstTokenTime = System.currentTimeMillis()
-                            tokenCount++
-                            fullResponseAccumulator.append(token)
-
-                            val rawSoFar = fullResponseAccumulator.toString()
-                            val THOUGHT_START = Regex("(?i)<think>|<thought>|<\\|channel>thought")
-                            val THOUGHT_END = Regex("(?i)</think>|</thought>|<channel\\|>")
-
-                            val hasThoughtStart = rawSoFar.contains(THOUGHT_START)
-                            val hasThoughtEnd = rawSoFar.contains(THOUGHT_END)
-                            inThoughtBlock = hasThoughtStart && !hasThoughtEnd
-
-                            if (!inThoughtBlock) {
-                                val visibleText = if (hasThoughtEnd) {
-                                    rawSoFar.split(THOUGHT_END, limit = 2).lastOrNull()?.trimStart() ?: ""
-                                } else {
-                                    rawSoFar.trimStart()
+                            // Start the incremental clause-streaming TTS turn
+                            ttsManager.startStreamingTurn(
+                                onComplete = {
+                                    // As soon as the AI finishes speaking all clauses, automatically re-arm listening!
+                                    if (_isVoiceCallActive.value && !_isVoiceCallMuted.value) {
+                                        armVoiceCallListening()
+                                    } else if (_isVoiceCallActive.value && _isVoiceCallMuted.value) {
+                                        _voiceCallState.value = VoiceCallState.MUTED
+                                    }
                                 }
+                            )
 
-                                _voiceCallAiSubtitle.value = visibleText
-                                _streamingMessage.update { it?.copy(text = visibleText, isThinking = false) }
+                            val fullResponseAccumulator = StringBuilder()
+                            val pendingClauseBuffer = StringBuilder()
+                            var inThoughtBlock = false
+                            var firstClauseDispatched = false
+                            val startTime = System.currentTimeMillis()
+                            var firstTokenTime = 0L
+                            var tokenCount = 0
 
-                                // Append token to clause buffer and flush completed clauses to TTS immediately
-                                pendingClauseBuffer.append(token)
-                                val bufferStr = pendingClauseBuffer.toString()
+                            _streamingMessage.value = ChatMessage(
+                                id = assistantMessageId,
+                                role = MessageRole.ASSISTANT,
+                                text = "",
+                                isStreaming = true,
+                                isThinking = false
+                            )
 
-                                // Flush first clause aggressively (at comma or sentence end >= 24 chars) for sub-1s TTFA
-                                val flushBoundaryIdx = findStreamingClauseBoundary(
-                                    buffer = bufferStr,
-                                    isFirstClause = !firstClauseDispatched
-                                )
-                                if (flushBoundaryIdx > 0) {
-                                    val readyClause = bufferStr.substring(0, flushBoundaryIdx)
-                                        .replace(Regex("(?i)</think>|</thought>|<channel\\|>"), "")
-                                        .trim()
-                                    pendingClauseBuffer.delete(0, flushBoundaryIdx)
-                                    if (readyClause.isNotBlank()) {
-                                        firstClauseDispatched = true
-                                        _voiceCallState.value = VoiceCallState.SPEAKING
-                                        ttsManager.enqueueStreamingClause(readyClause)
+                            gemmaInference.sendMessage(
+                                text = turnPrompt,
+                                imageUri = null,
+                                audioUri = persistedAudioUri
+                            )?.collect { token ->
+                                if (firstTokenTime == 0L) firstTokenTime = System.currentTimeMillis()
+                                tokenCount++
+                                fullResponseAccumulator.append(token)
+
+                                val rawSoFar = fullResponseAccumulator.toString()
+                                val THOUGHT_START = Regex("(?i)<think>|<thought>|<\\|channel>thought")
+                                val THOUGHT_END = Regex("(?i)</think>|</thought>|<channel\\|>")
+
+                                val hasThoughtStart = rawSoFar.contains(THOUGHT_START)
+                                val hasThoughtEnd = rawSoFar.contains(THOUGHT_END)
+                                inThoughtBlock = hasThoughtStart && !hasThoughtEnd
+
+                                if (!inThoughtBlock) {
+                                    val visibleText = if (hasThoughtEnd) {
+                                        rawSoFar.split(THOUGHT_END, limit = 2).lastOrNull()?.trimStart() ?: ""
+                                    } else {
+                                        rawSoFar.trimStart()
+                                    }
+
+                                    _voiceCallAiSubtitle.value = visibleText
+                                    _streamingMessage.update { it?.copy(text = visibleText, isThinking = false) }
+
+                                    // Append token to clause buffer and flush completed clauses to TTS immediately
+                                    pendingClauseBuffer.append(token)
+                                    val bufferStr = pendingClauseBuffer.toString()
+
+                                    // Flush first clause aggressively (at comma or sentence end >= 24 chars) for sub-1s TTFA
+                                    val flushBoundaryIdx = findStreamingClauseBoundary(
+                                        buffer = bufferStr,
+                                        isFirstClause = !firstClauseDispatched
+                                    )
+                                    if (flushBoundaryIdx > 0) {
+                                        val readyClause = bufferStr.substring(0, flushBoundaryIdx)
+                                            .replace(Regex("(?i)</think>|</thought>|<channel\\|>"), "")
+                                            .trim()
+                                        pendingClauseBuffer.delete(0, flushBoundaryIdx)
+                                        if (readyClause.isNotBlank()) {
+                                            firstClauseDispatched = true
+                                            _voiceCallState.value = VoiceCallState.SPEAKING
+                                            ttsManager.enqueueStreamingClause(readyClause)
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        // Flush any remaining trailing text in pendingClauseBuffer
-                        val remainder = pendingClauseBuffer.toString()
-                            .replace(Regex("(?i)<think>[\\s\\S]*?</think>|<thought>[\\s\\S]*?</thought>|<\\|channel>thought[\\s\\S]*?<channel\\|>"), "")
-                            .replace(Regex("(?i)</think>|</thought>|<channel\\|>"), "")
-                            .trim()
-                        if (remainder.isNotBlank()) {
-                            _voiceCallState.value = VoiceCallState.SPEAKING
-                            ttsManager.enqueueStreamingClause(remainder)
-                        }
-                        ttsManager.finishStreamingTurn()
-
-                        // Save final clean assistant message to Room DB & trigger background LTM consolidation every 4 turns
-                        val finalCleanText = fullResponseAccumulator.toString()
-                            .replace(Regex("<thought>[\\s\\S]*?</thought>"), "")
-                            .trim()
-
-                        if (finalCleanText.isNotBlank()) {
-                            val endTime = System.currentTimeMillis()
-                            val totalDuration = (endTime - firstTokenTime) / 1000f
-                            if (totalDuration > 0 && firstTokenTime > 0L) {
-                                updateVitals(firstTokenTime - startTime, tokenCount / totalDuration)
+                            // Flush any remaining trailing text in pendingClauseBuffer
+                            val remainder = pendingClauseBuffer.toString()
+                                .replace(Regex("(?i)<think>[\\s\\S]*?</think>|<thought>[\\s\\S]*?</thought>|<\\|channel>thought[\\s\\S]*?<channel\\|>"), "")
+                                .replace(Regex("(?i)</think>|</thought>|<channel\\|>"), "")
+                                .trim()
+                            if (remainder.isNotBlank()) {
+                                _voiceCallState.value = VoiceCallState.SPEAKING
+                                ttsManager.enqueueStreamingClause(remainder)
                             }
+                            ttsManager.finishStreamingTurn()
 
-                            repository.insertMessage(
-                                sessionId = sessionId,
-                                message = ChatMessage(
-                                    id = assistantMessageId,
-                                    role = MessageRole.ASSISTANT,
-                                    text = finalCleanText
+                            // Save final clean assistant message to Room DB & trigger background LTM consolidation every 4 turns
+                            val finalCleanText = fullResponseAccumulator.toString()
+                                .replace(Regex("<thought>[\\s\\S]*?</thought>"), "")
+                                .trim()
+
+                            if (finalCleanText.isNotBlank()) {
+                                val endTime = System.currentTimeMillis()
+                                val totalDuration = (endTime - firstTokenTime) / 1000f
+                                if (totalDuration > 0 && firstTokenTime > 0L) {
+                                    updateVitals(firstTokenTime - startTime, tokenCount / totalDuration)
+                                }
+
+                                repository.insertMessage(
+                                    sessionId = sessionId,
+                                    message = ChatMessage(
+                                        id = assistantMessageId,
+                                        role = MessageRole.ASSISTANT,
+                                        text = finalCleanText
+                                    )
                                 )
-                            )
 
-                            val count = (sessionMessageCounters[sessionId] ?: 0) + 1
-                            sessionMessageCounters[sessionId] = count
-                            if (count >= 4) {
-                                sessionMessageCounters[sessionId] = 0
-                                generateLongTermMemory(sessionId, allowAfterTurn = true)
+                                val count = (sessionMessageCounters[sessionId] ?: 0) + 1
+                                sessionMessageCounters[sessionId] = count
+                                if (count >= 4) {
+                                    sessionMessageCounters[sessionId] = 0
+                                    generateLongTermMemory(sessionId, allowAfterTurn = true)
+                                }
+                            } else if (_isVoiceCallActive.value) {
+                                armVoiceCallListening()
                             }
-                        } else if (_isVoiceCallActive.value) {
-                            armVoiceCallListening()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (e: Exception) {
+                            if (voiceCallTurnJob === thisTurn) {
+                                _voiceCallAiSubtitle.value = "Connection interrupted: ${e.message ?: e.javaClass.simpleName}"
+                                ttsManager.finishStreamingTurn()
+                                if (_isVoiceCallActive.value && !_isVoiceCallMuted.value) {
+                                    delay(1200L)
+                                    if (voiceCallTurnJob === thisTurn && _isVoiceCallActive.value && !_isVoiceCallMuted.value) {
+                                        armVoiceCallListening()
+                                    }
+                                }
+                            }
+                        } finally {
+                            if (voiceCallTurnJob === thisTurn || !_isVoiceCallActive.value) {
+                                _streamingMessage.value = null
+                                _isGenerating.value = false
+                                ModelPersistenceService.updateStatus(getApplication(), false)
+                            }
                         }
-                    } catch (e: Exception) {
-                        _voiceCallAiSubtitle.value = "Connection interrupted: ${e.message}"
-                        ttsManager.finishStreamingTurn()
-                        if (_isVoiceCallActive.value) {
-                            delay(1200L)
-                            armVoiceCallListening()
-                        }
-                    } finally {
-                        _streamingMessage.value = null
-                        _isGenerating.value = false
-                        ModelPersistenceService.updateStatus(getApplication(), false)
                     }
                 }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (voiceCallTurnJob !== thisTurn) return@launch
+
+            android.util.Log.e("VoiceCallOperations", "Voice turn failed before inference recovery", error)
+            _streamingMessage.value = null
+            _isGenerating.value = false
+            ModelPersistenceService.updateStatus(getApplication(), false)
+            _voiceCallAiSubtitle.value = "Connection interrupted: ${error.message ?: error.javaClass.simpleName}"
+
+            if (_isVoiceCallActive.value && !_isVoiceCallMuted.value) {
+                delay(1200L)
+                if (voiceCallTurnJob === thisTurn && _isVoiceCallActive.value && !_isVoiceCallMuted.value) {
+                    armVoiceCallListening()
+                }
+            }
+        } finally {
+            if (voiceCallTurnJob === thisTurn) {
+                voiceCallTurnJob = null
             }
         }
     }
