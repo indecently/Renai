@@ -261,7 +261,8 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
             val episodicCandidates = com.birkneo.Renai.ai.LtmConsolidator.buildEpisodicExchangeChunks(
                 allMessagesChronological = allRecentChrono,
                 seededMessageCount = 10,
-                excludeMsgId = currentMsgId
+                excludeMsgId = currentMsgId,
+                maxSnippetChars = retrievalBudget.episodicMaxSnippetChars
             )
             val relevantEpisodicFragments = if (episodicCandidates.isNotEmpty() && turnText.isNotBlank()) {
                 embeddingInference.rankFragments(turnText, episodicCandidates, topK = retrievalBudget.episodicTopK)

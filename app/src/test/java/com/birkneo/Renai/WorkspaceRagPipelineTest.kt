@@ -256,6 +256,40 @@ class WorkspaceRagPipelineTest {
     }
 
     @Test
+    fun episodicExchangeRetainsMoreDetailWhenGivenALargerSnippetBudget() {
+        val messages = buildList {
+            add(com.birkneo.Renai.data.ChatMessage(
+                id = "old-user",
+                role = com.birkneo.Renai.data.MessageRole.USER,
+                text = "u".repeat(600)
+            ))
+            add(com.birkneo.Renai.data.ChatMessage(
+                id = "old-assistant",
+                role = com.birkneo.Renai.data.MessageRole.ASSISTANT,
+                text = "a".repeat(600)
+            ))
+            repeat(10) { index ->
+                add(com.birkneo.Renai.data.ChatMessage(
+                    id = "recent-$index",
+                    role = if (index % 2 == 0) com.birkneo.Renai.data.MessageRole.USER
+                    else com.birkneo.Renai.data.MessageRole.ASSISTANT,
+                    text = "Recent turn $index"
+                ))
+            }
+        }
+
+        val episodes = com.birkneo.Renai.ai.LtmConsolidator.buildEpisodicExchangeChunks(
+            allMessagesChronological = messages,
+            seededMessageCount = 10,
+            maxSnippetChars = 600
+        )
+
+        assertEquals(1, episodes.size)
+        assertTrue(episodes.single().contains("u".repeat(250)))
+        assertTrue(episodes.single().contains("a".repeat(250)))
+    }
+
+    @Test
     fun testLtmFactEntityReconciliationWithEmbeddingCosineDistanceAndAddUpdateDeleteOperations() {
         // Synthetic embedding map where semantically synonymous facts have high cosine similarity (> 0.90)
         // despite having zero lexical word overlap.

@@ -237,7 +237,8 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                 val episodicCandidates = LtmConsolidator.buildEpisodicExchangeChunks(
                     allMessagesChronological = allRecentChrono,
                     seededMessageCount = 10,
-                    excludeMsgId = userMsgId
+                    excludeMsgId = userMsgId,
+                    maxSnippetChars = retrievalBudget.episodicMaxSnippetChars
                 )
                 val relevantEpisodicFragments = if (episodicCandidates.isNotEmpty() && cleanUserText.isNotBlank()) {
                     embeddingInference.rankFragments(cleanUserText, episodicCandidates, topK = retrievalBudget.episodicTopK)
