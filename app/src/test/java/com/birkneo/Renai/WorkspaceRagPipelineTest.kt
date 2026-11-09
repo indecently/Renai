@@ -81,6 +81,28 @@ class WorkspaceRagPipelineTest {
     }
 
     @Test
+    fun truncatingFormattedContextKeepsWholeLinesAndAccurateLineRange() {
+        val chunk = CodeChunk(
+            filePath = "src/Large.kt",
+            startLine = 10,
+            endLine = 29,
+            content = (10..29).joinToString("\n") { line -> "val item$line = \"value $line\"" },
+            headerHint = "class Large"
+        )
+        val maxChars = 260
+
+        val formatted = WorkspaceRagPipeline().formatExtendedContext(listOf(chunk), maxChars)
+        val includedCodeLines = formatted.lines().filter { it.startsWith("val item") }
+        val displayedRange = Regex("Lines: 10-(\\d+)").find(formatted)?.groupValues?.get(1)?.toInt()
+
+        assertTrue(formatted.length <= maxChars)
+        assertTrue(includedCodeLines.isNotEmpty())
+        assertEquals(9 + includedCodeLines.size, displayedRange)
+        assertTrue(includedCodeLines.all { Regex("val item\\d+ = \\\"value \\d+\\\"").matches(it) })
+        assertTrue(formatted.contains("more source lines omitted"))
+    }
+
+    @Test
     fun testReciprocalRankFusionPrioritizesConsensusMatches() {
         val c1 = CodeChunk("src/Auth.kt", 1, 20, "fun validateJwtToken() {}", "fun validateJwtToken")
         val c2 = CodeChunk("src/Db.kt", 1, 20, "class UserDatabase {}", "class UserDatabase")

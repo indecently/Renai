@@ -735,19 +735,42 @@ class WorkspaceRagPipeline(
 
     fun formatExtendedContext(chunks: List<CodeChunk>, maxChars: Int = 2200): String {
         if (chunks.isEmpty() || maxChars <= 0) return ""
-        val sb = StringBuilder("EXTENDED WORKSPACE CONTEXT (Hybrid FTS5 + Small-to-Big Semantic RAG):\n")
+        val heading = "EXTENDED WORKSPACE CONTEXT (Hybrid FTS5 + Small-to-Big Semantic RAG):\n"
+        if (heading.length > maxChars) return ""
+        val sb = StringBuilder(heading)
         for (chunk in chunks) {
             val section = chunk.toPromptSection()
-            if (sb.length + section.length > maxChars && sb.length > 80) {
-                val remaining = (maxChars - sb.length).coerceAtLeast(0)
-                if (remaining > 140) {
-                    sb.append(section.take(remaining)).append("\n// ... [truncated to fit mobile context budget]\n")
-                }
+            val remaining = maxChars - sb.length
+            if (section.length + 1 > remaining) {
+                truncatedChunkSection(chunk, remaining)?.let(sb::append)
                 break
             }
             sb.append(section).append("\n")
         }
         return sb.toString().trimEnd()
+    }
+
+    /** Keeps source lines whole and makes the displayed range match the included code. */
+    private fun truncatedChunkSection(chunk: CodeChunk, maxChars: Int): String? {
+        if (maxChars <= 0) return null
+        val lines = chunk.content.trimEnd().lines()
+        if (lines.isEmpty()) return null
+
+        for (lineCount in lines.size downTo 1) {
+            val omittedCount = lines.size - lineCount
+            val excerptContent = buildString {
+                append(lines.take(lineCount).joinToString("\n"))
+                if (omittedCount > 0) {
+                    append("\n// ... [$omittedCount more source lines omitted]")
+                }
+            }
+            val excerpt = chunk.copy(
+                endLine = (chunk.startLine + lineCount - 1).coerceAtMost(chunk.endLine),
+                content = excerptContent
+            ).toPromptSection()
+            if (excerpt.length <= maxChars) return excerpt
+        }
+        return null
     }
 
     fun clearCache() {

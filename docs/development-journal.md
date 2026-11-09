@@ -7,3 +7,11 @@
 - **Implementation:** Added capacity tiers above 4K in `ExtendedContextBudget` and tests for 8K scaling and 16K caps.
 - **Validation:** `testDebugUnitTest --tests com.birkneo.Renai.ai.ExtendedContextBudgetTest` passed; full `testDebugUnitTest` passed, including debug Kotlin compilation.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Trustworthy truncated workspace excerpts
+
+- **Finding:** When the formatted workspace context exceeded its character cap, the formatter cut the serialized section at an arbitrary character. This could split a source line and retain a header that claimed the original full line range.
+- **Decision:** Preserve whole code lines and update the displayed end line to match the excerpt. Include an explicit omitted-line marker and never exceed the requested character cap.
+- **Implementation:** Added a line-aware excerpt formatter and a regression test covering line boundaries, line-range metadata, and the output cap.
+- **Validation:** Targeted `WorkspaceRagPipelineTest` passed; `testDebugUnitTest assembleDebug` passed for the full unit suite and debug APK. Gradle emitted an Android SDK package-location warning for the local `android-37` directory, but it did not block the build.
+- **Experiments / unsuccessful attempts:** None.
