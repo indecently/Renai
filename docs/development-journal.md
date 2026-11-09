@@ -328,6 +328,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed. Added action-mode coverage for the sending state and Stop precedence. No device was connected for rapid-tap or interaction testing.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Isolate workspace agent runs
+
+- **Finding:** Starting a new workspace task cancels the previous coroutine, but its completion handler could still clear the new task's generating state. Late token, proposal, or telemetry callbacks could also publish after the user switched projects.
+- **Decision:** Give every workspace run a monotonically increasing generation and serialize agent publications with project selection. Only the active generation for the selected project may update the UI or stage changes.
+- **Implementation:** Agent output, review proposals, deletion proposals, and inference metrics now pass a generation/project guard under a shared publication lock. Cancelling or switching projects invalidates old runs. A stale run's `finally` block no longer clears a newer run's busy state.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. The existing suite covers parser, context-budget, and proposal-persistence behavior; there is no direct Android ViewModel scheduling test. No device was connected for rapid-switch interaction testing.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound and constrain optional web fetching
 
 - **Finding:** Model-requested page fetches accepted redirect destinations without revalidation, used unbounded response reads, and did not consistently close OkHttp responses. A redirect could reach a private device or LAN address, and oversized pages could consume unnecessary memory.

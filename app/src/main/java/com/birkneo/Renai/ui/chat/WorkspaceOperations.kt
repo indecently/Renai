@@ -62,6 +62,8 @@ internal var activeAgentJob: Job? = null
 internal var activeProjectLoadJob: Job? = null
 private val pendingAgentProposalSaveJobs = ConcurrentHashMap<String, Job>()
 internal val projectLoadGeneration = AtomicLong(0L)
+private val workspaceAgentRunGeneration = AtomicLong(0L)
+private val workspaceAgentPublicationLock = Any()
 internal var agentOrchestratorInstance: AgentLoopOrchestrator? = null
 private val orchestratorLock = Any()
 
@@ -180,14 +182,17 @@ fun ChatViewModel.initWorkspaceIfNeeded() {
  */
 fun ChatViewModel.selectWorkspaceProject(project: WorkspaceProject) {
     stopWorkspaceAgent()
-    activeProjectLoadJob?.cancel()
-    val generation = projectLoadGeneration.incrementAndGet()
-    _activeProject.value = project
-    _workspacePendingAgentDiffs.value = emptyMap()
-    _workspacePendingNewFileIds.value = emptySet()
-    _workspaceAgentPrompt.value = ""
-    _workspaceAgentOutputText.value = ""
-    agentOrchestrator.executionTrace.reset()
+    val generation = synchronized(workspaceAgentPublicationLock) {
+        activeProjectLoadJob?.cancel()
+        val loadGeneration = projectLoadGeneration.incrementAndGet()
+        _activeProject.value = project
+        _workspacePendingAgentDiffs.value = emptyMap()
+        _workspacePendingNewFileIds.value = emptySet()
+        _workspaceAgentPrompt.value = ""
+        _workspaceAgentOutputText.value = ""
+        agentOrchestrator.executionTrace.reset()
+        loadGeneration
+    }
 
     activeProjectLoadJob = viewModelScope.launch(Dispatchers.IO) {
         val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
@@ -394,11 +399,17 @@ fun ChatViewModel.runWorkspaceAgentPrompt(userPrompt: String) {
     val activeFile = allFiles.find { it.id == _activeWorkspaceFileId.value } ?: allFiles.firstOrNull()
 
     stopWorkspaceAgent()
-    _workspaceAgentPrompt.value = userPrompt
-    _workspaceAgentOutputText.value = ""
-    _isWorkspaceAgentGenerating.value = true
+    val runGeneration = synchronized(workspaceAgentPublicationLock) {
+        val generation = workspaceAgentRunGeneration.incrementAndGet()
+        _workspaceAgentPrompt.value = userPrompt
+        _workspaceAgentOutputText.value = ""
+        _isWorkspaceAgentGenerating.value = true
+        generation
+    }
 
     val orchestrator = agentOrchestrator
+    fun isCurrentRun(): Boolean =
+        workspaceAgentRunGeneration.get() == runGeneration && _activeProject.value?.id == project.id
 
     activeAgentJob = viewModelScope.launch(Dispatchers.Default) {
         try {
@@ -408,26 +419,43 @@ fun ChatViewModel.runWorkspaceAgentPrompt(userPrompt: String) {
                 allFiles = allFiles,
                 userTask = userPrompt,
                 onOutputToken = { token ->
-                    _workspaceAgentOutputText.value += token
+                    synchronized(workspaceAgentPublicationLock) {
+                        if (isCurrentRun()) _workspaceAgentOutputText.value += token
+                    }
                 },
                 onPendingDiff = { fileName, code ->
-                    stageAgentFileProposal(fileName, code)
+                    synchronized(workspaceAgentPublicationLock) {
+                        if (isCurrentRun()) stageAgentFileProposal(fileName, code)
+                    }
                 },
                 onCreateFile = { fileName, code ->
-                    stageAgentFileProposal(fileName, code)
+                    synchronized(workspaceAgentPublicationLock) {
+                        if (isCurrentRun()) stageAgentFileProposal(fileName, code)
+                    }
                 },
                 onDeleteFile = { path ->
-                    stageAgentDeleteProposal(path)
+                    synchronized(workspaceAgentPublicationLock) {
+                        if (isCurrentRun()) stageAgentDeleteProposal(path)
+                    }
                 },
                 filesProvider = { _activeProjectFiles.value },
                 workspaceRagPipeline = GemmaContainer.getWorkspaceRagPipeline(getApplication()),
                 onMetrics = { ttft, speed ->
-                    _ttftMs.value = ttft
-                    _generationSpeed.value = speed
+                    synchronized(workspaceAgentPublicationLock) {
+                        if (isCurrentRun()) {
+                            _ttftMs.value = ttft
+                            _generationSpeed.value = speed
+                        }
+                    }
                 }
             )
         } finally {
-            _isWorkspaceAgentGenerating.value = false
+            synchronized(workspaceAgentPublicationLock) {
+                if (workspaceAgentRunGeneration.get() == runGeneration) {
+                    activeAgentJob = null
+                    _isWorkspaceAgentGenerating.value = false
+                }
+            }
         }
     }
 }
@@ -488,9 +516,12 @@ fun ChatViewModel.discardAgentDiff(fileId: String, removeDraftIfNew: Boolean = t
 }
 
 fun ChatViewModel.stopWorkspaceAgent() {
-    activeAgentJob?.cancel()
-    activeAgentJob = null
-    _isWorkspaceAgentGenerating.value = false
+    synchronized(workspaceAgentPublicationLock) {
+        workspaceAgentRunGeneration.incrementAndGet()
+        activeAgentJob?.cancel()
+        activeAgentJob = null
+        _isWorkspaceAgentGenerating.value = false
+    }
 }
 
 fun ChatViewModel.closeWorkspace() {

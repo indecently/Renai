@@ -57,7 +57,7 @@ On a cold session, `ConversationHistoryWindow` seeds the newest contiguous trans
 
 ## Workspace and web tools
 
-The workspace is an app-contained project editor backed by JSON metadata and Room retrieval indexes. `AgentLoopOrchestrator` runs a bounded ReAct loop; `WorkspaceToolExecutor` reads/searches project files and proposes mutations. All agent mutations (edits, creations, and deletions) are staged for review before persistence. Project switching cancels pending loads and guards against stale results via generational tracking.
+The workspace is an app-contained project editor backed by JSON metadata and Room retrieval indexes. `AgentLoopOrchestrator` runs a bounded ReAct loop; `WorkspaceToolExecutor` reads/searches project files and proposes mutations. All agent mutations (edits, creations, and deletions) are staged for review before persistence. Project switching cancels pending loads and invalidates the active agent run; synchronized generation checks prevent late output, proposals, and metrics from an older run from appearing in the selected project or clearing a newer run's busy state.
 
 `WorkspaceStorageManager` writes workspace JSON atomically via temporary files and fsync replacement, surfacing errors, while load failures safely return an empty list.
 
