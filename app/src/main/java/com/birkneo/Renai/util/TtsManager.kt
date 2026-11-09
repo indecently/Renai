@@ -63,8 +63,7 @@ class TtsManager(
     private var streamingClauseChannel: Channel<String>? = null
     @Volatile
     private var activeAudioTrack: AudioTrack? = null
-    @Volatile
-    private var onStreamingCompleteCallback: (() -> Unit)? = null
+    private val streamingCompletion = OneShotCompletion()
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
@@ -108,32 +107,21 @@ class TtsManager(
 
                     override fun onDone(utteranceId: String?) {
                         if (utteranceId?.endsWith("_last") == true) {
-                            stopSystemTtsAmplitudeSimulation()
-                            _isSpeaking.value = false
-                            _speechAmplitude.value = 0f
-                            val cb = onStreamingCompleteCallback
-                            onStreamingCompleteCallback = null
-                            cb?.invoke()
+                            finishSystemTtsPlayback()
                         }
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        stopSystemTtsAmplitudeSimulation()
-                        _isSpeaking.value = false
-                        _speechAmplitude.value = 0f
+                        finishSystemTtsPlayback(stopQueuedSpeech = true)
                     }
 
                     override fun onError(utteranceId: String?, errorCode: Int) {
-                        stopSystemTtsAmplitudeSimulation()
-                        _isSpeaking.value = false
-                        _speechAmplitude.value = 0f
+                        finishSystemTtsPlayback(stopQueuedSpeech = true)
                     }
 
                     override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                        stopSystemTtsAmplitudeSimulation()
-                        _isSpeaking.value = false
-                        _speechAmplitude.value = 0f
+                        finishSystemTtsPlayback()
                     }
                 })
             }
@@ -158,6 +146,17 @@ class TtsManager(
     private fun stopSystemTtsAmplitudeSimulation() {
         systemAmplitudeSimJob?.cancel()
         systemAmplitudeSimJob = null
+    }
+
+    private fun finishSystemTtsPlayback(stopQueuedSpeech: Boolean = false) {
+        stopSystemTtsAmplitudeSimulation()
+        _isSpeaking.value = false
+        _speechAmplitude.value = 0f
+        val callback = streamingCompletion.take()
+        if (callback != null) {
+            if (stopQueuedSpeech) systemTts?.stop()
+            callback.invoke()
+        }
     }
 
     /**
@@ -401,7 +400,7 @@ class TtsManager(
      */
     fun startStreamingTurn(onComplete: () -> Unit = {}) {
         stop()
-        onStreamingCompleteCallback = onComplete
+        streamingCompletion.set(onComplete)
         val clauseChannel = Channel<String>(capacity = Channel.UNLIMITED)
         streamingClauseChannel = clauseChannel
 
@@ -495,9 +494,7 @@ class TtsManager(
                     _speechAmplitude.value = 0f
                     _isSpeaking.value = false
                     releaseAudioTrack(track)
-                    val cb = onStreamingCompleteCallback
-                    onStreamingCompleteCallback = null
-                    cb?.invoke()
+                    streamingCompletion.take()?.invoke()
                 }
             } else {
                 // System TTS Clause Streaming Fallback
@@ -527,9 +524,7 @@ class TtsManager(
                     }
                 } else {
                     _isSpeaking.value = false
-                    val cb = onStreamingCompleteCallback
-                    onStreamingCompleteCallback = null
-                    cb?.invoke()
+                    streamingCompletion.take()?.invoke()
                 }
             }
         }
@@ -573,7 +568,7 @@ class TtsManager(
     fun stop() {
         streamingClauseChannel?.close()
         streamingClauseChannel = null
-        onStreamingCompleteCallback = null
+        streamingCompletion.clear()
         stopSystemTtsAmplitudeSimulation()
         activeSpeechJob?.cancel()
         activeSpeechJob = null

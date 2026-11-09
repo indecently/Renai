@@ -575,3 +575,11 @@
 - **Implementation:** Added per-repository transient download errors to model UI state. Failed or unverified downloads and user cancellations now display distinct explanations; starting a retry clears the prior message, and successful downloads clear the state.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached to exercise a real interrupted transfer or checksum failure.
 - **Experiments / unsuccessful attempts:** The first build exposed the typed Flow `combine` overload limit after adding a sixth source; grouped progress and error maps into one flow, then reran validation.
+
+## 2026-11-09 — Recover voice calls when speech playback stops
+
+- **Finding:** Conversational voice mode restarted microphone listening when TTS completed normally, but Android TTS error and stop callbacks only reset playback flags. The voice call could remain waiting indefinitely.
+- **Decision:** Treat normal completion, playback errors, and unexpected stops as end-of-turn events, and consume the callback once so overlapping platform callbacks cannot restart listening multiple times.
+- **Implementation:** Added a synchronized one-shot completion holder shared by the neural and Android TTS paths. Android playback errors stop queued speech before completing the voice turn; explicit user stop clears the callback to avoid rearming the microphone.
+- **Validation:** Added JVM tests for one-shot consumption, explicit clearing, and replacement by a new turn. `testDebugUnitTest assembleDebug` passed. No Android device was attached to exercise platform TTS error callbacks.
+- **Experiments / unsuccessful attempts:** None.
