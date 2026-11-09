@@ -218,7 +218,7 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                 if (!transcript.isNullOrBlank()) {
                     turnText = transcript
                     modelAudioUri = null
-                    currentMsgId?.let { repository.updateMessageText(it, transcript) }
+                    currentMsgId?.let { repository.updateMessageText(sessionId, it, transcript) }
                     if (repository.getSessionById(sessionId)?.title == "Media Message") {
                         val title = transcript.take(30) + if (transcript.length > 30) "..." else ""
                         repository.updateSessionTitle(sessionId, title)

@@ -175,14 +175,22 @@ class ChatRepository(private val chatDao: ChatDao) {
     }
 
     suspend fun deleteMessageById(sessionId: String, messageId: String) {
-        clearConversationDigest(sessionId)
         val session = chatDao.getSessionById(sessionId)
         if (session?.isIncognito == true) {
+            val messages = _volatileMessages.value[sessionId].orEmpty()
+            val target = messages.firstOrNull { it.id == messageId } ?: return
+            if (ConversationContextCompactor.isIncludedInDigest(target, getConversationDigest(sessionId))) {
+                clearConversationDigest(sessionId)
+            }
             _volatileMessages.update { current ->
                 val list = current[sessionId] ?: emptyList()
                 current + (sessionId to list.filter { it.id != messageId })
             }
         } else {
+            val target = chatDao.getMessageById(messageId)?.takeIf { it.sessionId == sessionId }?.toDomain() ?: return
+            if (ConversationContextCompactor.isIncludedInDigest(target, getConversationDigest(sessionId))) {
+                clearConversationDigest(sessionId)
+            }
             chatDao.deleteMessageById(messageId)
         }
     }
@@ -387,9 +395,27 @@ class ChatRepository(private val chatDao: ChatDao) {
         chatDao.deleteMessagesAfter(sessionId, timestamp)
     }
 
-    suspend fun updateMessageText(messageId: String, text: String) {
-        chatDao.getMessageById(messageId)?.let { clearConversationDigest(it.sessionId) }
-        chatDao.updateMessageText(messageId, text)
+    suspend fun updateMessageText(sessionId: String, messageId: String, text: String) {
+        val session = chatDao.getSessionById(sessionId)
+        if (session?.isIncognito == true) {
+            val messages = _volatileMessages.value[sessionId].orEmpty()
+            val target = messages.firstOrNull { it.id == messageId } ?: return
+            if (ConversationContextCompactor.isIncludedInDigest(target, getConversationDigest(sessionId))) {
+                clearConversationDigest(sessionId)
+            }
+            _volatileMessages.update { current ->
+                val list = current[sessionId] ?: emptyList()
+                current + (sessionId to list.map { message ->
+                    if (message.id == messageId) message.copy(text = text) else message
+                })
+            }
+        } else {
+            val target = chatDao.getMessageById(messageId)?.takeIf { it.sessionId == sessionId } ?: return
+            if (ConversationContextCompactor.isIncludedInDigest(target.toDomain(), getConversationDigest(sessionId))) {
+                clearConversationDigest(sessionId)
+            }
+            chatDao.updateMessageText(messageId, text)
+        }
     }
 
     private fun ChatMessageEntity.toDomain() = ChatMessage(

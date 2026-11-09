@@ -65,6 +65,13 @@ object ConversationContextCompactor {
 
     fun canCompact(messages: List<ChatMessage>): Boolean = messages.size >= MIN_MESSAGES_TO_COMPACT
 
+    /** Whether an edit or deletion changes transcript content already represented by this digest. */
+    fun isIncludedInDigest(message: ChatMessage, digest: ConversationContextDigest): Boolean {
+        if (digest.text.isBlank()) return false
+        return message.timestamp < digest.throughTimestamp ||
+            (message.timestamp == digest.throughTimestamp && message.id <= digest.throughMessageId)
+    }
+
     private fun messageTextExcerpt(text: String): String {
         val normalized = text.trim()
         if (normalized.length <= MAX_MESSAGE_CHARS) return normalized

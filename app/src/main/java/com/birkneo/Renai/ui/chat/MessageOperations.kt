@@ -63,9 +63,10 @@ fun ChatViewModel.deleteMessageById(messageId: String) {
 
 fun ChatViewModel.editMessage(messageId: String, newText: String) {
     if (isGenerating.value) return
+    val sessionId = currentSessionId ?: return
     viewModelScope.launch {
         try {
-            repository.updateMessageText(messageId, newText)
+            repository.updateMessageText(sessionId, messageId, newText)
             inferenceSessionId = null
         } catch (e: Exception) {
             e.printStackTrace()

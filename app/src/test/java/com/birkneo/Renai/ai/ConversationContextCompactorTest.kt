@@ -53,6 +53,32 @@ class ConversationContextCompactorTest {
     }
 
     @Test
+    fun digestCoverageUsesTheSameTimestampAndIdOrderingAsCompaction() {
+        val digest = ConversationContextDigest(
+            text = "Earlier summary",
+            throughTimestamp = 10L,
+            throughMessageId = "m10"
+        )
+
+        assertTrue(ConversationContextCompactor.isIncludedInDigest(
+            ChatMessage(id = "m09", role = MessageRole.USER, text = "older", timestamp = 10L),
+            digest
+        ))
+        assertTrue(ConversationContextCompactor.isIncludedInDigest(
+            ChatMessage(id = "m10", role = MessageRole.ASSISTANT, text = "same boundary", timestamp = 10L),
+            digest
+        ))
+        assertFalse(ConversationContextCompactor.isIncludedInDigest(
+            ChatMessage(id = "m11", role = MessageRole.USER, text = "newer", timestamp = 10L),
+            digest
+        ))
+        assertFalse(ConversationContextCompactor.isIncludedInDigest(
+            ChatMessage(id = "m09", role = MessageRole.USER, text = "empty digest", timestamp = 9L),
+            ConversationContextDigest()
+        ))
+    }
+
+    @Test
     fun promptCarriesPriorDigestAndNewTranscript() {
         val prior = "Renai project uses a local model."
         val turns = listOf(
