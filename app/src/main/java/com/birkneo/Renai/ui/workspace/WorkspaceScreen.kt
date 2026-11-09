@@ -1,5 +1,8 @@
 package com.birkneo.Renai.ui.workspace
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -13,12 +16,17 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.birkneo.Renai.data.workspace.WorkspaceProjectArchiveCodec
 import com.birkneo.Renai.ui.chat.*
 import com.birkneo.Renai.ui.workspace.components.*
 import com.birkneo.Renai.ui.workspace.models.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun WorkspaceScreen(
@@ -26,6 +34,51 @@ fun WorkspaceScreen(
     onBack: () -> Unit
 ) {
     val view = LocalView.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val exportProjectLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val archiveBytes = withContext(Dispatchers.Default) {
+                        viewModel.exportActiveWorkspaceProjectArchive()
+                            ?: error("There is no active workspace project to export.")
+                    }
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(uri, "w")
+                            ?: error("Could not open the selected export location.")
+                        output.use { it.write(archiveBytes) }
+                    }
+                }.onSuccess {
+                    Toast.makeText(context, "Workspace project exported", Toast.LENGTH_SHORT).show()
+                }.onFailure { error ->
+                    viewModel.reportWorkspacePersistenceError(error.message ?: "Could not export this workspace project.")
+                }
+            }
+        }
+    }
+
+    val importProjectLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: error("Could not open the selected workspace archive.")
+                        input.use(WorkspaceProjectArchiveCodec::decode)
+                    }
+                }.onSuccess(viewModel::importWorkspaceProjectArchive)
+                    .onFailure { error ->
+                        viewModel.reportWorkspacePersistenceError(error.message ?: "Could not import this workspace project.")
+                    }
+            }
+        }
+    }
 
     // Initialize Workspace state and disk persistence
     LaunchedEffect(Unit) {
@@ -213,6 +266,14 @@ fun WorkspaceScreen(
                         onSelectProject = { viewModel.selectWorkspaceProject(it) },
                         onCreateProjectClick = { showCreateProjectDialog = true },
                         onDeleteProjectClick = { viewModel.deleteWorkspaceProject(it.id) },
+                        onImportProjectClick = { importProjectLauncher.launch(arrayOf("application/json")) },
+                        onExportProjectClick = {
+                            val safeName = currentProj.name
+                                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                                .take(80)
+                                .ifBlank { "workspace" }
+                            exportProjectLauncher.launch("$safeName.renai-workspace.json")
+                        },
                         activePane = activePane,
                         onSelectPane = { selectedPane ->
                             if (selectedPane != activePane) {

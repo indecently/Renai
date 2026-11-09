@@ -5,6 +5,7 @@ import android.util.Log
 import com.birkneo.Renai.ui.workspace.models.ProjectTemplate
 import com.birkneo.Renai.ui.workspace.models.WorkspaceFile
 import com.birkneo.Renai.ui.workspace.models.WorkspaceProject
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -351,41 +352,109 @@ class WorkspaceStorageManager(
         proposals: List<WorkspaceAgentProposal>
     ): Result<Unit> = withContext(Dispatchers.IO) {
         storageMutex.withLock {
-            try {
-                val projectDirectory = projectDirectory(projectId)
-                if (!projectDirectory.exists() && !projectDirectory.mkdirs()) {
-                    return@withLock Result.failure(java.io.IOException("Failed to create project directory."))
-                }
-                val array = buildJsonArray {
-                    proposals.forEach { proposal ->
-                        add(buildJsonObject {
-                            put("path", proposal.path)
-                            put("content", proposal.content)
-                            put("isDelete", proposal.isDelete)
-                            put("isNewFile", proposal.isNewFile)
-                            proposal.baseContentHash?.let { put("baseContentHash", it) }
-                        })
-                    }
-                }
-                val json = prettyJson.encodeToString(kotlinx.serialization.json.JsonArray.serializer(), array)
-                writeTextAtomically(File(projectDirectory, "agent-proposals.json"), json).fold(
-                    onSuccess = {
-                        lastPersistenceError = null
-                        Result.success(Unit)
-                    },
-                    onFailure = { error ->
-                        val message = "Failed to save pending agent proposals for project '$projectId': ${error.message ?: error.javaClass.simpleName}"
-                        lastPersistenceError = message
-                        try { Log.e(TAG, message, error) } catch (_: Throwable) {}
-                        Result.failure(error)
-                    }
-                )
-            } catch (error: Exception) {
-                val message = "Failed to serialize pending agent proposals for project '$projectId': ${error.message ?: error.javaClass.simpleName}"
-                lastPersistenceError = message
-                try { Log.e(TAG, message, error) } catch (_: Throwable) {}
-                Result.failure(error)
+            saveAgentProposalsUnlocked(projectId, proposals)
+        }
+    }
+
+    private fun saveAgentProposalsUnlocked(
+        projectId: String,
+        proposals: List<WorkspaceAgentProposal>
+    ): Result<Unit> {
+        return try {
+            val directory = projectDirectory(projectId)
+            if (!directory.exists() && !directory.mkdirs()) {
+                return Result.failure(java.io.IOException("Failed to create project directory."))
             }
+            val array = buildJsonArray {
+                proposals.forEach { proposal ->
+                    add(buildJsonObject {
+                        put("path", proposal.path)
+                        put("content", proposal.content)
+                        put("isDelete", proposal.isDelete)
+                        put("isNewFile", proposal.isNewFile)
+                        proposal.baseContentHash?.let { put("baseContentHash", it) }
+                    })
+                }
+            }
+            val json = prettyJson.encodeToString(kotlinx.serialization.json.JsonArray.serializer(), array)
+            writeTextAtomically(File(directory, "agent-proposals.json"), json).fold(
+                onSuccess = {
+                    lastPersistenceError = null
+                    Result.success(Unit)
+                },
+                onFailure = { error ->
+                    val message = "Failed to save pending agent proposals for project '$projectId': ${error.message ?: error.javaClass.simpleName}"
+                    lastPersistenceError = message
+                    try { Log.e(TAG, message, error) } catch (_: Throwable) {}
+                    Result.failure(error)
+                }
+            )
+        } catch (error: Exception) {
+            val message = "Failed to serialize pending agent proposals for project '$projectId': ${error.message ?: error.javaClass.simpleName}"
+            lastPersistenceError = message
+            try { Log.e(TAG, message, error) } catch (_: Throwable) {}
+            Result.failure(error)
+        }
+    }
+
+    /** Imports files, staged proposals, and the project index under one storage lock. */
+    suspend fun importProject(
+        archive: WorkspaceProjectArchive,
+        existingProjects: List<WorkspaceProject>
+    ): Result<WorkspaceProject> = withContext(Dispatchers.IO) {
+        storageMutex.withLock {
+            var createdDirectory: File? = null
+            val result = runCatching {
+                WorkspaceProjectArchiveCodec.validate(archive)
+                val existingIds = existingProjects.mapTo(HashSet()) { it.id }
+                var project = WorkspaceProject(
+                    name = archive.name,
+                    description = archive.description,
+                    template = archive.template
+                )
+                while (project.id in existingIds || projectDirectory(project.id).exists()) {
+                    project = project.copy(id = UUID.randomUUID().toString())
+                }
+                val directory = projectDirectory(project.id)
+                check(!directory.exists()) { "A workspace project with the generated ID already exists." }
+                createdDirectory = directory
+
+                val importedFiles = archive.files.map { file ->
+                    WorkspaceFile(
+                        projectId = project.id,
+                        path = file.path,
+                        content = file.content,
+                        language = file.language
+                    )
+                }
+                val filesResult = saveFilesForProjectUnlocked(project.id, importedFiles)
+                check(filesResult.isSuccess) {
+                    filesResult.exceptionOrNull()?.message ?: "Failed to save imported workspace files."
+                }
+                val proposalResult = saveAgentProposalsUnlocked(project.id, archive.proposals)
+                check(proposalResult.isSuccess) {
+                    proposalResult.exceptionOrNull()?.message ?: "Failed to save imported review proposals."
+                }
+                val projectResult = saveProjectsUnlocked(existingProjects + project)
+                check(projectResult.isSuccess) {
+                    projectResult.exceptionOrNull()?.message ?: "Failed to add imported project to the workspace list."
+                }
+                project
+            }
+            result.fold(
+                onSuccess = {
+                    lastPersistenceError = null
+                    Result.success(it)
+                },
+                onFailure = { error ->
+                    val cleanupSucceeded = createdDirectory?.let { directory ->
+                        !directory.exists() || directory.deleteRecursively()
+                    } ?: true
+                    val message = error.message ?: "Failed to import the workspace project."
+                    lastPersistenceError = if (cleanupSucceeded) message else "$message Imported files could not be fully cleaned up."
+                    Result.failure(IllegalStateException(lastPersistenceError, error))
+                }
+            )
         }
     }
 

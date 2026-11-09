@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Import and export Workspace projects
+
+- **Finding:** Workspace projects and staged agent review proposals were stored locally with no portable backup path, so users could not move a project between RenAI installs without copying internal app data.
+- **Decision:** Add a versioned JSON archive that uses Android's document picker for import/export and preserves both accepted files and unaccepted review proposals.
+- **Implementation:** Added a 32 MB bounded archive codec with UTF-8 parsing, project/file limits, relative-path validation, duplicate-path rejection, and a stable format/version marker. Imported projects and files receive new IDs. Storage writes project files and pending proposals under one mutex and only adds the project to the index after both are saved; failed imports clean up the new directory. Added Import Project and Export Current Project actions to the existing project menu without changing the Workspace navigation layout.
+- **Validation:** Added codec round-trip, traversal/duplicate-path, proposal-preservation, and storage import/re-key tests. `testDebugUnitTest assembleDebug` passed. No connected device was available for Android document-picker interaction checks.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound voice-note recording and recover microphone read errors
 
 - **Finding:** Audio recording had no duration or byte cap. Negative `AudioRecord.read` results were ignored, which could spin in a tight loop while the UI continued to show an active recording.

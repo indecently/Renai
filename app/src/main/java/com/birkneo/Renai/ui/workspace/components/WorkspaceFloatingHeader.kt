@@ -2,7 +2,9 @@ package com.birkneo.Renai.ui.workspace.components
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,6 +40,8 @@ fun WorkspaceFloatingHeader(
     onSelectProject: (WorkspaceProject) -> Unit,
     onCreateProjectClick: () -> Unit,
     onDeleteProjectClick: (WorkspaceProject) -> Unit = {},
+    onImportProjectClick: () -> Unit = {},
+    onExportProjectClick: () -> Unit = {},
     activePane: WorkspacePane,
     onSelectPane: (WorkspacePane) -> Unit,
     fileCount: Int,
@@ -161,7 +165,8 @@ fun WorkspaceFloatingHeader(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(10.dp),
+                                        .padding(10.dp)
+                                        .verticalScroll(rememberScrollState()),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
@@ -237,6 +242,26 @@ fun WorkspaceFloatingHeader(
                                             }
                                         }
                                     }
+
+                                    WorkspaceProjectMenuAction(
+                                        label = "Import Project",
+                                        icon = AppIcons.Download,
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                            showProjectMenu = false
+                                            onImportProjectClick()
+                                        }
+                                    )
+
+                                    WorkspaceProjectMenuAction(
+                                        label = "Export Current Project",
+                                        icon = AppIcons.Upload,
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                            showProjectMenu = false
+                                            onExportProjectClick()
+                                        }
+                                    )
 
                                     Surface(
                                         onClick = {
@@ -400,6 +425,39 @@ fun WorkspaceFloatingHeader(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceProjectMenuAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.secondary
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

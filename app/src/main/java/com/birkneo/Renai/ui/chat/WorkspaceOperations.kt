@@ -3,6 +3,8 @@ package com.birkneo.Renai.ui.chat
 import androidx.lifecycle.viewModelScope
 import com.birkneo.Renai.ai.agent.AgentLoopOrchestrator
 import com.birkneo.Renai.data.workspace.WorkspaceAgentProposal
+import com.birkneo.Renai.data.workspace.WorkspaceProjectArchive
+import com.birkneo.Renai.data.workspace.WorkspaceProjectArchiveCodec
 import com.birkneo.Renai.di.GemmaContainer
 import com.birkneo.Renai.ui.workspace.models.AgentStep
 import com.birkneo.Renai.ui.workspace.models.ProjectTemplate
@@ -100,6 +102,10 @@ fun ChatViewModel.clearWorkspacePersistenceError() {
     _workspacePersistenceError.value = null
 }
 
+fun ChatViewModel.reportWorkspacePersistenceError(message: String) {
+    _workspacePersistenceError.value = message
+}
+
 private fun inferWorkspaceLanguage(fileName: String): String {
     val ext = fileName.substringAfterLast('.', "txt").lowercase()
     return when (ext) {
@@ -138,6 +144,40 @@ private fun workspaceAgentProposalSnapshot(
             isNewFile = fileId in pendingNewFileIds,
             baseContentHash = pendingBaseHashes[fileId] ?: workspaceContentHash(file.content)
         )
+    }
+}
+
+/** Captures the active project and its review queue as a portable archive. */
+fun ChatViewModel.exportActiveWorkspaceProjectArchive(): ByteArray? {
+    val project = _activeProject.value ?: return null
+    val files = persistedOnlyFiles(_activeProjectFiles.value)
+    val proposals = workspaceAgentProposalSnapshot(
+        _activeProjectFiles.value,
+        _workspacePendingAgentDiffs.value,
+        _workspacePendingNewFileIds.value,
+        _workspacePendingAgentBaseHashes.value
+    )
+    return WorkspaceProjectArchiveCodec.encode(project, files, proposals)
+}
+
+/** Imports a project as a new workspace entry and opens it after every part is persisted. */
+fun ChatViewModel.importWorkspaceProjectArchive(archive: WorkspaceProjectArchive) {
+    viewModelScope.launch(Dispatchers.IO) {
+        workspaceProjectOperationsMutex.withLock {
+            val currentProjects = _workspaceProjects.value
+            val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
+            val result = storage.importProject(archive, currentProjects)
+            result.fold(
+                onSuccess = { project ->
+                    _workspaceProjects.value = currentProjects + project
+                    _workspacePersistenceError.value = null
+                    selectWorkspaceProject(project)
+                },
+                onFailure = { error ->
+                    _workspacePersistenceError.value = error.message ?: "Failed to import workspace project."
+                }
+            )
+        }
     }
 }
 
