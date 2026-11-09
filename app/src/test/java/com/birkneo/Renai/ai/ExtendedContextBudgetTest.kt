@@ -27,7 +27,7 @@ class ExtendedContextBudgetTest {
     @Test
     fun continuesScalingRetrievalForEnginesAboveFourThousandTokens() {
         assertEquals(
-            ExtendedContextBudget(12, 6, 8, 4_248, 3_024, 488, 71),
+            ExtendedContextBudget(12, 6, 8, 4_248, 3_024, 488, 71, 2_624),
             ExtendedContextBudget.forTokenCapacity(8_192)
         )
     }
@@ -35,8 +35,9 @@ class ExtendedContextBudgetTest {
     @Test
     fun capsLargeContextRetrievalAllowances() {
         assertEquals(
-            ExtendedContextBudget(20, 10, 12, 8_000, 5_000, 744, 103),
+            ExtendedContextBudget(20, 10, 12, 8_000, 5_000, 744, 103, 4_672),
             ExtendedContextBudget.forTokenCapacity(16_384)
         )
+        assertEquals(6_000, ExtendedContextBudget.forTokenCapacity(Int.MAX_VALUE).assistantScreenContextMaxChars)
     }
 }

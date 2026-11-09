@@ -8,7 +8,8 @@ data class ExtendedContextBudget(
     val workspaceMaxChars: Int,
     val voiceWorkspaceMaxChars: Int,
     val episodicMaxSnippetChars: Int = 360,
-    val workspaceParentSpanLines: Int = 55
+    val workspaceParentSpanLines: Int = 55,
+    val assistantScreenContextMaxChars: Int = 1_600
 ) {
     companion object {
         /**
@@ -28,7 +29,8 @@ data class ExtendedContextBudget(
                     workspaceMaxChars = (2_200 + extraCapacity / 2).coerceAtMost(8_000),
                     voiceWorkspaceMaxChars = (2_000 + extraCapacity / 4).coerceAtMost(5_000),
                     episodicMaxSnippetChars = (360 + extraCapacity / 32).coerceAtMost(1_024),
-                    workspaceParentSpanLines = (55 + extraCapacity / 256).coerceAtMost(180)
+                    workspaceParentSpanLines = (55 + extraCapacity / 256).coerceAtMost(180),
+                    assistantScreenContextMaxChars = (1_600 + extraCapacity / 4).coerceAtMost(6_000)
                 )
             }
             maxTokens >= 3_072 -> ExtendedContextBudget(

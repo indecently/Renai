@@ -248,7 +248,11 @@ class AssistantInferenceManager(
         content: AssistContent?
     ) {
         appScope.launch(Dispatchers.Default) {
-            val extracted = extractScreenContext(structure, content)
+            val extracted = extractScreenContext(
+                structure = structure,
+                content = content,
+                maxChars = MAX_SCREEN_CONTEXT_CAPTURE_CHARS
+            )
             if (extracted.summaryText.isNotBlank() || extracted.webUrl != null) {
                 _uiState.update {
                     it.copy(
@@ -593,7 +597,7 @@ class AssistantInferenceManager(
                         if (!stateSnapshot.screenWebUrl.isNullOrBlank()) {
                             append("URL: ").append(stateSnapshot.screenWebUrl).append("\n")
                         }
-                        append(stateSnapshot.screenContextSummary.take(1600))
+                        append(stateSnapshot.screenContextSummary.take(retrievalBudget.assistantScreenContextMaxChars))
                     }
                 } else ""
 
@@ -903,15 +907,15 @@ class AssistantInferenceManager(
     )
 
     companion object {
-        /**
-         * Traverses an Android `AssistStructure` view hierarchy and collects visible, meaningful
-         * text nodes (titles, headings, body text, input hints) within a strict token budget.
-         */
+        private const val MAX_SCREEN_CONTEXT_CAPTURE_CHARS = 6_000
+
+        /** Collects visible, meaningful text nodes within a bounded character allowance. */
         fun extractScreenContext(
             structure: AssistStructure?,
             content: AssistContent?,
-            maxChars: Int = 1800
+            maxChars: Int = MAX_SCREEN_CONTEXT_CAPTURE_CHARS
         ): ExtractedScreenContext {
+            val boundedMaxChars = maxChars.coerceIn(0, MAX_SCREEN_CONTEXT_CAPTURE_CHARS)
             val webUrl = content?.webUri?.toString()
             if (structure == null) {
                 return ExtractedScreenContext(
@@ -935,17 +939,17 @@ class AssistantInferenceManager(
                 }
                 val rootNode = windowNode.rootViewNode
                 if (rootNode != null) {
-                    traverseViewNode(rootNode, collectedLines, maxChars) { currentLen ->
+                    traverseViewNode(rootNode, collectedLines, boundedMaxChars) { currentLen ->
                         totalChars += currentLen
-                        totalChars < maxChars
+                        totalChars < boundedMaxChars
                     }
                 }
-                if (totalChars >= maxChars) break
+                if (totalChars >= boundedMaxChars) break
             }
 
             return ExtractedScreenContext(
                 packageName = pkgName,
-                summaryText = collectedLines.joinToString("\n").take(maxChars),
+                summaryText = collectedLines.joinToString("\n").take(boundedMaxChars),
                 webUrl = webUrl
             )
         }

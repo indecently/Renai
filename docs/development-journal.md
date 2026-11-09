@@ -103,3 +103,11 @@
 - **Implementation:** `PromptArchitect` now accepts workspace chunks and incrementally adds complete or clipped sections while checking the entire turn prompt. Chat and voice pass retrieved chunks alongside their existing formatted context; assistant screen context remains a text block.
 - **Validation:** Added a regression showing a matched source line is retained in a partial workspace excerpt while the full chunk exceeds the token budget. Full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Capacity-scaled Android assistant screen context
+
+- **Finding:** AssistStructure extraction stopped at 1,800 characters and prompt assembly clipped the summary again to 1,600, independent of the active model's context capacity.
+- **Decision:** Retain at most 6,000 characters at capture time so screen data captured before model readiness can still be used later. Scale the assistant's prompt allowance from 1,600 characters through 6,000 based on engine capacity; the unified turn token budget remains the final limit.
+- **Implementation:** Added `assistantScreenContextMaxChars` to the shared context budget, increased the extraction hard cap to 6,000, and apply the capacity-derived allowance when constructing the assistant's foreground-screen context block.
+- **Validation:** Added budget assertions at low, 8K, 16K, and capped capacities. Full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.
