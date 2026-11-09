@@ -415,3 +415,11 @@
 - **Implementation:** Added chronological-prefix copying with new IDs, a Room transaction for regular session-plus-message creation, volatile storage for incognito branches, and parent-chat restoration when returning from a branch. Attachments remain shared by reference and media lookup accounts for volatile branches.
 - **Validation:** Added tests for branch cut-off/order, missing target handling, incognito transcript persistence, and attachment references. `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** The first build found a missing `selectSession` import and a missing JUnit assertion import; both were corrected before the passing run.
+
+## 2026-11-09 — Make Image Studio a distinct home destination
+
+- **Finding:** Image generation already ran through the local Image Studio destination and the home FAB, but the menu label “Create Image” could read like an inline chat action.
+- **Decision:** Name the destination consistently in navigation and make the standalone screen useful before a user has a prompt in mind.
+- **Implementation:** Renamed the home FAB action to “Image Studio” and added horizontally browsable local prompt starters for landscapes, portraits, miniature rooms, and retro posters. Selecting a starter fills the studio prompt field; generation remains on-device and outside chat.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached for runtime visual verification.
+- **Experiments / unsuccessful attempts:** None.

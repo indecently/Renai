@@ -156,7 +156,7 @@ fun FabMenu(
                     exit = cascadeExit
                 ) {
                     ExtendedFabItem(
-                        label = "Create Image",
+                        label = "Image Studio",
                         icon = AppIcons.Image,
                         containerColor = menuColorScheme.tertiaryContainer,
                         contentColor = menuColorScheme.onTertiaryContainer,

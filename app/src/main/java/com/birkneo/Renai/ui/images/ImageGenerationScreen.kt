@@ -204,6 +204,34 @@ fun ImageGenerationScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("Describe your image", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Start with an idea",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(vertical = 2.dp)
+                        ) {
+                            items(
+                                listOf(
+                                    "Dreamlike landscape" to "A dreamlike landscape at golden hour, layered clouds, rich color, painterly detail",
+                                    "Editorial portrait" to "An expressive editorial portrait, soft window light, natural skin texture, refined composition",
+                                    "Miniature room" to "A cozy miniature reading room, isometric view, warm lamps, tiny books and plants",
+                                    "Retro travel poster" to "A vintage travel poster for a quiet coastal town, bold shapes, limited colors, aged paper"
+                                ),
+                                key = { it.first }
+                            ) { (label, starterPrompt) ->
+                                AssistChip(
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                        prompt = starterPrompt
+                                    },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
                         OutlinedTextField(
                             value = prompt,
                             onValueChange = { prompt = it.take(2_000) },
