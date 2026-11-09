@@ -97,6 +97,7 @@ class AudioRecorder(private val context: Context) {
     }
 
     fun stop() {
+        val job = recordingJob
         try {
             audioRecord?.stop()
         } catch (_: Throwable) {}
@@ -104,8 +105,24 @@ class AudioRecorder(private val context: Context) {
             audioRecord?.release()
         } catch (_: Throwable) {}
         audioRecord = null
-        recordingJob?.cancel()
+        job?.cancel()
         recordingJob = null
+        _amplitude.value = 0f
+    }
+
+    /** Stops capture and waits until the WAV header is finalized before callers read or copy it. */
+    suspend fun stopAndFinalize() {
+        val job = recordingJob
+        try {
+            audioRecord?.stop()
+        } catch (_: Throwable) {}
+        try {
+            audioRecord?.release()
+        } catch (_: Throwable) {}
+        audioRecord = null
+        job?.cancel()
+        job?.join()
+        if (recordingJob === job) recordingJob = null
         _amplitude.value = 0f
     }
 

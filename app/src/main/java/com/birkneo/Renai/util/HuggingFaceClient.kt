@@ -45,15 +45,17 @@ class HuggingFaceClient {
                     it.rfilename.endsWith(".tflite", ignoreCase = true)
             }
 
-            if (filter == HFModelFormatFilter.LITERT && litertSiblings.isNotEmpty()) {
-                return litertSiblings.first()
-            }
             if (filter == HFModelFormatFilter.GGUF && ggufSiblings.isNotEmpty()) {
                 return pickPreferredGgufSibling(ggufSiblings)
             }
 
             return if (litertSiblings.isNotEmpty()) {
-                litertSiblings.first()
+                // Prefer the portable base bundle over accelerator-specific variants such as
+                // `-gpu` and `-web`; those often omit modalities that exist in the base model.
+                litertSiblings.firstOrNull { sibling ->
+                    !Regex("(?i)[-_](gpu|web|npu|qualcomm|google_tensor|intel_[a-z0-9]+)(?:[-_.]|$)")
+                        .containsMatchIn(sibling.rfilename.substringAfterLast('/'))
+                } ?: litertSiblings.first()
             } else if (ggufSiblings.isNotEmpty()) {
                 pickPreferredGgufSibling(ggufSiblings)
             } else {

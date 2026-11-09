@@ -195,12 +195,14 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
 
 internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, audioUri: String?, currentMsgId: String? = null) {
     val sessionId = currentSessionId ?: return
+    val assistantMessageId = UUID.randomUUID().toString()
     _isGenerating.value = true
     inferenceJob?.cancel()
 
     inferenceJob = viewModelScope.launch {
-        // PERF: Move heavy processing to a background thread to keep UI thread idle for drawing
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        try {
+            // PERF: Move heavy processing to a background thread to keep UI thread idle for drawing
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val retrievalBudget = ExtendedContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
             
             // 1. Extended RAG Pre-pass (Discrete LtmFactEntity rows + Episodic Chat History + Optional Workspace Code Context)
@@ -249,7 +251,6 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
             // This prevents background summarization from closing the session mid-inference.
             gemmaInference.loadMutex.withLock {
                 engineMutex.withLock {
-                val assistantMessageId = UUID.randomUUID().toString()
                 var retryCount = 0
                 val maxRetries = 2
                 
@@ -498,16 +499,35 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                         }
                     }
                 } catch (e: Exception) {
-                    if (retryCount >= maxRetries) {
-                        repository.insertMessage(sessionId, ChatMessage(id = assistantMessageId, role = MessageRole.ASSISTANT, text = "\n[Inference Error: ${e.message}]"))
-                    }
-                } finally {
-                    _streamingMessage.value = null
-                    _isGenerating.value = false
-                    ModelPersistenceService.updateStatus(getApplication(), false)
+                    throw e
                 }
             }
         }
+        }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("InferenceOperations", "Inference turn failed for session $sessionId", e)
+            if (currentSessionId == sessionId) {
+                runCatching {
+                    repository.insertMessage(
+                        sessionId,
+                        ChatMessage(
+                            id = assistantMessageId,
+                            role = MessageRole.ASSISTANT,
+                            text = "[Inference Error: ${e.message ?: e.javaClass.simpleName}]"
+                        )
+                    )
+                }.onFailure { persistError ->
+                    android.util.Log.e("InferenceOperations", "Could not persist inference error", persistError)
+                }
+            }
+        } finally {
+            if (inferenceJob === kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]) {
+                _streamingMessage.value = null
+                _isGenerating.value = false
+                ModelPersistenceService.updateStatus(getApplication(), false)
+            }
+        }
     }
-}
 }

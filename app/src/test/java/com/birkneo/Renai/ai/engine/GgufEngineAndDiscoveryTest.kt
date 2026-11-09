@@ -57,6 +57,20 @@ class GgufEngineAndDiscoveryTest {
     }
 
     @Test
+    fun `HuggingFaceClient prefers portable LiteRT model over accelerator variants`() {
+        val siblings = listOf(
+            HFSibling(rfilename = "gemma-4-E2B-it-gpu.litertlm"),
+            HFSibling(rfilename = "gemma-4-E2B-it-web.litertlm"),
+            HFSibling(rfilename = "gemma-4-E2B-it.litertlm")
+        )
+
+        assertEquals(
+            "gemma-4-E2B-it.litertlm",
+            HuggingFaceClient.selectBestSibling(siblings, HFModelFormatFilter.LITERT)?.rfilename
+        )
+    }
+
+    @Test
     fun `HuggingFaceClient resolves all split GGUF shards in order`() {
         val siblings = listOf(
             HFSibling(rfilename = "model-Q4_K_M-00002-of-00003.gguf"),

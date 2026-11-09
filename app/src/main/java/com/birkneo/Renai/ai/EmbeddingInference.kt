@@ -518,6 +518,13 @@ class EmbeddingInference(private val context: Context) {
         return applyMmrSelection(scored, topK, mmrLambda)
     }
 
+    companion object {
+        private val STOP_WORDS = setOf(
+            "the", "and", "for", "with", "that", "this", "from", "what", "where",
+            "when", "how", "why", "who", "are", "was", "were", "can", "could",
+            "would", "should", "into", "about", "there", "their", "have", "has"
+        )
+
     /**
      * Scores fragments using BM25 enriched with:
      * 1. camelCase & snake_case identifier sub-tokenization
@@ -640,7 +647,7 @@ class EmbeddingInference(private val context: Context) {
     }
 
     internal fun tokenizeAndStem(text: String, removeStopWords: Boolean = true): List<String> {
-        val rawTokens = text.split(Regex("[^a-zA-Z0-9_]+"))
+        val rawTokens = text.split(Regex("[^\\p{L}\\p{N}_]+"))
             .filter { it.length >= 2 }
 
         val result = ArrayList<String>(rawTokens.size * 2)
@@ -689,27 +696,21 @@ class EmbeddingInference(private val context: Context) {
     }
 
     private fun buildCharTrigrams(text: String): Set<String> {
-        val normalized = text.lowercase()
-            .replace(Regex("^\\[[a-z]+]\\s*"), "")
-            .replace(Regex("[^a-z0-9]+"), " ")
+        val normalized = text.lowercase(java.util.Locale.ROOT)
+            .replace(Regex("^\\[[\\p{L}]+]\\s*"), "")
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
             .trim()
-        if (normalized.length < 3) return emptySet()
-        val trigrams = HashSet<String>(normalized.length)
-        for (i in 0..normalized.length - 3) {
-            val tri = normalized.substring(i, i + 3)
-            if (!tri.contains(' ')) {
+        val codePoints = normalized.codePoints().toArray()
+        if (codePoints.size < 3) return emptySet()
+        val trigrams = HashSet<String>(codePoints.size)
+        for (i in 0..codePoints.size - 3) {
+            val tri = String(codePoints, i, 3)
+            if (tri.none(Char::isWhitespace)) {
                 trigrams.add(tri)
             }
         }
         return trigrams
     }
-
-    companion object {
-        private val STOP_WORDS = setOf(
-            "the", "and", "for", "with", "that", "this", "from", "what", "where",
-            "when", "how", "why", "who", "are", "was", "were", "can", "could",
-            "would", "should", "into", "about", "there", "their", "have", "has"
-        )
     }
 
     fun close() {

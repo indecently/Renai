@@ -1,6 +1,8 @@
 package com.birkneo.Renai.ui.chat
 
+import androidx.lifecycle.viewModelScope
 import androidx.compose.ui.platform.LocalView
+import kotlinx.coroutines.launch
 import java.io.File
 
 fun ChatViewModel.startRecording() {
@@ -11,12 +13,14 @@ fun ChatViewModel.startRecording() {
 }
 
 fun ChatViewModel.stopRecording() {
-    audioRecorder.stop()
-    _isRecording.value = false
-    val uri = currentAudioFile?.toURI().toString()
-    _pendingAudioUri.value = uri
-    // PRACTICAL FIX: Clear pending image when audio recording is captured
-    _pendingImageUri.value = null
+    viewModelScope.launch {
+        audioRecorder.stopAndFinalize()
+        _isRecording.value = false
+        val uri = currentAudioFile?.toURI()?.toString()
+        _pendingAudioUri.value = uri
+        // PRACTICAL FIX: Clear pending image when audio recording is captured
+        _pendingImageUri.value = null
+    }
 }
 
 fun ChatViewModel.setPendingImage(uri: String?) {

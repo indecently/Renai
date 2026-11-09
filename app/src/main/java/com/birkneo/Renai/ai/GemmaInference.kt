@@ -62,6 +62,7 @@ class GemmaInference(private val context: Context) {
     private var engine: Engine? = null
     private var conversation: Conversation? = null
     private var currentModelPath: String? = null
+    private var hasAudioExecutor: Boolean = false
     var currentMaxTokens: Int = 2048
     private var currentAccelerator: String = "GPU"
     private var activeEngineType: EngineType = EngineType.LITERT
@@ -317,53 +318,69 @@ class GemmaInference(private val context: Context) {
                 var initSuccess = false
 
                 for (trialBackend in backendsToTry) {
-                    // ROBUSTNESS FIX: Do NOT explicitly set visionBackend or audioBackend.
-                    // This allows LiteRT-LM to intelligently skip them if they aren't in the model,
-                    // preventing "NOT_FOUND: TF_LITE_AUDIO_ENCODER_HW" errors.
-                    val config = EngineConfig(
-                        modelPath = finalPath,
-                        backend = trialBackend,
-                        cacheDir = context.cacheDir.path,
-                        maxNumTokens = finalMaxTokens
-                    )
+                    // Audio-capable models need an initialized audio executor before accepting WAV
+                    // inputs. Text-only models fall back to the default configuration if their
+                    // model package has no audio encoder.
+                    for (audioBackend in listOf<Backend?>(Backend.CPU(), null)) {
+                        val config = EngineConfig(
+                            modelPath = finalPath,
+                            backend = trialBackend,
+                            audioBackend = audioBackend,
+                            cacheDir = context.cacheDir.path,
+                            maxNumTokens = finalMaxTokens
+                        )
 
-                    // CRITICAL FIX: Initialization MUST happen on Dispatchers.IO.
-                    // PERFORMANCE: Use lowest priority to avoid starving UI thread during heavy mmap.
-                    val result = withContext(Dispatchers.IO) {
-                        try {
-                            Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST)
-                            android.util.Log.d("GemmaInference", "Initializing engine with backend: $trialBackend")
-                            val newEngine = Engine(config)
-                            newEngine.initialize()
-                            android.util.Log.d("GemmaInference", "Engine initialized successfully. Verifying conversation creation...")
-                            
-                            // CRITICAL: Try to create an initial conversation to ensure KV cache allocation succeeds.
-                            val conversationConfig = ConversationConfig(
-                                systemInstruction = systemInstruction?.let { Contents.of(it) },
-                                samplerConfig = SamplerConfig(
-                                    temperature = temperature,
-                                    topK = topK,
-                                    topP = topP,
-                                    seed = 0
+                        // CRITICAL FIX: Initialization MUST happen on Dispatchers.IO.
+                        // PERFORMANCE: Use lowest priority to avoid starving UI thread during heavy mmap.
+                        val result = withContext(Dispatchers.IO) {
+                            var attemptedEngine: Engine? = null
+                            try {
+                                Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST)
+                                android.util.Log.d(
+                                    "GemmaInference",
+                                    "Initializing engine with backend: $trialBackend, audio backend: ${audioBackend ?: "disabled"}"
                                 )
-                            )
-                            val testConversation = newEngine.createConversation(conversationConfig)
-                            testConversation.close()
-                            
-                            android.util.Log.d("GemmaInference", "Engine and Conversation verified for $trialBackend")
-                            engine = newEngine
-                            true
-                        } catch (e: Exception) {
-                            android.util.Log.e("GemmaInference", "Validation failed for backend $trialBackend: ${e.message}", e)
-                            lastError = e
-                            false
+                                val newEngine = Engine(config)
+                                attemptedEngine = newEngine
+                                newEngine.initialize()
+                                android.util.Log.d("GemmaInference", "Engine initialized successfully. Verifying conversation creation...")
+
+                                // CRITICAL: Try to create an initial conversation to ensure KV cache allocation succeeds.
+                                val conversationConfig = ConversationConfig(
+                                    systemInstruction = systemInstruction?.let { Contents.of(it) },
+                                    samplerConfig = SamplerConfig(
+                                        temperature = temperature,
+                                        topK = topK,
+                                        topP = topP,
+                                        seed = 0
+                                    )
+                                )
+                                val testConversation = newEngine.createConversation(conversationConfig)
+                                testConversation.close()
+
+                                android.util.Log.d("GemmaInference", "Engine and Conversation verified for $trialBackend")
+                                engine = newEngine
+                                hasAudioExecutor = audioBackend != null
+                                true
+                            } catch (e: Exception) {
+                                runCatching { attemptedEngine?.close() }
+                                android.util.Log.e(
+                                    "GemmaInference",
+                                    "Validation failed for backend $trialBackend with audio backend ${audioBackend ?: "disabled"}: ${e.message}",
+                                    e
+                                )
+                                lastError = e
+                                false
+                            }
+                        }
+
+                        if (result) {
+                            initSuccess = true
+                            break
                         }
                     }
 
-                    if (result) {
-                        initSuccess = true
-                        break
-                    }
+                    if (initSuccess) break
                 }
 
                 if (!initSuccess) {
@@ -457,6 +474,10 @@ class GemmaInference(private val context: Context) {
                     audioUri = audioUri
                 )
             )
+        }
+
+        check(audioUri == null || hasAudioExecutor) {
+            "The selected LiteRT model variant does not support audio input. Download the base model file instead of a GPU or web variant."
         }
 
         val contents = mutableListOf<Content>()
@@ -940,6 +961,7 @@ class GemmaInference(private val context: Context) {
         engine?.close()
         engine = null
         currentModelPath = null
+        hasAudioExecutor = false
         
         // SHUTDOWN EXECUTORS: Rebuild dispatchers on next load to ensure fresh threads
         userInferenceExecutor.shutdown()
