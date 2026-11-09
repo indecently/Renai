@@ -5,7 +5,7 @@
 - **Finding:** `submitPrompt` cancelled the previous assistant job, but its unconditional `finally` block could run after a newer request started, set `isGenerating` to false, and stop the foreground persistence service for that newer request.
 - **Decision:** Give every request a generation ticket and serialize submission/stop transitions. A cancelled or superseded request may no longer publish terminal UI/service state.
 - **Implementation:** Added `AssistantGenerationGate`, lazy job publication under the manager monitor, and a ticket check in generation finalization. `stopGeneration` invalidates the current ticket before cancellation.
-- **Validation:** Added tests for current-ticket ownership and invalidation. `testDebugUnitTest` and `assembleDebug` are being rerun.
+- **Validation:** Added tests for current-ticket ownership and invalidation. `testDebugUnitTest` and `assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
 
 ## 2026-11-09 — Redact sensitive assistant screen context
