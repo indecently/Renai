@@ -28,6 +28,8 @@ Device tests use `connectedAndroidTest`. `RecordedAudioTranscriberInstrumentedTe
 
 Keep static system instructions stable while a conversation's KV cache is warm. Put changing memories, recalled exchanges, workspace snippets, and web observations into the user-turn context.
 
+For warm LiteRT conversations, use the runtime conversation token count for KV occupancy and reseed admission when available. Retain the estimate as a fallback and for GGUF; `ConversationBudgetPolicyTest` covers the fallback and headroom boundary.
+
 Retrieval allowances scale with the active engine context capacity: the 2K baseline stays at 5 LTM facts, 2 episodic exchanges, 2 workspace chunks, and 1,100 workspace characters; 3K and 4K engines receive larger budgets. Keep this policy in `ExtendedContextBudget` so chat, voice, and workspace retrieval stay aligned.
 
 Dense retrieval is enabled only when the embedding path reports `isSemanticVerified`. The tokenizer fallback is explicitly unverified; lexical retrieval remains available. Do not describe that fallback as verified SentencePiece tokenization.

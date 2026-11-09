@@ -9,6 +9,7 @@
 - Discard the warm conversation cache under the inference locks after a chat turn fails or is cancelled before its assistant response is persisted, so later inputs rebuild from saved history.
 - Show the Send action for audio-only and image-only pending attachments, so recorded voice notes can be submitted without adding placeholder text.
 - Transcribe recorded voice notes with Android's on-device recognizer when available, use a nonempty partial if the recognizer's final result is empty, retain the audio for playback, and show progress while transcription and response preparation run. Failed or empty captures are not presented as sendable recordings.
+- Use LiteRT's native conversation token count to track warm KV occupancy and make reseed decisions, falling back to the existing estimate when the runtime count is unavailable.
 
 ## v0.8.0.2: Cognitive Memory, Extended RAG, Agentic Workspace & Web Intelligence
 A massive architectural and UX milestone bringing state-of-the-art on-device cognitive memory consolidation, Small-to-Big Extended RAG, an autonomous ReAct coding workspace, opt-in web browsing, and a refined borderless chat hierarchy.

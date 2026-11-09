@@ -30,7 +30,7 @@ Message rendering is divided into focused components under `ui/chat/components/`
 
 If a chat turn fails or is cancelled after entering the engine lock but before its response is persisted, `InferenceOperations` invalidates the warm conversation state before releasing the lock. The next turn rebuilds the engine conversation from the persisted transcript instead of reusing a partial user or assistant turn.
 
-On a cold session, `ConversationHistoryWindow` seeds the newest contiguous transcript suffix under the engine's estimated input-token budget. If the newest message alone exceeds the remaining budget, it includes a bounded head-and-tail excerpt instead of dropping all history; older messages still stop at the first entry that does not fit.
+On a cold session, `ConversationHistoryWindow` seeds the newest contiguous transcript suffix under the engine's estimated input-token budget. If the newest message alone exceeds the remaining budget, it includes a bounded head-and-tail excerpt instead of dropping all history; older messages still stop at the first entry that does not fit. While a LiteRT conversation is warm, KV occupancy uses the runtime's native conversation token count (prefill plus decode) when available; GGUF continues to use its engine token estimate, with the existing estimate retained as a fallback.
 
 `LtmConsolidator` extracts tagged atomic facts, deduplicates or supersedes related facts, and constructs episodic exchanges. `EmbeddingInference` combines verified MediaPipe embeddings with lexical retrieval and diversity selection. The tokenizer fallback explicitly reports itself as unverified (`isSemanticVerified = false`), and dense retrieval is gated on verified embeddings, falling back to enhanced lexical matching when unverified.
 

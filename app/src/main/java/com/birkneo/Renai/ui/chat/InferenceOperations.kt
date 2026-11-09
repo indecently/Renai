@@ -6,6 +6,7 @@ import com.birkneo.Renai.ai.ModelPersistenceService
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.ai.PromptArchitect
 import com.birkneo.Renai.ai.ExtendedContextBudget
+import com.birkneo.Renai.ai.ConversationBudgetPolicy
 import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
 import kotlinx.coroutines.delay
@@ -81,8 +82,16 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
 
     val turnOverheadTokens = gemmaInference.estimateTokens(activeTurnPreview)
     val maxGenTokens = (maxTokensTotal * 0.35).toInt().coerceAtLeast(512)
-    val currentWarmTokens = sessionWarmTokens[sessionId] ?: 0
-    val hasSufficientKvHeadroom = (currentWarmTokens + turnOverheadTokens + maxGenTokens) <= (maxTokensTotal * 0.82)
+    val currentWarmTokens = ConversationBudgetPolicy.warmTokenCount(
+        runtimeTokenCount = gemmaInference.currentConversationTokenCount(),
+        estimatedTokenCount = sessionWarmTokens[sessionId] ?: 0
+    )
+    val hasSufficientKvHeadroom = ConversationBudgetPolicy.hasHeadroom(
+        currentTokens = currentWarmTokens,
+        nextTurnTokens = turnOverheadTokens,
+        generationReserve = maxGenTokens,
+        contextLimit = maxTokensTotal
+    )
 
     val isKvCacheWarm = inferenceSessionId == sessionId &&
         cachedSystemPrompt == staticSystemPrompt &&
@@ -178,7 +187,10 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     // The active user turn is sent after the system seed. Count it only when generation completes.
     // `totalEstimatedTokens` includes it for diagnostics and budget planning, so using that here
     // would count the same input again in the successful-turn accounting below.
-    sessionWarmTokens[sessionId] = gemmaInference.estimateTokens(seededSystemPrompt)
+    sessionWarmTokens[sessionId] = ConversationBudgetPolicy.warmTokenCount(
+        runtimeTokenCount = gemmaInference.currentConversationTokenCount(),
+        estimatedTokenCount = gemmaInference.estimateTokens(seededSystemPrompt)
+    )
 }
 
 internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, audioUri: String?, currentMsgId: String? = null) {
@@ -492,8 +504,12 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                                         speak(assistantMessageId, finalResponseToSave)
                                     }
 
-                                    val turnInputTokens = gemmaInference.estimateTokens(activeTurnPrompt)
-                                    sessionWarmTokens[sessionId] = (sessionWarmTokens[sessionId] ?: 0) + turnInputTokens + tokenCount
+                                    val estimatedWarmTokens = (sessionWarmTokens[sessionId] ?: 0) +
+                                        gemmaInference.estimateTokens(activeTurnPrompt) + tokenCount
+                                    sessionWarmTokens[sessionId] = ConversationBudgetPolicy.warmTokenCount(
+                                        runtimeTokenCount = gemmaInference.currentConversationTokenCount(),
+                                        estimatedTokenCount = estimatedWarmTokens
+                                    )
                                     val count = (sessionMessageCounters[sessionId] ?: 0) + 1
                                     sessionMessageCounters[sessionId] = count
                                     if (count >= 4) {

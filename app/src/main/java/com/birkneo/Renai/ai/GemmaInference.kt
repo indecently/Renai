@@ -987,6 +987,12 @@ class GemmaInference(private val context: Context) {
         }
     }
 
+    /** Native LiteRT occupancy when a conversation is active; GGUF uses its engine estimate. */
+    fun currentConversationTokenCount(): Int? {
+        if (activeEngineType != EngineType.LITERT) return null
+        return runCatching { conversation?.getTokenCount()?.takeIf { it > 0 } }.getOrNull()
+    }
+
     fun estimateTokens(text: String): Int {
         if (activeEngineType == EngineType.GGUF) {
             return ggufInference.estimateTokens(text)
