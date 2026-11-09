@@ -188,6 +188,7 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
     inferenceJob?.cancel()
 
     inferenceJob = viewModelScope.launch {
+        var assistantResponsePersisted = false
         try {
             // PERF: Move heavy processing to a background thread to keep UI thread idle for drawing
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -448,6 +449,7 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                                         role = MessageRole.ASSISTANT,
                                         text = finalResponseToSave
                                     ))
+                                    assistantResponsePersisted = true
                                     success = true
 
                                     if (settingsManager.ttsAutoSpeak.first()) {
@@ -496,7 +498,7 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
             throw e
         } catch (e: Exception) {
             android.util.Log.e("InferenceOperations", "Inference turn failed for session $sessionId", e)
-            if (currentSessionId == sessionId) {
+            if (!assistantResponsePersisted && currentSessionId == sessionId) {
                 runCatching {
                     repository.insertMessage(
                         sessionId,
