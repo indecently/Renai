@@ -9,6 +9,7 @@ import com.birkneo.Renai.ai.HFModel
 import com.birkneo.Renai.ai.HFModelUIState
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.ai.ModelPersistenceService
+import com.birkneo.Renai.ai.voice.RecordedAudioTranscriber
 import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
 import com.birkneo.Renai.data.entity.ChatSession
@@ -45,6 +46,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     internal val settingsManager = GemmaContainer.getSettingsManager(application)
     internal val repository = GemmaContainer.getChatRepository(application)
     internal val audioRecorder = GemmaContainer.getAudioRecorder(application)
+    internal val recordedAudioTranscriber = RecordedAudioTranscriber(application)
     internal val ttsManager = GemmaContainer.getTtsManager(application)
     internal val voiceSttEngine = GemmaContainer.getVoiceSttEngine(application)
 

@@ -40,6 +40,8 @@ On a cold session, `ConversationHistoryWindow` seeds the newest contiguous trans
 
 `VoiceSttEngine` combines microphone capture, Silero voice activity detection, Android speech recognition, and raw-audio fallback. It prefers on-device recognition, but the standard Android recognizer may use a network service.
 
+`RecordedAudioTranscriber` handles submitted voice notes separately: when Android provides an on-device recognizer, it streams the saved 16 kHz mono PCM payload to that service and sends the resulting transcript to text-only models while keeping the original attachment available for playback. The chat shows a progress message during transcription and response preparation, with a bounded recognizer timeout. The manifest declares speech-recognition service visibility. Recording setup failures and empty WAV files do not become pending attachments.
+
 `TtsManager` coordinates speech output and streaming clauses. The `ai/tts/` package handles downloadable neural voices, tokenization, pronunciation, and ONNX synthesis. Android system TTS is another available path. Speech interruption must stop generation and flush queued playback promptly.
 
 `MediaPersistenceManager` copies attachments into internal storage. Session and message deletion must account for those separate files as well as database records.

@@ -190,6 +190,42 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
     inferenceJob = viewModelScope.launch {
         var assistantResponsePersisted = false
         try {
+            var turnText = text
+            var modelAudioUri = audioUri
+            val recordedAudioUri = modelAudioUri
+            val isRecordedVoiceNote = recordedAudioUri != null && turnText.isBlank()
+            if (isRecordedVoiceNote) {
+                _streamingMessage.value = ChatMessage(
+                    id = assistantMessageId,
+                    role = MessageRole.ASSISTANT,
+                    text = "Transcribing voice note on device…",
+                    isStreaming = true,
+                    isThinking = true
+                )
+                val transcript = recordedAudioTranscriber.transcribe(requireNotNull(recordedAudioUri))
+                if (!transcript.isNullOrBlank()) {
+                    turnText = transcript
+                    modelAudioUri = null
+                    currentMsgId?.let { repository.updateMessageText(it, transcript) }
+                    if (repository.getSessionById(sessionId)?.title == "Media Message") {
+                        val title = transcript.take(30) + if (transcript.length > 30) "..." else ""
+                        repository.updateSessionTitle(sessionId, title)
+                    }
+                    android.util.Log.i("InferenceOperations", "Recorded voice note transcribed on device")
+                }
+                _streamingMessage.value = ChatMessage(
+                    id = assistantMessageId,
+                    role = MessageRole.ASSISTANT,
+                    text = if (turnText.isNotBlank()) {
+                        "Voice note transcribed. Preparing a response…"
+                    } else {
+                        "Preparing the voice note…"
+                    },
+                    isStreaming = true,
+                    isThinking = true
+                )
+            }
+
             // PERF: Move heavy processing to a background thread to keep UI thread idle for drawing
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val retrievalBudget = ExtendedContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
@@ -197,8 +233,8 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
             // 1. Extended RAG Pre-pass (Discrete LtmFactEntity rows + Episodic Chat History + Optional Workspace Code Context)
             // Computed OUTSIDE the engine lock so the AI engine remains free while doing retrieval.
             val activeLtmFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
-            val relevantLtmFragments = if (activeLtmFacts.isNotEmpty() && text.isNotBlank()) {
-                val rankedFacts = embeddingInference.rankLtmFacts(text, activeLtmFacts, topK = retrievalBudget.ltmFactTopK)
+            val relevantLtmFragments = if (activeLtmFacts.isNotEmpty() && turnText.isNotBlank()) {
+                val rankedFacts = embeddingInference.rankLtmFacts(turnText, activeLtmFacts, topK = retrievalBudget.ltmFactTopK)
                 repository.recordLtmFactAccess(sessionId, rankedFacts.map { it.id })
                 rankedFacts.map { it.toTaggedLine() }
             } else emptyList()
@@ -210,15 +246,15 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                 seededMessageCount = 10,
                 excludeMsgId = currentMsgId
             )
-            val relevantEpisodicFragments = if (episodicCandidates.isNotEmpty() && text.isNotBlank()) {
-                embeddingInference.rankFragments(text, episodicCandidates, topK = retrievalBudget.episodicTopK)
+            val relevantEpisodicFragments = if (episodicCandidates.isNotEmpty() && turnText.isNotBlank()) {
+                embeddingInference.rankFragments(turnText, episodicCandidates, topK = retrievalBudget.episodicTopK)
             } else emptyList()
 
             // 1c. Cross-Workspace Extended RAG (when Workspace is enabled and query references active project files/code)
             val isWorkspaceOn = settingsManager.workspaceEnabled.first()
             val workspaceFiles = _activeProjectFiles.value
-            val extendedWorkspaceContext = if (isWorkspaceOn && workspaceFiles.isNotEmpty() && text.length >= 6) {
-                val lowerText = text.lowercase()
+            val extendedWorkspaceContext = if (isWorkspaceOn && workspaceFiles.isNotEmpty() && turnText.length >= 6) {
+                val lowerText = turnText.lowercase()
                 val mentionsProjectOrCode = workspaceFiles.any { f ->
                     val baseName = f.path.substringAfterLast('/').lowercase()
                     lowerText.contains(baseName) || lowerText.contains(baseName.substringBeforeLast('.'))
@@ -227,7 +263,7 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                 if (mentionsProjectOrCode) {
                     val ragPipeline = com.birkneo.Renai.di.GemmaContainer.getWorkspaceRagPipeline(getApplication())
                     val matchedChunks = ragPipeline.retrieveExtendedContext(
-                        query = text,
+                        query = turnText,
                         files = workspaceFiles,
                         topK = retrievalBudget.workspaceTopK,
                         enableParentExpansion = true
@@ -251,7 +287,7 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                             // Ensure static system prompt is initialized while preserving KV cache across turns
                             prepareInferenceForSession(
                                 sessionId = sessionId,
-                                userInput = text,
+                                userInput = turnText,
                                 excludeMsgId = currentMsgId,
                                 precalculatedRagFragments = relevantLtmFragments,
                                 precalculatedEpisodicFragments = relevantEpisodicFragments,
@@ -281,7 +317,7 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
 
                                 // Inject dynamic RAG context into the active user turn to keep KV cache warm
                                 val activeTurnPrompt = PromptArchitect.constructUserTurnPrompt(
-                                    userInput = text,
+                                    userInput = turnText,
                                     relevantLtmFragments = relevantLtmFragments,
                                     episodicRecallFragments = relevantEpisodicFragments,
                                     extendedWorkspaceContext = extendedWorkspaceContext,
@@ -290,7 +326,7 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
 
                                 val customStopTokens = gemmaInference.lastInspectedGgufMetadata?.stopTokens ?: emptyList()
 
-                                gemmaInference.sendMessage(activeTurnPrompt, imageUri, audioUri)?.collect { token ->
+                                gemmaInference.sendMessage(activeTurnPrompt, imageUri, modelAudioUri)?.collect { token ->
                                     if (firstTokenTime == 0L) {
                                         firstTokenTime = System.currentTimeMillis()
                                         updateVitals(firstTokenTime - startTime, 0f)

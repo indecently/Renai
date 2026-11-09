@@ -5,6 +5,8 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -34,24 +36,45 @@ class AudioRecorder(private val context: Context) {
     private val bufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
 
     @SuppressLint("MissingPermission")
-    fun start(outputFile: File) {
+    fun start(outputFile: File): Boolean {
         stop()
 
-        val record = AudioRecord(
-            MediaRecorder.AudioSource.MIC,
-            sampleRate,
-            channelConfig,
-            audioFormat,
-            bufferSize
-        )
+        if (bufferSize <= 0) {
+            Log.e(TAG, "AudioRecord does not support the configured format: bufferSize=$bufferSize")
+            return false
+        }
 
-        if (record.state != AudioRecord.STATE_INITIALIZED) return
-        
+        val record = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                channelConfig,
+                audioFormat,
+                bufferSize
+            )
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not initialize audio capture", error)
+            return false
+        }
+
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            Log.e(TAG, "AudioRecord failed to initialize")
+            return false
+        }
+        try {
+            record.startRecording()
+        } catch (error: Exception) {
+            record.release()
+            Log.e(TAG, "Could not start audio capture", error)
+            return false
+        }
+
         audioRecord = record
-        record.startRecording()
 
         recordingJob = scope.launch {
-            FileOutputStream(outputFile).use { fos ->
+            try {
+                FileOutputStream(outputFile).use { fos ->
                 // Write a placeholder header (44 bytes)
                 writeWavHeader(fos, channelConfig, sampleRate, audioFormat, 0)
                 
@@ -93,7 +116,19 @@ class AudioRecorder(private val context: Context) {
                     }
                 }
             }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                Log.e(TAG, "Could not save recorded audio", error)
+                if (audioRecord === record) {
+                    runCatching { record.stop() }
+                    runCatching { record.release() }
+                    audioRecord = null
+                }
+            } finally {
+                _amplitude.value = 0f
+            }
         }
+        return true
     }
 
     fun stop() {
@@ -189,5 +224,9 @@ class AudioRecorder(private val context: Context) {
         header[42] = (totalAudioLen shr 16 and 0xff).toByte()
         header[43] = (totalAudioLen shr 24 and 0xff).toByte()
         out.write(header, 0, 44)
+    }
+
+    private companion object {
+        const val TAG = "AudioRecorder"
     }
 }

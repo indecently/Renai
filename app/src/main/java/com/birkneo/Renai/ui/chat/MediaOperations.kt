@@ -7,21 +7,27 @@ import java.io.File
 
 fun ChatViewModel.startRecording() {
     val file = File(getApplication<android.app.Application>().cacheDir, "audio_${System.currentTimeMillis()}.wav")
-    currentAudioFile = file
-    audioRecorder.start(file)
-    _isRecording.value = true
+    val started = audioRecorder.start(file)
+    currentAudioFile = file.takeIf { started }
+    _isRecording.value = started
 }
 
 fun ChatViewModel.stopRecording() {
     viewModelScope.launch {
         audioRecorder.stopAndFinalize()
         _isRecording.value = false
-        val uri = currentAudioFile?.toURI()?.toString()
+        val uri = currentAudioFile
+            ?.takeIf { it.isFile && it.length() > WAV_HEADER_BYTES }
+            ?.toURI()
+            ?.toString()
         _pendingAudioUri.value = uri
+        currentAudioFile = null
         // PRACTICAL FIX: Clear pending image when audio recording is captured
         _pendingImageUri.value = null
     }
 }
+
+private const val WAV_HEADER_BYTES = 44L
 
 fun ChatViewModel.setPendingImage(uri: String?) {
     _pendingImageUri.value = uri
