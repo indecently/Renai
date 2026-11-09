@@ -236,6 +236,53 @@ class AuditFixesVerificationTest {
         assertEquals("File must not be deleted before user confirmation", 1, persistedDiskFiles.size)
     }
 
+    @Test
+    fun semanticSearchPacksMultipleMatchCenteredResultsWithinObservationLimit() = runBlocking {
+        val project = WorkspaceProject(
+            id = "rag-project",
+            name = "RAG Project",
+            description = "Observation packing",
+            template = ProjectTemplate.KOTLIN_ANDROID
+        )
+        val files = listOf(
+            WorkspaceFile(
+                projectId = project.id,
+                path = "src/LargeHit.kt",
+                content = (1..25).joinToString("\n") { line ->
+                    if (line == 13) "fun semanticNeedle() = \"${"x".repeat(180)}\""
+                    else "val padding$line = \"${"x".repeat(180)}\""
+                },
+                language = "kotlin"
+            ),
+            WorkspaceFile(
+                projectId = project.id,
+                path = "src/SecondHit.kt",
+                content = "fun semanticNeedleTwo() = semanticNeedle()",
+                language = "kotlin"
+            ),
+            WorkspaceFile(
+                projectId = project.id,
+                path = "src/ThirdHit.kt",
+                content = "fun semanticNeedleThree() = semanticNeedle()",
+                language = "kotlin"
+            )
+        )
+        val executor = WorkspaceToolExecutor(
+            project = project,
+            filesProvider = { files },
+            onStageDiff = { _, _ -> },
+            onCreateFile = { _, _ -> },
+            onDeleteFile = {},
+            workspaceRagPipeline = WorkspaceRagPipeline()
+        )
+
+        val observation = executor.execute(AgentAction.SemanticSearch("semanticNeedle"))
+
+        assertTrue(observation.length <= 1_800)
+        assertTrue(observation.contains("src/LargeHit.kt"))
+        assertTrue(observation.contains("src/SecondHit.kt") || observation.contains("src/ThirdHit.kt"))
+    }
+
     // =========================================================================
     // Priority 5: Atomic Workspace Persistence, Error Reporting & Concurrency
     // =========================================================================

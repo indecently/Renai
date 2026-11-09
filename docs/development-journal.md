@@ -175,3 +175,11 @@
 - **Implementation:** Added `shouldRetrieveForTurn` to the workspace query policy and pass contextual retrieval text into workspace search in chat and voice paths when the gate allows it.
 - **Validation:** Added positive follow-up and negative unrelated-weather cases. Full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Balanced coding-agent semantic-search observations
+
+- **Finding:** Workspace semantic search concatenated whole retrieved chunks, after which the ReAct loop truncated the observation at 1,800 characters. A long first result could consume the whole observation and hide other retrieved matches.
+- **Decision:** Allocate the existing observation budget across ranked results and use each chunk's match-centered excerpt formatter to clip oversized results around their strongest match.
+- **Implementation:** `WorkspaceToolExecutor` now packs excerpts per result within the observation limit. `AgentLoopOrchestrator` passes the context budget's observation cap into the executor so the existing prompt invariant remains the source of truth.
+- **Validation:** Added a regression with one oversized and two smaller matching files; it verifies the observation stays within 1,800 characters and carries multiple file results. Full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

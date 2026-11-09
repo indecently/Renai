@@ -30,6 +30,12 @@ class AgentLoopOrchestrator(
         executionTrace.reset()
 
         val getFiles = filesProvider ?: { allFiles }
+        val maxContextTokens = gemmaInference.currentMaxTokens
+        val generationReserve = when (gemmaInference.getActiveEngineType()) {
+            com.birkneo.Renai.ai.engine.EngineType.GGUF -> (maxContextTokens / 2).coerceIn(128, 2_048)
+            com.birkneo.Renai.ai.engine.EngineType.LITERT -> (maxContextTokens * 0.35).toInt().coerceAtLeast(512)
+        }
+        val contextBudget = AgentContextBudget.forTokenCapacity(maxContextTokens, generationReserve)
 
         val toolExecutor = WorkspaceToolExecutor(
             project = project,
@@ -45,14 +51,9 @@ class AgentLoopOrchestrator(
             onDeleteFile = { path ->
                 onDeleteFile?.invoke(path)
             },
-            workspaceRagPipeline = workspaceRagPipeline
+            workspaceRagPipeline = workspaceRagPipeline,
+            observationMaxChars = contextBudget.toolObservationMaxChars
         )
-        val maxContextTokens = gemmaInference.currentMaxTokens
-        val generationReserve = when (gemmaInference.getActiveEngineType()) {
-            com.birkneo.Renai.ai.engine.EngineType.GGUF -> (maxContextTokens / 2).coerceIn(128, 2_048)
-            com.birkneo.Renai.ai.engine.EngineType.LITERT -> (maxContextTokens * 0.35).toInt().coerceAtLeast(512)
-        }
-        val contextBudget = AgentContextBudget.forTokenCapacity(maxContextTokens, generationReserve)
 
         // Workspace RAG Extended Context Pre-pass
         val extendedChunks = if (workspaceRagPipeline != null) {

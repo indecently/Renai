@@ -14,7 +14,8 @@ class WorkspaceToolExecutor(
     private val onStageDiff: (path: String, content: String) -> Unit,
     private val onCreateFile: (path: String, content: String) -> Unit,
     private val onDeleteFile: (path: String) -> Unit,
-    private val workspaceRagPipeline: WorkspaceRagPipeline? = null
+    private val workspaceRagPipeline: WorkspaceRagPipeline? = null,
+    private val observationMaxChars: Int = 1_800
 ) {
 
     suspend fun execute(action: AgentAction): String {
@@ -109,16 +110,25 @@ class WorkspaceToolExecutor(
         val chunks = rag.retrieveExtendedContext(query = query, files = files, topK = 3)
         if (chunks.isEmpty()) return "No relevant code found for query '$query'."
 
+        val maxChars = observationMaxChars.coerceAtLeast(0)
+        if (maxChars == 0) return ""
+
         val modeLabel = if (rag.isDenseRetrievalVerified()) {
             "Hybrid (Verified Dense + FTS5 Lexical)"
         } else {
             "Lexical FTS5/BM25 (Dense retrieval unverified)"
         }
-        val sb = StringBuilder("Found ${chunks.size} relevant code chunk(s) for '$query' [$modeLabel]:\n")
-        chunks.forEach { chunk ->
-            sb.append("\n[File: ").append(chunk.filePath).append(" | Lines ").append(chunk.startLine).append("-").append(chunk.endLine).append("]\n")
-            sb.append(chunk.content.trimEnd()).append("\n")
+        val sb = StringBuilder("Found ${chunks.size} relevant result(s) [$modeLabel].\n")
+        for ((index, chunk) in chunks.withIndex()) {
+            val remainingChars = maxChars - sb.length
+            if (remainingChars <= 0) break
+            val remainingResults = chunks.size - index
+            val excerptBudget = (remainingChars / remainingResults).coerceAtLeast(1)
+            val excerpt = chunk.toPromptSection(excerptBudget)
+            if (excerpt.isNotEmpty()) {
+                sb.append(excerpt)
+            }
         }
-        return sb.toString().trimEnd()
+        return sb.toString().take(maxChars).trimEnd()
     }
 }
