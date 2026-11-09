@@ -28,6 +28,7 @@ import com.birkneo.Renai.settings.SettingsManager
 import com.birkneo.Renai.util.TtsManager
 import com.birkneo.Renai.util.MediaPersistenceManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -104,6 +105,7 @@ class AssistantInferenceManager(
     val isInAppOverlayVisible: StateFlow<Boolean> = _isInAppOverlayVisible.asStateFlow()
 
     private var activeGenerationJob: Job? = null
+    private val generationGate = AssistantGenerationGate()
     private var voiceObserverJob: Job? = null
     private var lastSeededSessionId: String? = null
     private var lastSeededSystemPrompt: String? = null
@@ -541,6 +543,7 @@ class AssistantInferenceManager(
      * Launches an asynchronous, background-resilient inference job on `appScope`.
      * Continues running even if the user hides the overlay or switches apps.
      */
+    @Synchronized
     fun submitPrompt(
         promptText: String,
         forceIncludeScreenContext: Boolean = false,
@@ -548,6 +551,7 @@ class AssistantInferenceManager(
     ) {
         val trimmed = promptText.trim()
         if (trimmed.isEmpty() && audioUri == null) return
+        val generationTicket = generationGate.begin()
 
         if (_uiState.value.isListening) {
             voiceSttEngine.stopListening()
@@ -555,7 +559,8 @@ class AssistantInferenceManager(
         ttsManager.stop()
         activeGenerationJob?.cancel()
 
-        activeGenerationJob = appScope.launch {
+        val generationJob = appScope.launch(start = CoroutineStart.LAZY) {
+            if (!generationGate.isCurrent(generationTicket)) return@launch
             val stateSnapshot = _uiState.value
             val sessionId = if (stateSnapshot.sessionId.isNotEmpty()) {
                 stateSnapshot.sessionId
@@ -941,24 +946,32 @@ class AssistantInferenceManager(
                     )
                 }
             } finally {
-                _uiState.update {
-                    it.copy(
-                        isGenerating = false,
-                        isThinking = false,
-                        streamingText = "",
-                        statusLabel = "Ready"
-                    )
+                synchronized(this@AssistantInferenceManager) {
+                    if (generationGate.isCurrent(generationTicket)) {
+                        _uiState.update {
+                            it.copy(
+                                isGenerating = false,
+                                isThinking = false,
+                                streamingText = "",
+                                statusLabel = "Ready"
+                            )
+                        }
+                        ModelPersistenceService.updateStatus(
+                            context = appContext,
+                            isGenerating = false,
+                            sessionId = _uiState.value.sessionId.ifBlank { null }
+                        )
+                    }
                 }
-                ModelPersistenceService.updateStatus(
-                    context = appContext,
-                    isGenerating = false,
-                    sessionId = _uiState.value.sessionId.ifBlank { null }
-                )
             }
         }
+        activeGenerationJob = generationJob
+        generationJob.start()
     }
 
+    @Synchronized
     fun stopGeneration() {
+        generationGate.invalidate()
         activeGenerationJob?.cancel()
         activeGenerationJob = null
         _uiState.update {
