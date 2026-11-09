@@ -4,10 +4,13 @@ import com.birkneo.Renai.data.workspace.WorkspaceAgentProposal
 import com.birkneo.Renai.data.workspace.WorkspaceStorageManager
 import com.birkneo.Renai.ui.chat.AGENT_PROPOSED_DELETE_SENTINEL
 import com.birkneo.Renai.ui.chat.restoreWorkspaceAgentProposals
+import com.birkneo.Renai.ui.chat.workspaceContentHash
+import com.birkneo.Renai.ui.chat.workspaceProposalBaselineMatches
 import com.birkneo.Renai.ui.workspace.models.WorkspaceFile
 import com.birkneo.Renai.ui.workspace.models.WorkspaceProject
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -25,7 +28,8 @@ class WorkspaceAgentProposalPersistenceTest {
                 WorkspaceAgentProposal(
                     path = "src/Main.kt",
                     content = "fun main() = println(\"ready\")",
-                    isNewFile = false
+                    isNewFile = false,
+                    baseContentHash = "sha256:original"
                 ),
                 WorkspaceAgentProposal(
                     path = "src/New.kt",
@@ -118,7 +122,11 @@ class WorkspaceAgentProposalPersistenceTest {
             projectId = "project",
             persistedFiles = listOf(baseFile, acceptedFile, deleteFile),
             proposals = listOf(
-                WorkspaceAgentProposal("src/Main.kt", "new content"),
+                WorkspaceAgentProposal(
+                    "src/Main.kt",
+                    "new content",
+                    baseContentHash = workspaceContentHash("old content")
+                ),
                 WorkspaceAgentProposal("src/New.kt", "new file content", isNewFile = true),
                 WorkspaceAgentProposal("src/Deleted.kt", isDelete = true),
                 WorkspaceAgentProposal("src/AlreadyDeleted.kt", isDelete = true),
@@ -127,11 +135,27 @@ class WorkspaceAgentProposalPersistenceTest {
         )
 
         assertEquals("new content", restored.pendingDiffs["base-id"])
+        assertEquals(
+            workspaceContentHash("old content"),
+            restored.pendingBaseContentHashes["base-id"]
+        )
         val draftId = restored.pendingNewFileIds.single()
         val draft = restored.files.single { it.id == draftId }
         assertEquals("src/New.kt", draft.path)
         assertEquals("new file content", restored.pendingDiffs[draftId])
         assertEquals(AGENT_PROPOSED_DELETE_SENTINEL, restored.pendingDiffs.values.single { it == AGENT_PROPOSED_DELETE_SENTINEL })
         assertEquals(setOf("base-id", draftId, "delete-id"), restored.pendingDiffs.keys.toSet())
+    }
+
+    @Test
+    fun proposalBaselineRejectsChangesMadeAfterStaging() {
+        val baselineHash = workspaceContentHash("before review")
+
+        assertTrue(workspaceProposalBaselineMatches(baselineHash, "before review"))
+        assertFalse(workspaceProposalBaselineMatches(baselineHash, "user edit during review"))
+        assertTrue(
+            "Legacy proposals without a fingerprint remain reviewable",
+            workspaceProposalBaselineMatches(null, "legacy")
+        )
     }
 }

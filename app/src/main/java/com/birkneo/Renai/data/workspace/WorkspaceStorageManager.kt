@@ -329,7 +329,8 @@ class WorkspaceStorageManager(
                         path = path,
                         content = obj["content"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                         isDelete = obj["isDelete"]?.jsonPrimitive?.booleanOrNull ?: false,
-                        isNewFile = obj["isNewFile"]?.jsonPrimitive?.booleanOrNull ?: false
+                        isNewFile = obj["isNewFile"]?.jsonPrimitive?.booleanOrNull ?: false,
+                        baseContentHash = obj["baseContentHash"]?.jsonPrimitive?.contentOrNull
                     )
                 }
                 lastPersistenceError = null
@@ -360,6 +361,7 @@ class WorkspaceStorageManager(
                             put("content", proposal.content)
                             put("isDelete", proposal.isDelete)
                             put("isNewFile", proposal.isNewFile)
+                            proposal.baseContentHash?.let { put("baseContentHash", it) }
                         })
                     }
                 }

@@ -18,6 +18,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import java.security.MessageDigest
+import java.nio.charset.StandardCharsets
 
 /**
  * Sentinel value stored in [_workspacePendingAgentDiffs] when the AI agent proposes
@@ -52,6 +54,15 @@ val ChatViewModel.workspacePendingAgentDiffs: StateFlow<Map<String, String>> get
  */
 internal val _workspacePendingNewFileIds = MutableStateFlow<Set<String>>(emptySet())
 val ChatViewModel.workspacePendingNewFileIds: StateFlow<Set<String>> get() = _workspacePendingNewFileIds.asStateFlow()
+
+internal val _workspacePendingAgentBaseHashes = MutableStateFlow<Map<String, String>>(emptyMap())
+
+internal fun workspaceContentHash(content: String): String = MessageDigest.getInstance("SHA-256")
+    .digest(content.toByteArray(StandardCharsets.UTF_8))
+    .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+
+internal fun workspaceProposalBaselineMatches(baseHash: String?, currentContent: String): Boolean =
+    baseHash == null || baseHash == workspaceContentHash(currentContent)
 
 internal val _workspacePersistenceError = MutableStateFlow<String?>(null)
 val ChatViewModel.workspacePersistenceError: StateFlow<String?> get() = _workspacePersistenceError.asStateFlow()
@@ -110,7 +121,8 @@ private fun persistedOnlyFiles(files: List<WorkspaceFile>): List<WorkspaceFile> 
 private fun workspaceAgentProposalSnapshot(
     files: List<WorkspaceFile>,
     pendingDiffs: Map<String, String>,
-    pendingNewFileIds: Set<String>
+    pendingNewFileIds: Set<String>,
+    pendingBaseHashes: Map<String, String>
 ): List<WorkspaceAgentProposal> {
     val filesById = files.associateBy { it.id }
     return pendingDiffs.mapNotNull { (fileId, proposedContent) ->
@@ -120,7 +132,8 @@ private fun workspaceAgentProposalSnapshot(
             path = file.path,
             content = proposedContent.takeUnless { isDelete }.orEmpty(),
             isDelete = isDelete,
-            isNewFile = fileId in pendingNewFileIds
+            isNewFile = fileId in pendingNewFileIds,
+            baseContentHash = pendingBaseHashes[fileId] ?: workspaceContentHash(file.content)
         )
     }
 }
@@ -128,7 +141,8 @@ private fun workspaceAgentProposalSnapshot(
 internal data class RestoredAgentProposalState(
     val files: List<WorkspaceFile>,
     val pendingDiffs: Map<String, String>,
-    val pendingNewFileIds: Set<String>
+    val pendingNewFileIds: Set<String>,
+    val pendingBaseContentHashes: Map<String, String>
 )
 
 internal fun restoreWorkspaceAgentProposals(
@@ -139,6 +153,7 @@ internal fun restoreWorkspaceAgentProposals(
     val restoredFiles = persistedFiles.toMutableList()
     val restoredDiffs = LinkedHashMap<String, String>()
     val restoredNewFileIds = LinkedHashSet<String>()
+    val restoredBaseHashes = LinkedHashMap<String, String>()
     for (proposal in proposals) {
         val existing = restoredFiles.firstOrNull {
             it.path.equals(proposal.path, ignoreCase = true) ||
@@ -161,8 +176,10 @@ internal fun restoreWorkspaceAgentProposals(
         } else {
             proposal.content
         }
+        restoredBaseHashes[target.id] = proposal.baseContentHash
+            ?: workspaceContentHash(existing?.content.orEmpty())
     }
-    return RestoredAgentProposalState(restoredFiles, restoredDiffs, restoredNewFileIds)
+    return RestoredAgentProposalState(restoredFiles, restoredDiffs, restoredNewFileIds, restoredBaseHashes)
 }
 
 fun ChatViewModel.initWorkspaceIfNeeded() {
@@ -189,6 +206,7 @@ fun ChatViewModel.selectWorkspaceProject(project: WorkspaceProject) {
         _activeProject.value = project
         _workspacePendingAgentDiffs.value = emptyMap()
         _workspacePendingNewFileIds.value = emptySet()
+        _workspacePendingAgentBaseHashes.value = emptyMap()
         _workspaceAgentPrompt.value = ""
         _workspaceAgentOutputText.value = ""
         agentOrchestrator.executionTrace.reset()
@@ -209,6 +227,7 @@ fun ChatViewModel.selectWorkspaceProject(project: WorkspaceProject) {
         _activeProjectFiles.value = restored.files
         _workspacePendingAgentDiffs.value = restored.pendingDiffs
         _workspacePendingNewFileIds.value = restored.pendingNewFileIds
+        _workspacePendingAgentBaseHashes.value = restored.pendingBaseContentHashes
         _activeWorkspaceFileId.value = restored.pendingDiffs.keys.firstOrNull() ?: files.firstOrNull()?.id
         if (restored.pendingDiffs.size != proposals.size) persistAgentProposals(project)
     }
@@ -218,7 +237,8 @@ private fun ChatViewModel.persistAgentProposals(project: WorkspaceProject) {
     val proposals = workspaceAgentProposalSnapshot(
         _activeProjectFiles.value,
         _workspacePendingAgentDiffs.value,
-        _workspacePendingNewFileIds.value
+        _workspacePendingNewFileIds.value,
+        _workspacePendingAgentBaseHashes.value
     )
     pendingAgentProposalSaveJobs[project.id]?.cancel()
     pendingAgentProposalSaveJobs[project.id] = viewModelScope.launch(Dispatchers.IO) {
@@ -324,8 +344,14 @@ fun ChatViewModel.deleteWorkspaceFile(fileId: String) {
     val updatedFiles = sourceFiles.filterNot { it.id == fileId }
     val remainingDiffs = _workspacePendingAgentDiffs.value - fileId
     val remainingNewIds = _workspacePendingNewFileIds.value - fileId
+    val remainingBaseHashes = _workspacePendingAgentBaseHashes.value - fileId
     val filesToPersist = updatedFiles.filterNot { it.id in remainingNewIds }
-    val remainingProposals = workspaceAgentProposalSnapshot(updatedFiles, remainingDiffs, remainingNewIds)
+    val remainingProposals = workspaceAgentProposalSnapshot(
+        updatedFiles,
+        remainingDiffs,
+        remainingNewIds,
+        remainingBaseHashes
+    )
     val loadGeneration = projectLoadGeneration.get()
 
     viewModelScope.launch(Dispatchers.IO) {
@@ -341,6 +367,7 @@ fun ChatViewModel.deleteWorkspaceFile(fileId: String) {
             _activeProjectFiles.value = updatedFiles
             _workspacePendingAgentDiffs.value = remainingDiffs
             _workspacePendingNewFileIds.value = remainingNewIds
+            _workspacePendingAgentBaseHashes.value = remainingBaseHashes
             if (_activeWorkspaceFileId.value == fileId) {
                 _activeWorkspaceFileId.value = updatedFiles.firstOrNull()?.id
             }
@@ -364,6 +391,8 @@ internal fun ChatViewModel.stageAgentFileProposal(fileName: String, proposedCont
     }
     if (existingFile != null) {
         _workspacePendingAgentDiffs.value = _workspacePendingAgentDiffs.value + (existingFile.id to proposedContent)
+        _workspacePendingAgentBaseHashes.value = _workspacePendingAgentBaseHashes.value +
+            (existingFile.id to workspaceContentHash(existingFile.content))
         _activeWorkspaceFileId.value = existingFile.id
     } else {
         // Ephemeral draft file (content = "" baseline) so the user can review and accept/discard before disk write
@@ -376,6 +405,8 @@ internal fun ChatViewModel.stageAgentFileProposal(fileName: String, proposedCont
         _workspacePendingNewFileIds.value = _workspacePendingNewFileIds.value + draftFile.id
         _activeProjectFiles.value = _activeProjectFiles.value + draftFile
         _workspacePendingAgentDiffs.value = _workspacePendingAgentDiffs.value + (draftFile.id to proposedContent)
+        _workspacePendingAgentBaseHashes.value = _workspacePendingAgentBaseHashes.value +
+            (draftFile.id to workspaceContentHash(draftFile.content))
         _activeWorkspaceFileId.value = draftFile.id
     }
     persistAgentProposals(project)
@@ -390,6 +421,8 @@ internal fun ChatViewModel.stageAgentDeleteProposal(path: String) {
         it.path.equals(path, ignoreCase = true) || it.path.endsWith("/$path")
     } ?: return
     _workspacePendingAgentDiffs.value = _workspacePendingAgentDiffs.value + (existingFile.id to AGENT_PROPOSED_DELETE_SENTINEL)
+    _workspacePendingAgentBaseHashes.value = _workspacePendingAgentBaseHashes.value +
+        (existingFile.id to workspaceContentHash(existingFile.content))
     _activeWorkspaceFileId.value = existingFile.id
     _activeProject.value?.let(::persistAgentProposals)
 }
@@ -466,7 +499,13 @@ fun ChatViewModel.runWorkspaceAgentPrompt(userPrompt: String) {
 fun ChatViewModel.acceptAgentDiff(fileId: String, newContent: String) {
     val project = _activeProject.value ?: return
     val sourceFiles = _activeProjectFiles.value
-    if (sourceFiles.none { it.id == fileId }) return
+    val targetFile = sourceFiles.firstOrNull { it.id == fileId } ?: return
+    val baseHash = _workspacePendingAgentBaseHashes.value[fileId]
+    if (!workspaceProposalBaselineMatches(baseHash, targetFile.content)) {
+        _workspacePersistenceError.value =
+            "This file changed after the agent proposal was staged. Discard it or ask the agent to regenerate before accepting."
+        return
+    }
     val isDelete = newContent == AGENT_PROPOSED_DELETE_SENTINEL
     val updatedFiles = if (isDelete) {
         sourceFiles.filterNot { it.id == fileId }
@@ -475,8 +514,14 @@ fun ChatViewModel.acceptAgentDiff(fileId: String, newContent: String) {
     }
     val remainingDiffs = _workspacePendingAgentDiffs.value - fileId
     val remainingNewIds = _workspacePendingNewFileIds.value - fileId
+    val remainingBaseHashes = _workspacePendingAgentBaseHashes.value - fileId
     val filesToPersist = updatedFiles.filterNot { it.id in remainingNewIds }
-    val remainingProposals = workspaceAgentProposalSnapshot(updatedFiles, remainingDiffs, remainingNewIds)
+    val remainingProposals = workspaceAgentProposalSnapshot(
+        updatedFiles,
+        remainingDiffs,
+        remainingNewIds,
+        remainingBaseHashes
+    )
     val loadGeneration = projectLoadGeneration.get()
 
     viewModelScope.launch(Dispatchers.IO) {
@@ -492,6 +537,7 @@ fun ChatViewModel.acceptAgentDiff(fileId: String, newContent: String) {
             _activeProjectFiles.value = updatedFiles
             _workspacePendingAgentDiffs.value = remainingDiffs
             _workspacePendingNewFileIds.value = remainingNewIds
+            _workspacePendingAgentBaseHashes.value = remainingBaseHashes
             if (_activeWorkspaceFileId.value == fileId) {
                 _activeWorkspaceFileId.value = updatedFiles.firstOrNull()?.id
             }
@@ -507,6 +553,7 @@ fun ChatViewModel.acceptAgentDiff(fileId: String, newContent: String) {
 
 fun ChatViewModel.discardAgentDiff(fileId: String, removeDraftIfNew: Boolean = true) {
     _workspacePendingAgentDiffs.value = _workspacePendingAgentDiffs.value - fileId
+    _workspacePendingAgentBaseHashes.value = _workspacePendingAgentBaseHashes.value - fileId
     if (removeDraftIfNew && fileId in _workspacePendingNewFileIds.value) {
         _workspacePendingNewFileIds.value = _workspacePendingNewFileIds.value - fileId
         val updated = _activeProjectFiles.value.filterNot { it.id == fileId }

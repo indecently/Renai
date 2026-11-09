@@ -391,3 +391,11 @@
 - **Implementation:** Routed project reads, writes, proposal persistence, and deletion through the shared path validator. Invalid IDs now fail writes/deletes and produce empty reads with a persistence error instead of touching external paths.
 - **Validation:** Added a regression test that points all project operations at a sibling directory and verifies its sentinel file remains unchanged. `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Reject stale workspace agent proposals
+
+- **Finding:** A staged agent edit or deletion could be accepted after the user changed the same file during review, replacing newer content with the proposal generated against the older version.
+- **Decision:** Bind each staged proposal to a SHA-256 fingerprint of the file version it was based on, persist that fingerprint, and compare it with the current editor state before accepting.
+- **Implementation:** Existing-file edits, new-file drafts, and deletions now capture a baseline hash. Proposal restore preserves the baseline; stale acceptance leaves the proposal pending and reports that it must be discarded or regenerated. Legacy proposals without a stored fingerprint remain reviewable.
+- **Validation:** Added tests for baseline equality/mismatch, legacy proposal behavior, restoration, and persistence. `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.
