@@ -8,6 +8,14 @@
 - **Validation:** Added a test for an over-limit stream and cleanup; `testDebugUnitTest assembleDebug` passed. No device/provider runtime test was available.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Cancel neural voice model downloads
+
+- **Finding:** Neural voice downloads exposed progress in Settings but offered no cancel control. The synchronous OkHttp call had no explicit cancellation path, so the user could not stop an in-progress transfer from the UI.
+- **Decision:** Add a cancel action to the existing progress row. Cancel the active OkHttp call, propagate cancellation through the download job, and retain validator-backed partial files so a later retry can resume safely.
+- **Implementation:** The TTS model manager tracks and cancels its active call, checks cancellation between assets and range requests, restores the installed/not-installed status on cancellation, and rethrows coroutine cancellation instead of reporting a download error. The ViewModel prevents duplicate bundle downloads.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No live network interruption or Android device test was available.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Retrieval context scaling
 
 - **Finding:** `ExtendedContextBudget.forTokenCapacity` stopped increasing allowances at 4,096 tokens. Engines with larger context windows therefore received the same LTM, episodic, and workspace retrieval limits as 4K engines.

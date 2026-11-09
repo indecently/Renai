@@ -203,6 +203,15 @@ fun VoiceTtsSection(
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
+                                            TextButton(
+                                                onClick = {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                                    viewModel.cancelNeuralTtsModelDownload()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                            ) {
+                                                Text("Cancel", style = MaterialTheme.typography.labelSmall)
+                                            }
                                         }
                                         LinearProgressIndicator(
                                             progress = { st.progress },

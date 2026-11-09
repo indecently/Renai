@@ -2,6 +2,7 @@ package com.birkneo.Renai.ai.tts
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +17,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Available TTS Engine modes in Renai.
@@ -194,6 +196,8 @@ class NeuralTtsModelManager(context: Context) {
 
     private val _status = MutableStateFlow<NeuralTtsModelStatus>(NeuralTtsModelStatus.NotDownloaded)
     val status: StateFlow<NeuralTtsModelStatus> = _status.asStateFlow()
+    private val downloadCancellationRequested = AtomicBoolean(false)
+    @Volatile private var activeDownloadCall: okhttp3.Call? = null
 
     // In-memory cache of loaded voice float vectors (`510 * 256` floats for Kokoro, or `256+` floats for Kitten)
     private val voiceCache = HashMap<String, FloatArray>()
@@ -215,6 +219,11 @@ class NeuralTtsModelManager(context: Context) {
     fun getVoiceFile(tier: TtsEngineTier, voice: KokoroVoice): File {
         val prefix = if (tier == TtsEngineTier.KITTEN_NANO_INT8) "kitten_${voice.kittenVoiceId}" else "kokoro_${voice.id}"
         return File(voicesDir, "$prefix.bin")
+    }
+
+    fun cancelDownload() {
+        downloadCancellationRequested.set(true)
+        activeDownloadCall?.cancel()
     }
 
     fun isTierDownloaded(tier: TtsEngineTier): Boolean {
@@ -261,6 +270,7 @@ class NeuralTtsModelManager(context: Context) {
 
         val modelUrl = tier.modelUrl ?: return@withContext Result.failure(IllegalStateException("Missing model URL"))
         val targetModelFile = getModelFile(tier)!!
+        downloadCancellationRequested.set(false)
 
         try {
             // Step 1: Download Default Voices (Heart + Fenrir + Selected Voice)
@@ -270,6 +280,7 @@ class NeuralTtsModelManager(context: Context) {
                 vIndex++
                 val vFile = getVoiceFile(tier, v)
                 if (!vFile.exists() || vFile.length() < 512L) {
+                    ensureDownloadNotCancelled()
                     _status.value = NeuralTtsModelStatus.Downloading(
                         tier = tier,
                         progress = 0.02f * vIndex,
@@ -283,6 +294,7 @@ class NeuralTtsModelManager(context: Context) {
             // Step 2: Download Misaki 170k US English Lexicon (`lexicon-us-en.txt`, 5.9 MB) if not cached
             val lexiconFile = getLexiconFile()
             if (!lexiconFile.exists() || lexiconFile.length() < 500_000L) {
+                ensureDownloadNotCancelled()
                 _status.value = NeuralTtsModelStatus.Downloading(
                     tier = tier,
                     progress = 0.08f,
@@ -301,6 +313,7 @@ class NeuralTtsModelManager(context: Context) {
 
             // Step 3: Download the ONNX Neural Model (`kokoro_82m_v1_int8.onnx` or `kitten_tts_nano_int8.onnx`)
             if (!targetModelFile.exists() || targetModelFile.length() < 5_000_000L) {
+                ensureDownloadNotCancelled()
                 _status.value = NeuralTtsModelStatus.Downloading(
                     tier = tier,
                     progress = 0.18f,
@@ -316,13 +329,23 @@ class NeuralTtsModelManager(context: Context) {
                 }
             }
 
+            ensureDownloadNotCancelled()
             _status.value = NeuralTtsModelStatus.Ready(
                 tier = tier,
                 sizeBytes = targetModelFile.length(),
                 hasFullLexicon = lexiconFile.exists() && lexiconFile.length() > 100_000L
             )
             Result.success(targetModelFile)
+        } catch (cancelled: CancellationException) {
+            _status.value = NeuralTtsModelStatus.NotDownloaded
+            refreshStatus(tier)
+            throw cancelled
         } catch (e: Exception) {
+            if (downloadCancellationRequested.get()) {
+                _status.value = NeuralTtsModelStatus.NotDownloaded
+                refreshStatus(tier)
+                throw CancellationException("Neural voice download cancelled.")
+            }
             _status.value = NeuralTtsModelStatus.Error(e.message ?: "Failed to download neural TTS model")
             Result.failure(e)
         }
@@ -428,6 +451,7 @@ class NeuralTtsModelManager(context: Context) {
         }
 
         repeat(MAX_RANGE_REQUESTS) {
+            ensureDownloadNotCancelled()
             val requestBuilder = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Renai-Android/0.8.0.2")
@@ -436,7 +460,11 @@ class NeuralTtsModelManager(context: Context) {
                 savedValidator?.let { requestBuilder.header("If-Range", it) }
             }
 
-            httpClient.newCall(requestBuilder.build()).execute().use { response ->
+            val call = httpClient.newCall(requestBuilder.build())
+            activeDownloadCall = call
+            if (downloadCancellationRequested.get()) call.cancel()
+            try {
+                call.execute().use { response ->
                 if (response.code == 416) {
                     val total = TtsDownloadTransferPolicy.totalForUnsatisfiedRange(response.header("Content-Range"))
                     if (total != null && tempFile.length() == total && promoteCompletedFile(tempFile, validatorFile, destination)) {
@@ -528,9 +556,18 @@ class NeuralTtsModelManager(context: Context) {
                 }
                 onProgress(1f)
                 return
+                }
+            } finally {
+                if (activeDownloadCall === call) activeDownloadCall = null
             }
         }
         throw IllegalStateException("The server returned too many partial ranges for ${destination.name}.")
+    }
+
+    private fun ensureDownloadNotCancelled() {
+        if (downloadCancellationRequested.get()) {
+            throw CancellationException("Neural voice download cancelled.")
+        }
     }
 
     private fun promoteCompletedFile(tempFile: File, validatorFile: File, destination: File): Boolean {

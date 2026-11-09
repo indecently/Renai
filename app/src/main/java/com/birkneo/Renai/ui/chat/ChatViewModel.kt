@@ -248,6 +248,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     internal var inferenceJob: Job? = null
     internal var imageModelInstallJob: Job? = null
     internal var localImageGenerationJob: Job? = null
+    internal var neuralTtsDownloadJob: Job? = null
     internal var messageCollectionJob: Job? = null
     internal var currentAudioFile: File? = null
     
@@ -943,9 +944,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         tier: com.birkneo.Renai.ai.tts.TtsEngineTier,
         primaryVoice: com.birkneo.Renai.ai.tts.KokoroVoice
     ) {
-        viewModelScope.launch {
+        if (neuralTtsDownloadJob?.isActive == true) return
+        neuralTtsDownloadJob = viewModelScope.launch {
             ttsManager.downloadNeuralModel(tier, primaryVoice)
         }
+    }
+
+    fun cancelNeuralTtsModelDownload() {
+        ttsManager.modelManager.cancelDownload()
     }
 
     fun deleteNeuralTtsModel(tier: com.birkneo.Renai.ai.tts.TtsEngineTier) {
