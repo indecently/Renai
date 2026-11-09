@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Add a local model assessment suite
+
+- **Finding:** Developer Options exposed live inference vitals but offered no repeatable way to check whether the loaded on-device model could follow exact instructions.
+- **Decision:** Add three short, deterministic checks for arithmetic, exact JSON output, and sorting. Run them through a stateless local inference session so assessment prompts and results do not enter a chat transcript.
+- **Implementation:** Added a Developer Options assessment card with per-check pass/fail state, first-response latency, and failed output. The assessment requires a loaded model, avoids starting during an active chat generation, follows the existing inference mutex order, and bounds each response by time and output length.
+- **Validation:** Added pure JVM tests for strict answer matching and formatting normalization. `testDebugUnitTest assembleDebug` passed. No device model was available for live assessment quality or latency measurements.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Safely publish manual DI singletons
 
 - **Finding:** `GemmaContainer` used double-checked lazy initialization on ordinary nullable fields. Activity, Android service, and background entry points can request the same dependency concurrently; without volatile publication, duplicate heavyweight engines or repositories could be constructed during cold startup.

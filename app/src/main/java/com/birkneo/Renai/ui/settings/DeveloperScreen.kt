@@ -9,6 +9,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,6 +21,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.birkneo.Renai.ui.chat.ChatViewModel
+import com.birkneo.Renai.ai.LocalModelAssessmentState
 import com.birkneo.Renai.ui.mascot.DreadmireInteractivePlayground
 import com.birkneo.Renai.ui.settings.components.InferenceParameterRow
 import com.birkneo.Renai.ui.theme.AppIcons
@@ -44,6 +48,7 @@ fun DeveloperScreen(
     val lastContextSummary by viewModel.lastContextSummary.collectAsState()
     val ttftMs by viewModel.ttftMs.collectAsState()
     val generationSpeed by viewModel.generationSpeed.collectAsState()
+    val modelAssessment by viewModel.localModelAssessment.collectAsState()
 
     Scaffold(
         topBar = {
@@ -114,6 +119,14 @@ fun DeveloperScreen(
                 }
             )
 
+            LocalModelAssessmentCard(
+                state = modelAssessment,
+                onRun = {
+                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    viewModel.runLocalModelAssessment()
+                }
+            )
+
             AIInferenceInspectorCard(
                 livePromptLogging = livePromptLogging,
                 onLivePromptLoggingChange = { 
@@ -158,6 +171,63 @@ fun DeveloperScreen(
                 color = MaterialTheme.colorScheme.outline,
                 modifier = Modifier.padding(top = 16.dp, bottom = 32.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun LocalModelAssessmentCard(
+    state: LocalModelAssessmentState,
+    onRun: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Local Model Assessment", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Text(
+                "Run three repeatable on-device checks for arithmetic, exact structured output, and sorting. Responses stay local.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            when (state) {
+                LocalModelAssessmentState.Idle -> Unit
+                LocalModelAssessmentState.Running -> {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text("Running checks on the loaded model…", style = MaterialTheme.typography.labelMedium)
+                }
+                is LocalModelAssessmentState.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                is LocalModelAssessmentState.Complete -> {
+                    val passed = state.results.count { it.passed }
+                    Text("$passed of ${state.results.size} checks passed", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    state.results.forEach { result ->
+                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(
+                                imageVector = if (result.passed) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                contentDescription = if (result.passed) "Passed" else "Did not pass",
+                                tint = if (result.passed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${result.name} · ${result.responseTimeMs} ms", style = MaterialTheme.typography.labelLarge)
+                                if (!result.passed) Text(result.output.ifBlank { "No response" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            Button(
+                onClick = onRun,
+                enabled = state != LocalModelAssessmentState.Running,
+                modifier = Modifier.align(Alignment.End)
+            ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (state is LocalModelAssessmentState.Complete) "Run again" else "Run assessment")
+            }
         }
     }
 }

@@ -11,6 +11,9 @@ import com.birkneo.Renai.ai.HFModelUIState
 import com.birkneo.Renai.ai.assistant.AssistantScreenshotStorage
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.ai.ModelPersistenceService
+import com.birkneo.Renai.ai.LocalModelAssessment
+import com.birkneo.Renai.ai.LocalModelAssessmentState
+import com.birkneo.Renai.ai.LocalModelCheckResult
 import com.birkneo.Renai.ai.images.LocalImageGenerator
 import com.birkneo.Renai.ai.images.LocalImageGenerationState
 import com.birkneo.Renai.ai.voice.RecordedAudioTranscriber
@@ -34,6 +37,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
@@ -54,6 +58,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.collect
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -293,6 +298,66 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _lastContextSummary = MutableStateFlow("")
     val lastContextSummary: StateFlow<String> = _lastContextSummary.asStateFlow()
+
+    private val _localModelAssessment = MutableStateFlow<LocalModelAssessmentState>(LocalModelAssessmentState.Idle)
+    val localModelAssessment: StateFlow<LocalModelAssessmentState> = _localModelAssessment.asStateFlow()
+
+    fun runLocalModelAssessment() {
+        if (_localModelAssessment.value == LocalModelAssessmentState.Running) return
+        if (_modelStatus.value !is ModelStatus.Ready) {
+            _localModelAssessment.value = LocalModelAssessmentState.Failed("Load a local model before running the assessment.")
+            return
+        }
+        if (_isGenerating.value || _isSendingMessage.value) {
+            _localModelAssessment.value = LocalModelAssessmentState.Failed("Wait for the current generation to finish before running the assessment.")
+            return
+        }
+        viewModelScope.launch {
+            _localModelAssessment.value = LocalModelAssessmentState.Running
+            try {
+                val results = gemmaInference.loadMutex.withLock {
+                    engineMutex.withLock {
+                        buildList {
+                            for (check in LocalModelAssessment.checks) {
+                                val generation = gemmaInference.sendAgenticMessage(
+                                    fullPrompt = check.prompt,
+                                    temperature = 0.0,
+                                    topK = 1,
+                                    topP = 1.0
+                                ) ?: error("The active local model could not start a generation.")
+                                val startedAt = android.os.SystemClock.elapsedRealtime()
+                                var firstOutputAt: Long? = null
+                                val answer = StringBuilder()
+                                withTimeout(45_000L) {
+                                    generation.collect { chunk ->
+                                        if (chunk.isNotEmpty() && firstOutputAt == null) {
+                                            firstOutputAt = android.os.SystemClock.elapsedRealtime()
+                                        }
+                                        answer.append(chunk)
+                                        check(answer.length <= 2000) { "The model returned an unexpectedly long assessment response." }
+                                    }
+                                }
+                                val responseTime = (firstOutputAt ?: android.os.SystemClock.elapsedRealtime()) - startedAt
+                                add(LocalModelCheckResult(
+                                    name = check.name,
+                                    passed = LocalModelAssessment.matches(check.expected, answer.toString()),
+                                    responseTimeMs = responseTime,
+                                    output = answer.toString().trim().take(240)
+                                ))
+                            }
+                        }
+                    }
+                }
+                _localModelAssessment.value = LocalModelAssessmentState.Complete(results)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _localModelAssessment.value = LocalModelAssessmentState.Failed(
+                    error.message ?: "The local model assessment did not complete."
+                )
+            }
+        }
+    }
 
     internal val _ttftMs = MutableStateFlow(0L)
     val ttftMs: StateFlow<Long> = _ttftMs.asStateFlow()
