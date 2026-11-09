@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Throttle repeated app-lock guesses
+
+- **Finding:** Unlock attempts had no delay, and process restarts left no record of repeated failed guesses.
+- **Decision:** Persist consecutive failures and an absolute retry deadline in DataStore. Begin a delay after five failures, double it for later failures, and cap it at five minutes; reset the state after a successful unlock, password update, or disabling the lock.
+- **Implementation:** Added the throttle policy and unlock result, short-circuited verification during an active delay, and exposed the remaining countdown in the existing lock-screen guidance. The keypad layout stays the same; the app-lock failure counter is not added to backups or conversation data.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No device was attached for process-restart countdown and keypad interaction checks.
+- **Experiments / unsuccessful attempts:** The first compile found that public `SettingsManager` methods exposed the internal throttle policy type; narrowed those methods to module scope and reran successfully.
+
 ## 2026-11-09 — Renew the inference wake lock during long generations
 
 - **Finding:** `ModelPersistenceService` used a ten-minute timed partial wake lock but only acquired it when generation started. A long local response could outlive that timeout while the foreground notification still reported generation in progress.

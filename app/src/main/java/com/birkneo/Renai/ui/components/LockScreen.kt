@@ -17,20 +17,37 @@ import androidx.compose.ui.unit.dp
 import com.birkneo.Renai.ui.mascot.DreadmireAnimationState
 import com.birkneo.Renai.ui.mascot.DreadmireHeroShowcase
 import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.util.AppLockThrottlePolicy
+import com.birkneo.Renai.util.AppLockUnlockResult
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 
 @Composable
 fun LockScreen(
-    onUnlock: suspend (String) -> Boolean,
+    onUnlock: suspend (String) -> AppLockUnlockResult,
+    getRetryRemainingMillis: suspend () -> Long = { 0L },
     onIncognitoChat: () -> Unit = {}
 ) {
     var password by remember { mutableStateOf("") }
     var lastLookAngle by remember { mutableStateOf<Float?>(null) }
     var isVerifying by remember { mutableStateOf(false) }
     var unlockFailed by remember { mutableStateOf(false) }
+    var retryAfterSeconds by remember { mutableIntStateOf(0) }
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        retryAfterSeconds = AppLockThrottlePolicy.retryAfterSeconds(
+            runCatching { getRetryRemainingMillis() }.getOrDefault(0L)
+        )
+    }
+    LaunchedEffect(retryAfterSeconds) {
+        while (retryAfterSeconds > 0) {
+            delay(1_000L)
+            retryAfterSeconds--
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -47,7 +64,7 @@ fun LockScreen(
         ) {
             DreadmireHeroShowcase(
                 state = when {
-                    unlockFailed -> DreadmireAnimationState.FAILED
+                    unlockFailed || retryAfterSeconds > 0 -> DreadmireAnimationState.FAILED
                     isVerifying -> DreadmireAnimationState.REVIEW
                     password.isNotEmpty() -> DreadmireAnimationState.REVIEW
                     else -> DreadmireAnimationState.WAITING
@@ -56,6 +73,7 @@ fun LockScreen(
                 spriteSize = 96.dp,
                 statusBadgeText = when {
                     isVerifying -> "Verifying Passcode..."
+                    retryAfterSeconds > 0 -> "Unlock Delayed"
                     unlockFailed -> "Incorrect Passcode"
                     password.isNotEmpty() -> "Passcode Ready"
                     else -> "Dreadmire Guard Active"
@@ -72,8 +90,11 @@ fun LockScreen(
             )
             
             Text(
-                text = if (unlockFailed) "That passcode did not match. Try again."
-                    else "Enter your screen lock passcode using the keypad, then tap Unlock.",
+                text = when {
+                    retryAfterSeconds > 0 -> "Too many incorrect attempts. Try again in $retryAfterSeconds seconds."
+                    unlockFailed -> "That passcode did not match. Try again."
+                    else -> "Enter your screen lock passcode using the keypad, then tap Unlock."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -105,20 +126,30 @@ fun LockScreen(
                                     scope.launch {
                                         isVerifying = true
                                         unlockFailed = false
-                                        val unlocked = try {
+                                        val result = try {
                                             onUnlock(password)
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled
                                         } catch (_: Exception) {
-                                            false
+                                            AppLockUnlockResult.Incorrect
                                         } finally {
                                             isVerifying = false
                                         }
-                                        unlockFailed = !unlocked
+                                        when (result) {
+                                            AppLockUnlockResult.Unlocked -> {
+                                                unlockFailed = false
+                                                retryAfterSeconds = 0
+                                            }
+                                            AppLockUnlockResult.Incorrect -> unlockFailed = true
+                                            is AppLockUnlockResult.RateLimited -> {
+                                                unlockFailed = false
+                                                retryAfterSeconds = AppLockThrottlePolicy.retryAfterSeconds(result.remainingMillis)
+                                            }
+                                        }
                                     }
                                 }
                             },
-                            enabled = password.isNotEmpty() && !isVerifying
+                            enabled = password.isNotEmpty() && !isVerifying && retryAfterSeconds == 0
                         ) {
                             Text("Unlock")
                         }

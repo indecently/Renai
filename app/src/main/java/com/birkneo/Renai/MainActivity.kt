@@ -222,6 +222,7 @@ class MainActivity : ComponentActivity() {
                             if (locked) {
                                 LockScreen(
                                     onUnlock = { viewModel.verifyAndUnlock(it) },
+                                    getRetryRemainingMillis = { viewModel.getAppLockRetryRemainingMillis() },
                                     onIncognitoChat = { viewModel.triggerIncognitoChat() }
                                 )
                             } else {

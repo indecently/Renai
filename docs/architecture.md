@@ -83,7 +83,7 @@ Web browsing is optional. `WebBrowsingManager` fetches public HTTP/HTTPS pages, 
 
 - Room schema version 11 stores sessions, messages (including attached text-document context), workspace retrieval chunks, discrete LTM facts, and conversation continuity digests. Explicit migrations cover versions 1 through 11; migration 8→9 backfills legacy session-memory text into fact rows, 9→10 adds the digest and cursor fields, and 10→11 adds text-document fields to messages. Stored chat data in Room SQLite is not encrypted. The version and migration list in `ChatDatabase.kt` are authoritative.
 - DataStore stores settings, including salted PBKDF2 app-lock credentials. The app lock does not encrypt stored conversation data.
-- The passcode screen verifies only after an explicit Unlock action; PBKDF2 hashing and verification run on `Dispatchers.Default` so they do not block Compose input. Incorrect attempts leave the screen locked and show retry guidance.
+- The passcode screen verifies only after an explicit Unlock action; PBKDF2 hashing and verification run on `Dispatchers.Default` so they do not block Compose input. Failed guesses are counted in DataStore; the fifth failure starts a 30-second delay that doubles to a five-minute cap. The active delay survives process restarts, and a successful unlock or passcode change clears the counter.
 - `WorkspaceStorageManager` stores project/file JSON with a mutex, temporary files, replacement writes, and error reporting.
 - Android backup is disabled and the backup/extraction rules exclude internal data.
 - The Android app label is Renai and the application ID is `com.birkneo.Renai`. The build targets Android 15+ and `arm64-v8a`; version and SDK settings in `app/build.gradle.kts` are authoritative.

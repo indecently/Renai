@@ -21,6 +21,8 @@ import com.birkneo.Renai.data.search.ConversationSearchMatch
 import com.birkneo.Renai.di.GemmaContainer
 import com.birkneo.Renai.ui.isolates.SessionSortOrder
 import com.birkneo.Renai.util.HuggingFaceClient
+import com.birkneo.Renai.util.AppLockThrottlePolicy
+import com.birkneo.Renai.util.AppLockUnlockResult
 import com.birkneo.Renai.util.MediaPersistenceManager
 import com.birkneo.Renai.util.ModelFileStoragePolicy
 import java.io.File
@@ -1111,13 +1113,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    suspend fun verifyAndUnlock(password: String): Boolean {
-        return if (settingsManager.verifyAppLockPassword(password)) {
+    suspend fun getAppLockRetryRemainingMillis(): Long {
+        val state = settingsManager.getAppLockThrottleState()
+        return AppLockThrottlePolicy.remainingMillis(state, System.currentTimeMillis())
+    }
+
+    suspend fun verifyAndUnlock(password: String): AppLockUnlockResult {
+        val now = System.currentTimeMillis()
+        val currentState = settingsManager.getAppLockThrottleState()
+        val currentLockout = AppLockThrottlePolicy.remainingMillis(currentState, now)
+        if (currentLockout > 0L) return AppLockUnlockResult.RateLimited(currentLockout)
+
+        if (settingsManager.verifyAppLockPassword(password)) {
+            settingsManager.resetAppLockThrottle()
             _isUnlocked.value = true
-            true
-        } else {
-            false
+            return AppLockUnlockResult.Unlocked
         }
+
+        val failedState = settingsManager.recordAppLockFailure(now)
+        val retryDelay = AppLockThrottlePolicy.remainingMillis(failedState, System.currentTimeMillis())
+        return if (retryDelay > 0L) AppLockUnlockResult.RateLimited(retryDelay)
+        else AppLockUnlockResult.Incorrect
     }
 
     fun estimateTokens(text: String): Int = gemmaInference.estimateTokens(text)

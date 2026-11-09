@@ -2,11 +2,13 @@ package com.birkneo.Renai.settings
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -14,6 +16,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.birkneo.Renai.util.AppLockThrottlePolicy
 import java.security.MessageDigest
 import com.birkneo.Renai.ui.personalization.model.*
 import java.security.SecureRandom
@@ -33,6 +36,8 @@ class SettingsManager(private val context: Context) {
         val ONBOARDING_COMPLETED = androidx.datastore.preferences.core.booleanPreferencesKey("onboarding_completed")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val APP_LOCK_PASSWORD = stringPreferencesKey("app_lock_password")
+        private val APP_LOCK_FAILED_ATTEMPTS = intPreferencesKey("app_lock_failed_attempts")
+        private val APP_LOCK_LOCKED_UNTIL = longPreferencesKey("app_lock_locked_until")
         val TOP_K = intPreferencesKey("top_k")
         val TOP_P = doublePreferencesKey("top_p")
         val COMPUTE_ACCELERATOR = stringPreferencesKey("compute_accelerator")
@@ -350,6 +355,7 @@ class SettingsManager(private val context: Context) {
     suspend fun setAppLockEnabled(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[APP_LOCK_ENABLED] = enabled
+            if (!enabled) clearAppLockThrottle(preferences)
         }
     }
 
@@ -363,7 +369,38 @@ class SettingsManager(private val context: Context) {
             } else {
                 preferences[APP_LOCK_PASSWORD] = hashed
             }
+            clearAppLockThrottle(preferences)
         }
+    }
+
+    internal suspend fun getAppLockThrottleState(): AppLockThrottlePolicy.State =
+        context.dataStore.data.first().let { preferences ->
+            AppLockThrottlePolicy.State(
+                consecutiveFailures = preferences[APP_LOCK_FAILED_ATTEMPTS] ?: 0,
+                lockedUntilEpochMillis = preferences[APP_LOCK_LOCKED_UNTIL] ?: 0L
+            )
+        }
+
+    internal suspend fun recordAppLockFailure(nowEpochMillis: Long): AppLockThrottlePolicy.State {
+        var result = AppLockThrottlePolicy.State()
+        context.dataStore.edit { preferences ->
+            val current = AppLockThrottlePolicy.State(
+                consecutiveFailures = preferences[APP_LOCK_FAILED_ATTEMPTS] ?: 0,
+                lockedUntilEpochMillis = preferences[APP_LOCK_LOCKED_UNTIL] ?: 0L
+            )
+            result = AppLockThrottlePolicy.registerFailure(current, nowEpochMillis)
+            preferences[APP_LOCK_FAILED_ATTEMPTS] = result.consecutiveFailures
+            if (result.lockedUntilEpochMillis > 0L) {
+                preferences[APP_LOCK_LOCKED_UNTIL] = result.lockedUntilEpochMillis
+            } else {
+                preferences.remove(APP_LOCK_LOCKED_UNTIL)
+            }
+        }
+        return result
+    }
+
+    internal suspend fun resetAppLockThrottle() {
+        context.dataStore.edit(::clearAppLockThrottle)
     }
 
     suspend fun verifyAppLockPassword(candidatePassword: String): Boolean {
@@ -476,5 +513,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { preferences ->
             preferences[GGUF_CONTEXT_LENGTH] = contextLength.coerceIn(512, 8192)
         }
+    }
+
+    private fun clearAppLockThrottle(preferences: MutablePreferences) {
+        preferences.remove(APP_LOCK_FAILED_ATTEMPTS)
+        preferences.remove(APP_LOCK_LOCKED_UNTIL)
     }
 }
