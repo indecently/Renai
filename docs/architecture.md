@@ -49,7 +49,7 @@ On a cold session, `ConversationHistoryWindow` seeds the newest contiguous trans
 
 `TtsManager` coordinates speech output and streaming clauses. The `ai/tts/` package handles downloadable neural voices, tokenization, pronunciation, and ONNX synthesis. ONNX session close and voice-model deletion share the inference mutex so a model file cannot be removed while native inference still uses it. Android system TTS is another available path. Speech interruption must stop generation and flush queued playback promptly.
 
-`MediaPersistenceManager` copies attachments into internal storage. Message, exchange, chat, and session deletion remove media files only after the message reference is gone, preserving attachments shared by duplicated chats. Startup cleanup removes orphaned manager-owned media while retaining paths referenced by regular chat rows; this also reclaims files left by incognito sessions lost on process death.
+`MediaPersistenceManager` copies attachments into internal storage on `Dispatchers.IO`, keeping large image or recording copies off the main thread. Message, exchange, chat, and session deletion remove media files only after the message reference is gone, preserving attachments shared by duplicated chats. Startup cleanup removes orphaned manager-owned media while retaining paths referenced by regular chat rows; this also reclaims files left by incognito sessions lost on process death.
 
 ## Workspace and web tools
 

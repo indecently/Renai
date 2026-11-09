@@ -304,6 +304,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed (162 tests). This is coroutine control-flow behavior; no Android device was needed for validation.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Keep attachment persistence off the UI thread
+
+- **Finding:** Sending a chat message copied selected image or audio content into app storage directly inside `viewModelScope.launch`, which uses the main dispatcher by default. Large files and the final `fsync` could stall chat interaction.
+- **Decision:** Perform both attachment persistence operations in one `Dispatchers.IO` block before saving the message and starting inference.
+- **Implementation:** Image and audio copies now run off the main thread; message insertion still occurs only after persistence resolves each URI.
+- **Validation:** `testDebugUnitTest assembleDebug` passed (162 tests). Existing media persistence tests cover atomic copy and failure cleanup; no device was connected for UI responsiveness measurement.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound and constrain optional web fetching
 
 - **Finding:** Model-requested page fetches accepted redirect destinations without revalidation, used unbounded response reads, and did not consistently close OkHttp responses. A redirect could reach a private device or LAN address, and oversized pages could consume unnecessary memory.

@@ -8,8 +8,10 @@ import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
 import com.birkneo.Renai.util.MediaPersistenceManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 fun ChatViewModel.sendMessage(text: String) {
@@ -28,8 +30,10 @@ fun ChatViewModel.sendMessage(text: String) {
         val msgId = UUID.randomUUID().toString()
         
         // PERSIST MEDIA: Move files from temp cache/content URIs to permanent internal storage
-        val persistedImage = MediaPersistenceManager.persistMedia(getApplication(), imageUri)
-        val persistedAudio = MediaPersistenceManager.persistMedia(getApplication(), audioUri)
+        val (persistedImage, persistedAudio) = withContext(Dispatchers.IO) {
+            MediaPersistenceManager.persistMedia(getApplication(), imageUri) to
+                MediaPersistenceManager.persistMedia(getApplication(), audioUri)
+        }
 
         repository.insertMessage(sessionId, ChatMessage(
             id = msgId,
