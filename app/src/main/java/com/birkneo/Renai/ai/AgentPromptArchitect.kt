@@ -32,7 +32,9 @@ RULES:
         activeFile: WorkspaceFile?,
         allFiles: List<WorkspaceFile>,
         userTask: String,
-        extendedChunks: List<CodeChunk> = emptyList()
+        extendedChunks: List<CodeChunk> = emptyList(),
+        extendedChunkLimit: Int = 2,
+        extendedChunkMaxChars: Int = 900
     ): String = buildString {
         append(REACT_SYSTEM_PROMPT.trimIndent())
         append("\n\nPROJECT: ").append(project.name).append(" (").append(project.template.displayName).append(")\n")
@@ -59,8 +61,9 @@ RULES:
         // Workspace RAG Extended Context Injection
         if (extendedChunks.isNotEmpty()) {
             append("\nRAG CONTEXT:\n")
-            extendedChunks.take(2).forEach { chunk ->
-                append(chunk.toPromptSection().take(900)).append("\n")
+            extendedChunks.take(extendedChunkLimit.coerceAtLeast(0)).forEach { chunk ->
+                val section = chunk.toPromptSection(extendedChunkMaxChars)
+                if (section.isNotEmpty()) append(section).append("\n")
             }
         }
 
@@ -72,6 +75,69 @@ RULES:
         append("<observation>\n")
         append(observation.trim())
         append("\n</observation>\n")
+    }
+
+    /** Joins the initial task and newest tool turns without exceeding the prompt character cap. */
+    fun buildBudgetedPrompt(basePrompt: String, turnHistory: List<String>, maxChars: Int): String {
+        if (maxChars <= 0) return ""
+        if (turnHistory.isEmpty() || basePrompt.length >= maxChars) return fitBasePrompt(basePrompt, maxChars)
+
+        val separator = "\n"
+        val footer = "\nNext <thought> and <action>:\n"
+        val availableWithHistory = maxChars - basePrompt.length - separator.length - footer.length
+        if (availableWithHistory <= 0) return fitBasePrompt(basePrompt, maxChars)
+
+        val recentTurns = mutableListOf<String>()
+        var remaining = availableWithHistory
+        for (turn in turnHistory.asReversed()) {
+            val delimiterCost = if (recentTurns.isEmpty()) 0 else 1
+            val turnBudget = remaining - delimiterCost
+            if (turn.length <= turnBudget) {
+                recentTurns.add(0, turn)
+                remaining -= turn.length + delimiterCost
+            } else {
+                if (recentTurns.isEmpty() && turnBudget > 0) {
+                    recentTurns.add(fitObservationTurn(turn, turnBudget))
+                }
+                break
+            }
+        }
+
+        return buildString {
+            append(basePrompt).append(separator)
+            append(recentTurns.joinToString("\n"))
+            append(footer)
+        }.take(maxChars)
+    }
+
+    private fun fitObservationTurn(turn: String, maxChars: Int): String {
+        if (turn.length <= maxChars) return turn
+        val openingTag = "<observation>"
+        val closingTag = "</observation>"
+        val observationStart = turn.indexOf(openingTag)
+        val observationEnd = turn.lastIndexOf(closingTag)
+        if (observationStart < 0 || observationEnd < observationStart) return turn.take(maxChars)
+
+        val contentStart = observationStart + openingTag.length
+        val prefix = turn.substring(0, contentStart)
+        val suffix = turn.substring(observationEnd)
+        val marker = "\n[observation clipped to fit agent context]\n"
+        val contentBudget = maxChars - prefix.length - suffix.length - marker.length
+        if (contentBudget <= 0) return turn.take(maxChars)
+
+        return prefix + turn.substring(contentStart, observationEnd).take(contentBudget) + marker + suffix
+    }
+
+    private fun fitBasePrompt(basePrompt: String, maxChars: Int): String {
+        if (basePrompt.length <= maxChars) return basePrompt
+        val taskMarker = "\nUSER TASK: "
+        val taskStart = basePrompt.lastIndexOf(taskMarker)
+        if (taskStart < 0) return basePrompt.take(maxChars)
+
+        val taskAndInstructions = basePrompt.substring(taskStart)
+        if (taskAndInstructions.length >= maxChars) return basePrompt.take(maxChars)
+
+        return basePrompt.take(maxChars - taskAndInstructions.length) + taskAndInstructions
     }
 
     // Retained for backward-compatibility if referenced elsewhere

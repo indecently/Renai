@@ -1,6 +1,7 @@
 package com.birkneo.Renai.ai.agent
 
 import com.birkneo.Renai.ai.AgentPromptArchitect
+import com.birkneo.Renai.ai.AgentContextBudget
 import com.birkneo.Renai.ai.GemmaInference
 import com.birkneo.Renai.ui.workspace.models.WorkspaceFile
 import com.birkneo.Renai.ui.workspace.models.WorkspaceProject
@@ -46,6 +47,7 @@ class AgentLoopOrchestrator(
             },
             workspaceRagPipeline = workspaceRagPipeline
         )
+        val contextBudget = AgentContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
 
         // Workspace RAG Extended Context Pre-pass
         val extendedChunks = if (workspaceRagPipeline != null) {
@@ -53,7 +55,7 @@ class AgentLoopOrchestrator(
             val chunks = workspaceRagPipeline.retrieveExtendedContext(
                 query = userTask,
                 files = getFiles(),
-                topK = 2,
+                topK = contextBudget.ragChunkCount,
                 excludedFilePaths = excluded
             )
             if (chunks.isNotEmpty()) {
@@ -71,7 +73,9 @@ class AgentLoopOrchestrator(
             activeFile = activeFile,
             allFiles = getFiles(),
             userTask = userTask,
-            extendedChunks = extendedChunks
+            extendedChunks = extendedChunks,
+            extendedChunkLimit = contextBudget.ragChunkCount,
+            extendedChunkMaxChars = contextBudget.ragChunkMaxChars
         )
 
         val turnHistory = mutableListOf<String>()
@@ -85,7 +89,11 @@ class AgentLoopOrchestrator(
             executionTrace.addEvent(TraceEvent.Thought("Turn $step/$maxSteps: Formulating action plan..."))
 
             var turnOutput = ""
-            val fullPrompt = buildBudgetedPrompt(basePrompt, turnHistory, maxChars = 6600)
+            val fullPrompt = AgentPromptArchitect.buildBudgetedPrompt(
+                basePrompt = basePrompt,
+                turnHistory = turnHistory,
+                maxChars = contextBudget.promptMaxChars
+            )
 
             val turnStartMs = System.currentTimeMillis()
             var firstTokenMs = 0L
@@ -215,7 +223,7 @@ class AgentLoopOrchestrator(
                     val observation = if (isAlreadyActive) {
                         "File '${action.path}' is already shown in CURRENT ACTIVE FILE above. Proceed directly with <action name=\"stage_edit\" path=\"${action.path}\"> or <action name=\"final_answer\">."
                     } else {
-                        toolExecutor.execute(action).take(1400)
+                        toolExecutor.execute(action).take(contextBudget.toolObservationMaxChars)
                     }
                     val displayObs = if (observation.length > 250) observation.take(250) + "..." else observation
                     executionTrace.addEvent(TraceEvent.Observation(displayObs))
@@ -228,7 +236,7 @@ class AgentLoopOrchestrator(
 
                 is AgentAction.ListFiles -> {
                     executionTrace.addEvent(TraceEvent.ToolExecution("list_files", project.name))
-                    val observation = toolExecutor.execute(action)
+                    val observation = toolExecutor.execute(action).take(contextBudget.toolObservationMaxChars)
                     executionTrace.addEvent(TraceEvent.Observation(observation))
                     turnHistory.add(
                         "<thought>$compactThought</thought>\n<action name=\"list_files\"/>\n" +
@@ -239,7 +247,7 @@ class AgentLoopOrchestrator(
 
                 is AgentAction.SemanticSearch -> {
                     executionTrace.addEvent(TraceEvent.ToolExecution("semantic_search", action.query))
-                    val observation = toolExecutor.execute(action).take(1200)
+                    val observation = toolExecutor.execute(action).take(contextBudget.toolObservationMaxChars)
                     val displayObs = if (observation.length > 250) observation.take(250) + "..." else observation
                     executionTrace.addEvent(TraceEvent.Observation(displayObs))
                     turnHistory.add(
@@ -253,7 +261,7 @@ class AgentLoopOrchestrator(
                 is AgentAction.FetchWebPage,
                 is AgentAction.OpenBrowser -> {
                     executionTrace.addEvent(TraceEvent.ToolExecution("web_tool", "Web tools restricted to Main Chat"))
-                    val observation = toolExecutor.execute(action)
+                    val observation = toolExecutor.execute(action).take(contextBudget.toolObservationMaxChars)
                     executionTrace.addEvent(TraceEvent.Observation(observation))
                     turnHistory.add(
                         "<thought>$compactThought</thought>\n" +
@@ -287,27 +295,4 @@ class AgentLoopOrchestrator(
         }
     }
 
-    private fun buildBudgetedPrompt(
-        basePrompt: String,
-        turnHistory: List<String>,
-        maxChars: Int
-    ): String {
-        if (turnHistory.isEmpty()) return basePrompt.take(maxChars)
-        val recentTurns = mutableListOf<String>()
-        var remaining = (maxChars - basePrompt.length).coerceAtLeast(600)
-        for (turn in turnHistory.asReversed()) {
-            if (turn.length <= remaining || recentTurns.isEmpty()) {
-                recentTurns.add(0, turn.take(remaining))
-                remaining -= turn.length
-            } else {
-                break
-            }
-        }
-        return buildString {
-            append(basePrompt.take((maxChars - 600).coerceAtLeast(1800)))
-            append("\n")
-            recentTurns.forEach { append(it).append("\n") }
-            append("\nNext <thought> and <action>:\n")
-        }
-    }
 }

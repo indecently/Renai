@@ -55,3 +55,11 @@
 - **Implementation:** Assistant retrieval now scales fact count, episodic count/snippet size, and transcript scan depth with model capacity. Cold seeding uses the token-estimated history window instead of fixed line truncation and incorporates the conversation digest.
 - **Validation:** `testDebugUnitTest assembleDebug` passed for the full JVM test suite and debug APK.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Coding-agent context scaling and prompt cap enforcement
+
+- **Finding:** Coding-agent prompts capped at 6,600 characters and two 900-character RAG chunks regardless of model capacity. The turn-history builder could exceed its configured cap when a single observation did not fit.
+- **Decision:** Scale the overall agent prompt and retrieved chunk allowances above 4K, retain the 3,200-character active-file cap and 1,800-character tool-observation cap, and make prompt assembly strictly honor its limit.
+- **Implementation:** Added `AgentContextBudget`; retrieval and prompt construction use it. Shared `CodeChunk.toPromptSection(maxChars)` now preserves whole source lines and accurate line ranges for agent RAG excerpts. Prompt assembly retains the newest tool turn and clips its observation with balanced tags when needed. List-file, read-file, and semantic-search observations are capped at 1,800 characters.
+- **Validation:** Targeted `AgentContextBudgetTest` and `WorkspaceRagPipelineTest` passed; full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

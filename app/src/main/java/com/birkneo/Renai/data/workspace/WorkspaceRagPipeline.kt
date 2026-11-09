@@ -23,14 +23,34 @@ data class CodeChunk(
     val content: String,
     val headerHint: String? = null
 ) {
-    fun toPromptSection(): String = buildString {
-        append("--- [File: ").append(filePath).append(" | Lines: ").append(startLine).append("-").append(endLine)
-        if (!headerHint.isNullOrBlank()) {
-            append(" | ").append(headerHint)
+    fun toPromptSection(maxChars: Int = Int.MAX_VALUE): String {
+        if (maxChars <= 0) return ""
+
+        fun render(content: String, displayedEndLine: Int): String = buildString {
+            append("--- [File: ").append(filePath).append(" | Lines: ").append(startLine).append("-").append(displayedEndLine)
+            if (!headerHint.isNullOrBlank()) {
+                append(" | ").append(headerHint)
+            }
+            append("] ---\n")
+            append(content.trimEnd())
+            append("\n")
         }
-        append("] ---\n")
-        append(content.trimEnd())
-        append("\n")
+
+        val fullSection = render(content, endLine)
+        if (fullSection.length <= maxChars) return fullSection
+
+        val lines = content.trimEnd().lines()
+        for (lineCount in lines.size downTo 1) {
+            val omittedCount = lines.size - lineCount
+            val excerptContent = buildString {
+                append(lines.take(lineCount).joinToString("\n"))
+                if (omittedCount > 0) append("\n// ... [$omittedCount more source lines omitted]")
+            }
+            val excerptEndLine = (startLine + lineCount - 1).coerceAtMost(endLine)
+            val excerpt = render(excerptContent, excerptEndLine)
+            if (excerpt.length <= maxChars) return excerpt
+        }
+        return ""
     }
 }
 
@@ -742,35 +762,12 @@ class WorkspaceRagPipeline(
             val section = chunk.toPromptSection()
             val remaining = maxChars - sb.length
             if (section.length + 1 > remaining) {
-                truncatedChunkSection(chunk, remaining)?.let(sb::append)
+                chunk.toPromptSection(remaining).takeIf(String::isNotEmpty)?.let(sb::append)
                 break
             }
             sb.append(section).append("\n")
         }
         return sb.toString().trimEnd()
-    }
-
-    /** Keeps source lines whole and makes the displayed range match the included code. */
-    private fun truncatedChunkSection(chunk: CodeChunk, maxChars: Int): String? {
-        if (maxChars <= 0) return null
-        val lines = chunk.content.trimEnd().lines()
-        if (lines.isEmpty()) return null
-
-        for (lineCount in lines.size downTo 1) {
-            val omittedCount = lines.size - lineCount
-            val excerptContent = buildString {
-                append(lines.take(lineCount).joinToString("\n"))
-                if (omittedCount > 0) {
-                    append("\n// ... [$omittedCount more source lines omitted]")
-                }
-            }
-            val excerpt = chunk.copy(
-                endLine = (chunk.startLine + lineCount - 1).coerceAtMost(chunk.endLine),
-                content = excerptContent
-            ).toPromptSection()
-            if (excerpt.length <= maxChars) return excerpt
-        }
-        return null
     }
 
     fun clearCache() {
