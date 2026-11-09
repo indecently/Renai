@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -75,6 +77,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     internal val _modelStatus = MutableStateFlow<ModelStatus>(ModelStatus.NotLoaded)
     val modelStatus: StateFlow<ModelStatus> = _modelStatus.asStateFlow()
+    internal val modelOperationGeneration = AtomicLong(0L)
+    private val modelOperationMutex = Mutex()
 
     internal val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
@@ -672,59 +676,105 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadModel(path: String) {
+        val operation = modelOperationGeneration.incrementAndGet()
         viewModelScope.launch {
-            _modelStatus.value = ModelStatus.Loading(0f)
-            val temperature = settingsManager.temperature.first()
-            val maxTokens = settingsManager.maxTokens.first()
-            val topK = settingsManager.topK.first()
-            val topP = settingsManager.topP.first()
-            val minP = settingsManager.minP.first()
-            val repeatPenalty = settingsManager.repeatPenalty.first()
-            val contextLength = settingsManager.ggufContextLength.first()
-            val cpuThreads = settingsManager.cpuThreadCount.first()
-
-            val detectedEngine = com.birkneo.Renai.ai.engine.EngineType.detectFromPath(path)
-            val accelerator = if (detectedEngine == com.birkneo.Renai.ai.engine.EngineType.GGUF) {
-                settingsManager.ggufAccelerator.first()
-            } else {
-                settingsManager.computeAccelerator.first()
-            }
-
-            val status = gemmaInference.loadModel(
-                modelPathOrUri = path,
-                temperature = temperature,
-                maxTokens = maxTokens,
-                topK = topK,
-                topP = topP,
-                minP = minP,
-                repeatPenalty = repeatPenalty,
-                contextLength = contextLength,
-                cpuThreads = cpuThreads,
-                accelerator = accelerator
-            ) { progress ->
-                _modelStatus.value = ModelStatus.Loading(progress)
-            }
-            _modelStatus.value = status
-            if (status is ModelStatus.Ready) {
-                ModelPersistenceService.start(getApplication())
-                inferenceSessionId = null
-                settingsManager.setInferenceEngineType(detectedEngine.name)
-                gemmaInference.getLoadedModelPath()?.let { loadedPath ->
-                    settingsManager.setModelPath(loadedPath)
-                }
-            } else if (status is ModelStatus.Error) {
-                settingsManager.setModelPath("")
-            }
+            modelOperationMutex.withLock { loadModelLocked(path, operation) }
         }
     }
 
+    private suspend fun loadModelLocked(path: String, operation: Long) {
+        if (modelOperationGeneration.get() != operation) return
+        _modelStatus.value = ModelStatus.Loading(0f)
+        val temperature = settingsManager.temperature.first()
+        val maxTokens = settingsManager.maxTokens.first()
+        val topK = settingsManager.topK.first()
+        val topP = settingsManager.topP.first()
+        val minP = settingsManager.minP.first()
+        val repeatPenalty = settingsManager.repeatPenalty.first()
+        val contextLength = settingsManager.ggufContextLength.first()
+        val cpuThreads = settingsManager.cpuThreadCount.first()
+
+        val detectedEngine = com.birkneo.Renai.ai.engine.EngineType.detectFromPath(path)
+        val accelerator = if (detectedEngine == com.birkneo.Renai.ai.engine.EngineType.GGUF) {
+            settingsManager.ggufAccelerator.first()
+        } else {
+            settingsManager.computeAccelerator.first()
+        }
+
+        val status = gemmaInference.loadModel(
+            modelPathOrUri = path,
+            temperature = temperature,
+            maxTokens = maxTokens,
+            topK = topK,
+            topP = topP,
+            minP = minP,
+            repeatPenalty = repeatPenalty,
+            contextLength = contextLength,
+            cpuThreads = cpuThreads,
+            accelerator = accelerator
+        ) { progress ->
+            if (modelOperationGeneration.get() == operation) {
+                _modelStatus.value = ModelStatus.Loading(progress)
+            }
+        }
+        if (modelOperationGeneration.get() != operation) return
+        _modelStatus.value = status
+        if (status is ModelStatus.Ready) {
+            ModelPersistenceService.start(getApplication())
+            if (modelOperationGeneration.get() != operation) {
+                ModelPersistenceService.stop(getApplication())
+                return
+            }
+            inferenceSessionId = null
+            settingsManager.setInferenceEngineType(detectedEngine.name)
+            if (modelOperationGeneration.get() == operation) {
+                gemmaInference.getLoadedModelPath()?.let { loadedPath ->
+                    settingsManager.setModelPath(loadedPath)
+                }
+            }
+        } else if (status is ModelStatus.Error) {
+            settingsManager.setModelPath("")
+        }
+    }
+
+    internal suspend fun <T> withChatModelTemporarilyUnloaded(block: suspend () -> T): T =
+        modelOperationMutex.withLock {
+            val modelPathToRestore = if (_modelStatus.value is ModelStatus.Ready) {
+                gemmaInference.getLoadedModelPath()
+            } else null
+            val operation = modelOperationGeneration.incrementAndGet()
+            if (modelPathToRestore != null) {
+                gemmaInference.close()
+                inferenceSessionId = null
+                _modelStatus.value = ModelStatus.NotLoaded
+                ModelPersistenceService.stop(getApplication())
+            }
+
+            try {
+                block()
+            } finally {
+                if (modelPathToRestore != null &&
+                    File(modelPathToRestore).exists() &&
+                    modelOperationGeneration.get() == operation
+                ) {
+                    loadModelLocked(modelPathToRestore, operation)
+                }
+            }
+        }
+
     fun unloadModel() {
+        val operation = modelOperationGeneration.incrementAndGet()
         stopGeneration()
         stopSpeaking()
         viewModelScope.launch {
-            gemmaInference.close()
-            _modelStatus.value = ModelStatus.NotLoaded
-            settingsManager.setModelPath("")
+            modelOperationMutex.withLock {
+                if (modelOperationGeneration.get() != operation) return@withLock
+                gemmaInference.close()
+                if (modelOperationGeneration.get() == operation) {
+                    _modelStatus.value = ModelStatus.NotLoaded
+                    settingsManager.setModelPath("")
+                }
+            }
         }
         ModelPersistenceService.stop(getApplication())
     }

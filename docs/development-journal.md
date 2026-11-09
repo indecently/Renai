@@ -344,6 +344,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed; no direct Voice Call state-machine unit test exists.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Serialize model selection and unload operations
+
+- **Finding:** Engine calls had an internal mutex, but `ChatViewModel` could still publish progress and settings from older overlapping load requests after a newer request began. Image generation also closed and restored the chat engine outside the ViewModel's model-operation queue.
+- **Decision:** Serialize chat-model load, unload, and temporary suspension at the ViewModel boundary. Use an operation generation so obsolete requests do not publish status or settings; hold the same queue while the image generator temporarily uses the device.
+- **Implementation:** Added a model-operation mutex and generation guard, extracted the locked load routine, and routed local image generation through a `try/finally` model-suspension lease that restores the previous chat model unless a newer load or unload request supersedes it.
+- **Validation:** Pending `testDebugUnitTest assembleDebug`. No device was connected for overlapping-load or memory-pressure testing.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound and constrain optional web fetching
 
 - **Finding:** Model-requested page fetches accepted redirect destinations without revalidation, used unbounded response reads, and did not consistently close OkHttp responses. A redirect could reach a private device or LAN address, and oversized pages could consume unnecessary memory.
