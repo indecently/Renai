@@ -10,6 +10,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
@@ -199,6 +202,7 @@ class NeuralTtsModelManager(context: Context) {
         const val LEXICON_FILE_NAME = "lexicon-us-en.txt"
         const val LEXICON_URL = "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/main/lexicon-us-en.txt"
         const val STYLE_DIM = 256
+        private const val MAX_RANGE_REQUESTS = 32
     }
 
     fun getModelFile(tier: TtsEngineTier): File? {
@@ -397,6 +401,8 @@ class NeuralTtsModelManager(context: Context) {
     fun deleteTierModel(tier: TtsEngineTier) {
         getModelFile(tier)?.let {
             if (it.exists()) it.delete()
+            File(it.parentFile, "${it.name}.part").delete()
+            File(it.parentFile, "${it.name}.part.etag").delete()
         }
         refreshStatus(tier)
     }
@@ -406,51 +412,144 @@ class NeuralTtsModelManager(context: Context) {
         destination: File,
         onProgress: (Float) -> Unit
     ) {
+        destination.parentFile?.mkdirs()
         val tempFile = File(destination.parentFile, "${destination.name}.part")
-        val existingBytes = if (tempFile.exists()) tempFile.length() else 0L
+        val validatorFile = File(destination.parentFile, "${destination.name}.part.etag")
+        var existingBytes = tempFile.takeIf { it.isFile }?.length() ?: 0L
+        var savedValidator = validatorFile.takeIf { it.isFile }
+            ?.readText()
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
 
-        val requestBuilder = Request.Builder()
-            .url(url)
-            .header("User-Agent", "Renai-Android/0.8.0.2")
-
-        if (existingBytes > 0L) {
-            requestBuilder.header("Range", "bytes=$existingBytes-")
+        // Never append old bytes when the server did not give us a validator for that partial file.
+        if (existingBytes > 0L && savedValidator == null) {
+            check(tempFile.delete()) { "Could not reset the incomplete ${destination.name} download." }
+            existingBytes = 0L
         }
 
-        httpClient.newCall(requestBuilder.build()).execute().use { response ->
-            if (!response.isSuccessful && response.code != 416) {
-                if (existingBytes > 0L) tempFile.delete()
-                throw IllegalStateException("HTTP ${response.code} downloading ${destination.name}")
+        repeat(MAX_RANGE_REQUESTS) {
+            val requestBuilder = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Renai-Android/0.8.0.2")
+            if (existingBytes > 0L) {
+                requestBuilder.header("Range", "bytes=$existingBytes-")
+                savedValidator?.let { requestBuilder.header("If-Range", it) }
             }
 
-            val isResume = response.code == 206
-            val body = response.body ?: throw IllegalStateException("Empty response body for ${destination.name}")
-            val contentLength = body.contentLength()
-            val totalBytes = if (contentLength > 0) {
-                if (isResume) existingBytes + contentLength else contentLength
-            } else -1L
-
-            body.byteStream().use { input ->
-                FileOutputStream(tempFile, isResume).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var downloaded = if (isResume) existingBytes else 0L
-                    var read: Int
-                    while (input.read(buffer).also { read = it } != -1) {
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        if (totalBytes > 0L) {
-                            onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
-                        }
+            httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                if (response.code == 416) {
+                    val total = TtsDownloadTransferPolicy.totalForUnsatisfiedRange(response.header("Content-Range"))
+                    if (total != null && tempFile.length() == total && promoteCompletedFile(tempFile, validatorFile, destination)) {
+                        onProgress(1f)
+                        return
                     }
-                    output.flush()
+                    tempFile.delete()
+                    validatorFile.delete()
+                    throw IllegalStateException("The incomplete ${destination.name} download could not be resumed.")
                 }
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("HTTP ${response.code} downloading ${destination.name}")
+                }
+
+                val body = response.body
+                    ?: throw IllegalStateException("Empty response body for ${destination.name}")
+                val plan = TtsDownloadTransferPolicy.resolve(
+                    responseCode = response.code,
+                    existingBytes = existingBytes,
+                    contentRange = response.header("Content-Range"),
+                    contentLength = body.contentLength()
+                ) ?: run {
+                    tempFile.delete()
+                    validatorFile.delete()
+                    throw IllegalStateException("The server returned an invalid byte range for ${destination.name}.")
+                }
+
+                val responseValidator = response.header("ETag")?.trim()?.takeIf(String::isNotEmpty)
+                if (plan.append && savedValidator != null && responseValidator != null && responseValidator != savedValidator) {
+                    tempFile.delete()
+                    validatorFile.delete()
+                    throw IllegalStateException("The ${destination.name} file changed during its download. Retry it.")
+                }
+                if (plan.append && tempFile.length() != plan.expectedStart) {
+                    throw IllegalStateException("The partial ${destination.name} file changed during its download.")
+                }
+                if (!plan.append && tempFile.exists() && !tempFile.delete()) {
+                    throw IllegalStateException("Could not restart the ${destination.name} download.")
+                }
+                if (responseValidator != null) {
+                    validatorFile.writeText(responseValidator)
+                    savedValidator = responseValidator
+                } else if (!plan.append) {
+                    validatorFile.delete()
+                    savedValidator = null
+                }
+
+                var responseBytes = 0L
+                body.byteStream().use { input ->
+                    FileOutputStream(tempFile, plan.append).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            responseBytes += read
+                            val downloadedBytes = plan.expectedStart + responseBytes
+                            plan.expectedTotalBytes?.takeIf { it > 0L }?.let { total ->
+                                onProgress((downloadedBytes.toFloat() / total).coerceIn(0f, 1f))
+                            }
+                        }
+                        output.fd.sync()
+                    }
+                }
+
+                if (plan.expectedResponseBytes != null && responseBytes != plan.expectedResponseBytes) {
+                    throw IllegalStateException("The ${destination.name} download ended before its byte range was complete.")
+                }
+                val completedBytes = tempFile.length()
+                val expectedTotal = plan.expectedTotalBytes
+                if (expectedTotal == null) {
+                    throw IllegalStateException("The server did not report a complete size for ${destination.name}.")
+                }
+                if (completedBytes > expectedTotal) {
+                    tempFile.delete()
+                    validatorFile.delete()
+                    throw IllegalStateException("The ${destination.name} download exceeded its expected size.")
+                }
+                if (completedBytes < expectedTotal) {
+                    check(completedBytes > existingBytes) {
+                        "The server made no progress downloading ${destination.name}."
+                    }
+                    existingBytes = completedBytes
+                    savedValidator = responseValidator ?: savedValidator
+                    return@use
+                }
+                if (!promoteCompletedFile(tempFile, validatorFile, destination)) {
+                    throw IllegalStateException("Could not activate the downloaded ${destination.name} file.")
+                }
+                onProgress(1f)
+                return
             }
         }
+        throw IllegalStateException("The server returned too many partial ranges for ${destination.name}.")
+    }
 
-        if (destination.exists()) destination.delete()
-        if (!tempFile.renameTo(destination)) {
-            tempFile.copyTo(destination, overwrite = true)
-            tempFile.delete()
+    private fun promoteCompletedFile(tempFile: File, validatorFile: File, destination: File): Boolean {
+        return try {
+            try {
+                Files.move(
+                    tempFile.toPath(),
+                    destination.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tempFile.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            validatorFile.delete()
+            true
+        } catch (_: Exception) {
+            false
         }
     }
+
 }

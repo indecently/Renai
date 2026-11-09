@@ -615,3 +615,11 @@
 - **Implementation:** The one-shot completion holder now returns a generation on registration and accepts a generation-checked consume. System-TTS clauses use unique per-turn prefixes, and neural completion uses the same generation guard.
 - **Validation:** Added tests that verify current utterance IDs match, stale IDs do not match, and an older completion generation cannot consume a newer callback. `testDebugUnitTest assembleDebug` passed. No device was attached to reproduce platform callback timing.
 - **Experiments / unsuccessful attempts:** The first patch expected different import and callback context than the current file; it made no changes. Applied smaller edits after inspecting the actual code.
+
+## 2026-11-09 — Validate resumable neural TTS downloads
+
+- **Finding:** The TTS asset downloader appended any HTTP 206 response without checking its byte range and promoted `.part` files even when the transfer stopped early. A truncated ONNX model could therefore appear installed.
+- **Decision:** Validate range offsets, response lengths, ETags, and final file size, retain only resumable partial data, and atomically promote an asset after the advertised total is present.
+- **Implementation:** Added a pure transfer planner, validator sidecars for safe range resumes, bounded handling of segmented responses, and atomic final-file promotion. Deleting a neural TTS tier now also clears that model's partial transfer and validator files.
+- **Validation:** Added range, response-length, and HTTP 416 policy tests. `testDebugUnitTest assembleDebug` passed. No device or live interrupted transfer was used for end-to-end verification.
+- **Experiments / unsuccessful attempts:** None.
