@@ -296,6 +296,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed (162 tests). No Android device was connected for keypad or layout runtime validation.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Preserve cancellation in chat operations
+
+- **Finding:** Message editing, response regeneration, and background LTM consolidation caught generic `Exception`. Kotlin coroutine cancellation is an exception too, so lifecycle cancellation could be swallowed and the operation could execute its normal failure path after its owner was gone.
+- **Decision:** Rethrow `CancellationException` before ordinary error handling in these ViewModel-scoped operations.
+- **Implementation:** Message edits now log actual storage failures without swallowing cancellation. Regeneration and LTM consolidation preserve cancellation while retaining their cleanup and normal failure handling.
+- **Validation:** `testDebugUnitTest assembleDebug` passed (162 tests). This is coroutine control-flow behavior; no Android device was needed for validation.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound and constrain optional web fetching
 
 - **Finding:** Model-requested page fetches accepted redirect destinations without revalidation, used unbounded response reads, and did not consistently close OkHttp responses. A redirect could reach a private device or LAN address, and oversized pages could consume unnecessary memory.

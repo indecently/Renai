@@ -87,8 +87,10 @@ fun ChatViewModel.editMessage(messageId: String, newText: String) {
         try {
             repository.updateMessageText(sessionId, messageId, newText)
             inferenceSessionId = null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            e.printStackTrace()
+            android.util.Log.e("MessageOperations", "Unable to edit message $messageId", e)
         }
     }
 }
@@ -129,9 +131,12 @@ fun ChatViewModel.regenerateResponse() {
                     retriggerInference(userMsg.text, userMsg.imageUri, userMsg.audioUri, userMsg.id)
                 }
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             _isGenerating.value = false
             ModelPersistenceService.updateStatus(getApplication(), false)
+            android.util.Log.e("MessageOperations", "Unable to regenerate the last response", e)
         }
     }
 }
@@ -222,6 +227,8 @@ fun ChatViewModel.generateLongTermMemory(sessionId: String, allowAfterTurn: Bool
                             "LTM reconciled: ${reconciled.activeFacts.size} active, ${reconciled.invalidatedFacts.size} invalidated (KV cache preserved)."
                         )
                     }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
                     android.util.Log.e("ChatViewModel", "LTM generation failed", e)
                 } finally {
