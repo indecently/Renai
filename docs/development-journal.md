@@ -431,3 +431,11 @@
 - **Implementation:** Declared an application-scoped signature permission and attached it to the exported receiver. The system assistant and Quick Settings Tile paths continue to invoke their services directly.
 - **Validation:** `testDebugUnitTest assembleDebug` completed successfully; unit tests were up to date. Inspected the packaged debug manifest and confirmed the resolved permission has `protectionLevel="signature"` and is required by the receiver.
 - **Experiments / unsuccessful attempts:** The first patch context did not match the manifest comment and was reapplied using the current manifest text.
+
+## 2026-11-09 — Keep conversation content out of diagnostic logs
+
+- **Finding:** Successful chat inference logged the complete raw model response, embedding diagnostics logged the first 20 characters of input text, and the assistant test receiver logged prompt contents.
+- **Decision:** Retain operational diagnostics while logging only content length and elapsed time, never user text or model output.
+- **Implementation:** Replaced response and prompt logging with character counts; embedding diagnostics now report input length and duration only.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. A source search confirmed the content-bearing log statements are gone.
+- **Experiments / unsuccessful attempts:** None.

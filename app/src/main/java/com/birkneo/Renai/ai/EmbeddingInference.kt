@@ -231,7 +231,7 @@ class EmbeddingInference(private val context: Context) {
                     putInCache(cacheKey, normalized)
                 }
                 val duration = System.currentTimeMillis() - startTime
-                android.util.Log.d("EmbeddingInference", "MediaPipe Embed: \"${text.take(20)}...\" in ${duration}ms")
+                android.util.Log.d("EmbeddingInference", "MediaPipe embed completed for ${text.length} characters in ${duration}ms")
                 normalized
             } catch (e: Exception) {
                 android.util.Log.e("EmbeddingInference", "MediaPipe TextEmbedder inference error", e)

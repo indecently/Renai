@@ -49,7 +49,7 @@ class AssistantTriggerReceiver : BroadcastReceiver() {
             }
             ACTION_SUBMIT_TEST_PROMPT -> {
                 val prompt = intent.getStringExtra(EXTRA_PROMPT_TEXT) ?: "Hello Renai, confirm digital assistant background inference."
-                Log.i(TAG, "Direct prompt injection test received: '$prompt'")
+                Log.i(TAG, "Direct test prompt received (${prompt.length} characters)")
                 val manager = GemmaContainer.getAssistantInferenceManager(context)
                 manager.submitPrompt(promptText = prompt, forceIncludeScreenContext = false)
             }

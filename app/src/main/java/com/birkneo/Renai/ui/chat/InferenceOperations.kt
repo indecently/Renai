@@ -464,7 +464,10 @@ internal fun ChatViewModel.retriggerInference(
                                         finalFullText = finalFullText.removeSuffix(stopSeq)
                                     }
                                 }
-                                android.util.Log.i("InferenceOperations", "Stream completed. Raw output: [$finalFullText]")
+                                android.util.Log.i(
+                                    "InferenceOperations",
+                                    "Stream completed with ${finalFullText.length} output characters."
+                                )
                                 val THOUGHT_END_REGEX = Regex("(?i)</think>|</thought>|<channel\\|>")
                                 val THOUGHT_START_REGEX = Regex("(?i)<think>|<thought>|<\\|channel>thought")
                                 val finalResponse = if (finalFullText.contains(THOUGHT_END_REGEX)) {
