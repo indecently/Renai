@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Restore exported conversations
+
+- **Finding:** Conversation archives could be exported with attachments but had no restore path, leaving the archive feature one-way.
+- **Decision:** Make the home FAB a discoverable entry for restoring a conversation archive. Restore each archive into a new regular chat with fresh IDs; source incognito exports stay temporary only until the user explicitly imports them, and imported chats are persistent.
+- **Implementation:** Added a versioned structured transcript manifest while keeping the Markdown transcript, plus a backwards-compatible importer for earlier Markdown-only RenAI ZIP archives. ZIP extraction rejects unsafe paths, duplicate/unknown entries, missing references, oversized messages, too many entries, and more than 512 MiB expanded content. Attachments are staged in cache, copied into managed app-private media, inserted with the transcript in one Room transaction, and cleaned on failures or cancellation.
+- **Validation:** Added round-trip tests for messages and image/audio/document attachments, legacy archive import, path traversal rejection, missing media rejection, and oversized message rejection. `testDebugUnitTest` passed. Debug APK assembly is being rechecked.
+- **Experiments / unsuccessful attempts:** The first compile exposed JSON builder scalar type mismatches and missing primitive imports; both were corrected before tests passed.
+
 ## 2026-11-09 — Accept shared WAV audio in chat
 
 - **Finding:** Android share targets accepted text and images, while chat already supports app-private audio attachments and local audio-capable model input. WAV recordings shared from another app had no path into that composer flow.

@@ -39,6 +39,7 @@ import com.birkneo.Renai.ui.theme.AppIcons
 import com.birkneo.Renai.ui.theme.RenaiMotion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -119,6 +120,37 @@ fun IsolatesScreen(
                     snackbarHostState.showSnackbar(
                         "Could not export conversation: ${error.message ?: "storage error"}"
                     )
+                }
+            }
+        }
+    }
+    val archiveImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val stagingDirectory = File(
+                    context.cacheDir,
+                    "conversation-import-${java.util.UUID.randomUUID()}"
+                )
+                try {
+                    val archive = withContext(Dispatchers.IO) {
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: error("Could not open the selected conversation archive.")
+                        input.use { ConversationArchiveImporter.extract(it, stagingDirectory) }
+                    }
+                    val restored = withContext(Dispatchers.IO) {
+                        viewModel.restoreConversationArchive(archive)
+                    }
+                    snackbarHostState.showSnackbar("${restored.title} restored.")
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    snackbarHostState.showSnackbar(
+                        "Could not restore conversation: ${error.message ?: "invalid archive"}"
+                    )
+                } finally {
+                    withContext(NonCancellable + Dispatchers.IO) { stagingDirectory.deleteRecursively() }
                 }
             }
         }
@@ -450,6 +482,11 @@ fun IsolatesScreen(
                     imageGenerationInProgress = localImageGeneration.isGenerating,
                     onOpenWorkspace = onNavigateToWorkspace,
                     onOpenImageGeneration = onNavigateToImageGeneration,
+                    onImportConversationArchive = {
+                        archiveImportLauncher.launch(
+                            arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+                        )
+                    },
                     onNewSession = { isIncognito, preallocatedSessionId ->
                         viewModel.createNewSession(
                             isIncognito = isIncognito,

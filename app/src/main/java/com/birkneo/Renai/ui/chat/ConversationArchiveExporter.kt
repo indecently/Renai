@@ -10,10 +10,18 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /** Writes a portable transcript archive without including app-private absolute media paths. */
 internal object ConversationArchiveExporter {
     const val MAX_UNCOMPRESSED_BYTES = 512L * 1024L * 1024L
+    private const val MAX_MANIFEST_BYTES = 8L * 1024L * 1024L
+    private const val MAX_MESSAGE_TEXT_CHARS = 1_000_000
     private const val MEDIA_DIRECTORY_NAME = "media"
 
     fun writeArchive(
@@ -22,6 +30,10 @@ internal object ConversationArchiveExporter {
         mediaDirectory: File,
         output: OutputStream
     ) {
+        require(messages.size <= 100_000) { "This conversation contains too many messages to export as one archive." }
+        require(messages.all { it.text.length <= MAX_MESSAGE_TEXT_CHARS }) {
+            "A message is too large to restore from a conversation archive."
+        }
         val safeMediaDirectory = mediaDirectory.canonicalFile
         val archiveAttachments = mutableListOf<ArchiveAttachment>()
         val linksByMessageId = mutableMapOf<String, MutableMap<String, String>>()
@@ -51,8 +63,14 @@ internal object ConversationArchiveExporter {
             "This conversation is too large to export as one archive."
         }
         var bytesWritten = 0L
+        val manifest = buildManifest(session, messages, linksByMessageId)
+        val manifestBytes = manifest.toByteArray(StandardCharsets.UTF_8)
+        require(manifestBytes.size.toLong() <= MAX_MANIFEST_BYTES) {
+            "This conversation has too much message text to restore from an archive."
+        }
 
         ZipOutputStream(output.buffered()).use { zip ->
+            bytesWritten = writeBytesEntry(zip, "conversation.json", manifestBytes, bytesWritten)
             bytesWritten = writeTextEntry(zip, "conversation.md", markdown, bytesWritten, markdownByteCount)
             for (attachment in archiveAttachments) {
                 val file = attachment.file
@@ -66,6 +84,7 @@ internal object ConversationArchiveExporter {
             val readme = """Renai conversation archive
 
 Contents:
+- conversation.json: structured transcript data used when restoring this archive
 - conversation.md: transcript with links to exported attachments
 - attachments/: images, audio, and text document context available in the conversation
 
@@ -74,6 +93,34 @@ Incognito conversations are marked in the transcript. The exporter does not add 
             writeBytesEntry(zip, "README.txt", readme, bytesWritten)
         }
     }
+
+    private fun buildManifest(
+        session: ChatSession,
+        messages: List<ChatMessage>,
+        linksByMessageId: Map<String, Map<String, String>>
+    ): String = buildJsonObject {
+        put("format", "renai-conversation")
+        put("version", 1)
+        putJsonObject("session") {
+            put("title", session.title)
+            put("persona", session.persona?.let(::JsonPrimitive) ?: JsonNull)
+            put("reasoningMode", session.isReasoningMode)
+        }
+        putJsonArray("messages") {
+            messages.forEach { message ->
+                val links = linksByMessageId[message.id].orEmpty()
+                add(buildJsonObject {
+                    put("role", if (message.role == com.birkneo.Renai.data.MessageRole.USER) "user" else "assistant")
+                    put("text", message.text)
+                    put("timestamp", message.timestamp)
+                    put("image", links["image"]?.let(::JsonPrimitive) ?: JsonNull)
+                    put("audio", links["audio"]?.let(::JsonPrimitive) ?: JsonNull)
+                    put("documentName", message.documentName?.let(::JsonPrimitive) ?: JsonNull)
+                    put("document", links["document"]?.let(::JsonPrimitive) ?: JsonNull)
+                })
+            }
+        }
+    }.toString()
 
     private fun addAttachment(
         attachments: MutableList<ArchiveAttachment>,

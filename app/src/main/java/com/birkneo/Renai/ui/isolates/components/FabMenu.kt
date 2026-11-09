@@ -36,7 +36,8 @@ fun FabMenu(
     workspaceEnabled: Boolean = false,
     imageGenerationInProgress: Boolean = false,
     onOpenWorkspace: () -> Unit = {},
-    onOpenImageGeneration: () -> Unit = {}
+    onOpenImageGeneration: () -> Unit = {},
+    onImportConversationArchive: () -> Unit = {}
 ) {
     val view = LocalView.current
     val context = LocalContext.current
@@ -114,6 +115,7 @@ fun FabMenu(
                 var showSecond by remember { mutableStateOf(false) }
                 var showThird by remember { mutableStateOf(false) }
                 var showFourth by remember { mutableStateOf(false) }
+                var showFifth by remember { mutableStateOf(false) }
 
                 LaunchedEffect(isFabExpanded) {
                     if (isFabExpanded) {
@@ -123,11 +125,32 @@ fun FabMenu(
                         showThird = true
                         delay(55)
                         showFourth = true
+                        delay(55)
+                        showFifth = true
                     } else {
                         showSecond = false
                         showThird = false
                         showFourth = false
+                        showFifth = false
                     }
+                }
+
+                AnimatedVisibility(
+                    visible = showFifth && launchingIncognito == null,
+                    enter = cascadeEnter,
+                    exit = cascadeExit
+                ) {
+                    ExtendedFabItem(
+                        label = "Import Chat Archive",
+                        icon = AppIcons.Upload,
+                        containerColor = menuColorScheme.secondaryContainer,
+                        contentColor = menuColorScheme.onSecondaryContainer,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            isFabExpanded = false
+                            onImportConversationArchive()
+                        }
+                    )
                 }
 
                 if (workspaceEnabled && !imageGenerationInProgress) {

@@ -27,7 +27,7 @@ All Kotlin packages are rooted at `app/src/main/java/com/birkneo/Renai/`.
 | `ai/tts/`, `ai/voice/`, `ai/assistant/` | Neural synthesis, speech/VAD, and digital-assistant inference/overlay state |
 | `ai/images/` | On-device image-generation engine and private generated-image history |
 | `data/` | Room entities/DAOs, repositories, workspace storage, web access |
-| `ui/chat/` | Chat screen, shared ViewModel, operation files |
+| `ui/chat/` | Chat screen, shared ViewModel, operation files, conversation archive export/import |
 | `ui/chat/components/` | Message shell, Markdown parser/renderers, input, mini-browser |
 | `ui/workspace/`, `ui/voice/`, `ui/assistant/` | Workspace, voice-call, and assistant overlay screens |
 | `ui/images/` | Dedicated image-generation screen and its shared ViewModel operations |

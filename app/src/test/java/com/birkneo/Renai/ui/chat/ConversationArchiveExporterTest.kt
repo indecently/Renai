@@ -43,7 +43,7 @@ class ConversationArchiveExporterTest {
 
         val entries = readArchive(output.toByteArray())
         assertEquals(
-            setOf("conversation.md", "attachments/image_000001.jpg", "attachments/audio_000001.wav", "attachments/document_000001.txt", "README.txt"),
+            setOf("conversation.json", "conversation.md", "attachments/image_000001.jpg", "attachments/audio_000001.wav", "attachments/document_000001.txt", "README.txt"),
             entries.keys
         )
         assertTrue(entries.getValue("conversation.md").contains("temporary incognito session"))
@@ -54,6 +54,7 @@ class ConversationArchiveExporterTest {
         assertEquals("wave data", entries.getValue("attachments/audio_000001.wav"))
         assertEquals("Text reference content", entries.getValue("attachments/document_000001.txt"))
         assertTrue(entries.getValue("README.txt").contains("private attachment paths"))
+        assertTrue(entries.getValue("conversation.json").contains("renai-conversation"))
     }
 
     @Test
@@ -71,7 +72,7 @@ class ConversationArchiveExporterTest {
         )
 
         val entries = readArchive(output.toByteArray())
-        assertEquals(setOf("conversation.md", "README.txt"), entries.keys)
+        assertEquals(setOf("conversation.json", "conversation.md", "README.txt"), entries.keys)
         assertTrue(entries.getValue("conversation.md").contains("[Image attachment]"))
         assertFalse(entries.getValue("conversation.md").contains(external.absolutePath))
     }

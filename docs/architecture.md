@@ -25,7 +25,7 @@ When App Screen Lock is enabled, the root waits for its persisted setting before
 
 Message actions can branch a conversation at any persisted message. The branch contains only the chronological prefix through that point, copies attachments by reference, retains persona and reasoning settings, and starts without long-term memory or a continuity digest that could contain later-turn facts. Regular branches insert the session and transcript in one Room transaction; incognito branches keep transcript content in volatile state.
 
-Conversation menus can export a linked Markdown transcript or a ZIP archive. Archives include managed private image/audio attachments and stored text-document context under generated relative names, omit absolute device paths, and cap uncompressed content at 512 MiB. Incognito exports are explicitly marked; export remains an explicit user action through Android's document picker.
+Conversation menus can export a linked Markdown transcript or a ZIP archive. Archives include managed private image/audio attachments and stored text-document context under generated relative names, omit absolute device paths, and cap uncompressed content at 512 MiB. The home FAB can restore both structured archives and older Markdown-only RenAI archives as new regular chats. Import validates ZIP paths, entry counts, and expanded size, stages files in cache, and copies media into managed private storage before inserting a new transcript.
 
 `ChatInput` shows Send when the composer has text or a pending image, audio, or text-document attachment. The add menu keeps photo selection and document context as separate actions.
 
