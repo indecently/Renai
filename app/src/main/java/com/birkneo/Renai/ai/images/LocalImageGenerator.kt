@@ -24,6 +24,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class LocalImageGenerationState(
@@ -65,6 +67,8 @@ class LocalImageGenerator(private val context: Context) {
     private val archiveFile = File(rootDirectory, MODEL_ARCHIVE_NAME)
     private val generatedDirectory = File(rootDirectory, "generated")
     private val generatedHistoryFile = File(rootDirectory, "generated-images.json")
+    private val generationMutex = Mutex()
+    private val historyMutex = Mutex()
     private val _state = MutableStateFlow(
         LocalImageGenerationState(
             modelInstalled = isMediaPipeImageModelDirectoryValid(modelDirectory),
@@ -165,7 +169,16 @@ class LocalImageGenerator(private val context: Context) {
         }
     }
 
-    suspend fun generate(prompt: String, seed: Int? = null): String = withContext(Dispatchers.Default) {
+    suspend fun generate(prompt: String, seed: Int? = null): String {
+        check(generationMutex.tryLock()) { "Image generation is already running." }
+        return try {
+            generateOnDevice(prompt, seed)
+        } finally {
+            generationMutex.unlock()
+        }
+    }
+
+    private suspend fun generateOnDevice(prompt: String, seed: Int?): String = withContext(Dispatchers.Default) {
         require(prompt.isNotBlank()) { "Enter a description for the image." }
         check(isModelInstalled()) { "Download the local image model in Settings before generating." }
         _state.value = _state.value.copy(
@@ -195,26 +208,28 @@ class LocalImageGenerator(private val context: Context) {
             } finally {
                 bitmap.recycle()
             }
-            val updatedHistory = (listOf(generatedImage) + _state.value.generatedImages)
-                .distinctBy { it.imagePath }
-                .take(MAX_GENERATED_IMAGES)
-            try {
-                withContext(Dispatchers.IO) { persistGeneratedImageIndex(updatedHistory) }
-            } catch (error: Exception) {
-                File(generatedImage.imagePath).delete()
-                throw error
+            historyMutex.withLock {
+                val updatedHistory = (listOf(generatedImage) + _state.value.generatedImages)
+                    .distinctBy { it.imagePath }
+                    .take(MAX_GENERATED_IMAGES)
+                try {
+                    withContext(Dispatchers.IO) { persistGeneratedImageIndex(updatedHistory) }
+                } catch (error: Exception) {
+                    File(generatedImage.imagePath).delete()
+                    throw error
+                }
+                val retainedPaths = updatedHistory.mapTo(mutableSetOf()) { it.imagePath }
+                _state.value.generatedImages
+                    .filterNot { it.imagePath in retainedPaths }
+                    .forEach { File(it.imagePath).delete() }
+                _state.value = _state.value.copy(
+                    modelInstalled = true,
+                    isGenerating = false,
+                    generationProgress = 0f,
+                    generatedImages = updatedHistory,
+                    error = null
+                )
             }
-            val retainedPaths = updatedHistory.mapTo(mutableSetOf()) { it.imagePath }
-            _state.value.generatedImages
-                .filterNot { it.imagePath in retainedPaths }
-                .forEach { File(it.imagePath).delete() }
-            _state.value = _state.value.copy(
-                modelInstalled = true,
-                isGenerating = false,
-                generationProgress = 0f,
-                generatedImages = updatedHistory,
-                error = null
-            )
             generatedImage.imagePath
         } catch (cancelled: CancellationException) {
             _state.value = _state.value.copy(
@@ -248,15 +263,17 @@ class LocalImageGenerator(private val context: Context) {
     }
 
     suspend fun deleteGeneratedImage(imagePath: String) = withContext(Dispatchers.IO) {
-        val record = _state.value.generatedImages.firstOrNull { it.imagePath == imagePath } ?: return@withContext
-        val imageFile = File(record.imagePath).canonicalFile
-        require(imageFile.parentFile == generatedDirectory.canonicalFile &&
-            GENERATED_FILE_NAME.matches(imageFile.name)
-        ) { "The selected image is not managed by RenAI." }
-        val updatedHistory = _state.value.generatedImages.filterNot { it.imagePath == imagePath }
-        persistGeneratedImageIndex(updatedHistory)
-        _state.value = _state.value.copy(generatedImages = updatedHistory)
-        imageFile.delete()
+        historyMutex.withLock {
+            val record = _state.value.generatedImages.firstOrNull { it.imagePath == imagePath } ?: return@withLock
+            val imageFile = File(record.imagePath).canonicalFile
+            require(imageFile.parentFile == generatedDirectory.canonicalFile &&
+                GENERATED_FILE_NAME.matches(imageFile.name)
+            ) { "The selected image is not managed by RenAI." }
+            val updatedHistory = _state.value.generatedImages.filterNot { it.imagePath == imagePath }
+            persistGeneratedImageIndex(updatedHistory)
+            _state.value = _state.value.copy(generatedImages = updatedHistory)
+            imageFile.delete()
+        }
     }
 
     private fun persistBitmap(bitmap: Bitmap, prompt: String, seed: Int): GeneratedImageRecord {

@@ -8,6 +8,14 @@
 - **Validation:** Added parser tests for subject/body handling, image captions, unsupported or empty payloads, and truncation boundaries. `testDebugUnitTest assembleDebug` passed. No connected Android device was available for an end-to-end share-sheet test.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Serialize local image generation history updates
+
+- **Finding:** Image generation and history deletion could concurrently rewrite the same JSON index. A generation finishing after a deletion could restore a deleted entry, while overlapping native generation calls could compete for model resources.
+- **Decision:** Serialize history index mutations and reject overlapping generation requests at the local generator boundary, while retaining the existing UI busy-state checks.
+- **Implementation:** Added a generation mutex and a history mutex around generated-image index writes, in-memory history updates, retention cleanup, and deletion. A second in-flight generation now fails with a clear busy error rather than opening another MediaPipe generator.
+- **Validation:** Full `testDebugUnitTest assembleDebug` passed. No device with the 2.1 GB local model was available to run concurrent generation on-device.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Attach text-based PDFs to local chat
 
 - **Finding:** The existing local document path handled text, HTML, and DOCX, but users could not attach text-based PDF manuals or reports for on-device analysis.
