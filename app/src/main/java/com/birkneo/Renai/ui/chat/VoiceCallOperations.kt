@@ -6,6 +6,7 @@ import com.birkneo.Renai.ai.LtmConsolidator
 import com.birkneo.Renai.ai.ModelPersistenceService
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.ai.PromptArchitect
+import com.birkneo.Renai.ai.WorkspaceContextQueryPolicy
 import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
 import com.birkneo.Renai.di.GemmaContainer
@@ -246,23 +247,17 @@ private fun ChatViewModel.processVoiceCallUserTurn(
 
                 val isWorkspaceOn = settingsManager.workspaceEnabled.first()
                 val workspaceFiles = _activeProjectFiles.value
-                val extendedWorkspaceContext = if (isWorkspaceOn && workspaceFiles.isNotEmpty() && cleanUserText.length >= 6) {
-                    val lowerText = cleanUserText.lowercase()
-                    val mentionsProject = workspaceFiles.any { f ->
-                        val baseName = f.path.substringAfterLast('/').lowercase()
-                        lowerText.contains(baseName) || lowerText.contains(baseName.substringBeforeLast('.'))
-                    } || lowerText.contains("workspace") || lowerText.contains("project") ||
-                        lowerText.contains("code") || lowerText.contains("file")
-                    if (mentionsProject) {
-                        val ragPipeline = GemmaContainer.getWorkspaceRagPipeline(getApplication())
-                        val matched = ragPipeline.retrieveExtendedContext(
-                            query = cleanUserText,
-                            files = workspaceFiles,
-                            topK = retrievalBudget.workspaceTopK,
-                            enableParentExpansion = true
-                        )
-                        ragPipeline.formatExtendedContext(matched, maxChars = retrievalBudget.voiceWorkspaceMaxChars)
-                    } else ""
+                val shouldAttachWorkspaceContext = isWorkspaceOn && workspaceFiles.isNotEmpty() &&
+                    WorkspaceContextQueryPolicy.shouldRetrieve(cleanUserText, workspaceFiles.map { it.path })
+                val extendedWorkspaceContext = if (shouldAttachWorkspaceContext) {
+                    val ragPipeline = GemmaContainer.getWorkspaceRagPipeline(getApplication())
+                    val matched = ragPipeline.retrieveExtendedContext(
+                        query = cleanUserText,
+                        files = workspaceFiles,
+                        topK = retrievalBudget.workspaceTopK,
+                        enableParentExpansion = true
+                    )
+                    ragPipeline.formatExtendedContext(matched, maxChars = retrievalBudget.voiceWorkspaceMaxChars)
                 } else ""
 
                 val ragElapsedMs = System.currentTimeMillis() - ragStartMs

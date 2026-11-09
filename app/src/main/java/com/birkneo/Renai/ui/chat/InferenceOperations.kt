@@ -7,6 +7,7 @@ import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.ai.PromptArchitect
 import com.birkneo.Renai.ai.ExtendedContextBudget
 import com.birkneo.Renai.ai.ConversationBudgetPolicy
+import com.birkneo.Renai.ai.WorkspaceContextQueryPolicy
 import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
 import kotlinx.coroutines.delay
@@ -271,23 +272,17 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
             // 1c. Cross-Workspace Extended RAG (when Workspace is enabled and query references active project files/code)
             val isWorkspaceOn = settingsManager.workspaceEnabled.first()
             val workspaceFiles = _activeProjectFiles.value
-            val extendedWorkspaceContext = if (isWorkspaceOn && workspaceFiles.isNotEmpty() && turnText.length >= 6) {
-                val lowerText = turnText.lowercase()
-                val mentionsProjectOrCode = workspaceFiles.any { f ->
-                    val baseName = f.path.substringAfterLast('/').lowercase()
-                    lowerText.contains(baseName) || lowerText.contains(baseName.substringBeforeLast('.'))
-                } || lowerText.contains("workspace") || lowerText.contains("project") ||
-                    lowerText.contains("function") || lowerText.contains("class ")
-                if (mentionsProjectOrCode) {
-                    val ragPipeline = com.birkneo.Renai.di.GemmaContainer.getWorkspaceRagPipeline(getApplication())
-                    val matchedChunks = ragPipeline.retrieveExtendedContext(
-                        query = turnText,
-                        files = workspaceFiles,
-                        topK = retrievalBudget.workspaceTopK,
-                        enableParentExpansion = true
-                    )
-                    ragPipeline.formatExtendedContext(matchedChunks, maxChars = retrievalBudget.workspaceMaxChars)
-                } else ""
+            val shouldAttachWorkspaceContext = isWorkspaceOn && workspaceFiles.isNotEmpty() &&
+                WorkspaceContextQueryPolicy.shouldRetrieve(turnText, workspaceFiles.map { it.path })
+            val extendedWorkspaceContext = if (shouldAttachWorkspaceContext) {
+                val ragPipeline = com.birkneo.Renai.di.GemmaContainer.getWorkspaceRagPipeline(getApplication())
+                val matchedChunks = ragPipeline.retrieveExtendedContext(
+                    query = turnText,
+                    files = workspaceFiles,
+                    topK = retrievalBudget.workspaceTopK,
+                    enableParentExpansion = true
+                )
+                ragPipeline.formatExtendedContext(matchedChunks, maxChars = retrievalBudget.workspaceMaxChars)
             } else ""
 
             // CRITICAL: Synchronize with background LTM tasks using the engine-level loadMutex.

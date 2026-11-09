@@ -39,3 +39,11 @@
 - **Implementation:** Added `episodicMaxSnippetChars` to the shared context budget and applied it to main-chat and voice recall. Added budget and long-exchange regression tests.
 - **Validation:** Full `testDebugUnitTest` and `assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Broader workspace query intent
+
+- **Finding:** Main chat and voice used different keyword lists to decide whether to attach workspace context. Both could miss relevant engineering questions unless the user said `code`, `file`, `project`, or named a source file.
+- **Decision:** Centralize the decision and recognize common engineering topics, project references, and active file names, while skipping short turns and unrelated everyday questions.
+- **Implementation:** Added `WorkspaceContextQueryPolicy`, wired both chat paths through it, and added positive/negative intent tests.
+- **Validation:** `testDebugUnitTest assembleDebug` passed for the full JVM test suite and debug APK.
+- **Experiments / unsuccessful attempts:** None.
