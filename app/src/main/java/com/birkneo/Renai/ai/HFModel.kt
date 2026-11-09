@@ -66,6 +66,7 @@ data class HFModelUIState(
     val localPath: String? = null,
     val downloadProgress: Float? = null,
     val isDownloading: Boolean = false,
+    val downloadError: String? = null,
     val formattedSize: String? = null,
     val hasRamWarning: Boolean = false,
     val quantizationTags: List<String> = emptyList(),

@@ -567,3 +567,11 @@
 - **Implementation:** Export writes UTF-8 Markdown through the selected document URI, uses a sanitized session title for the suggested `.md` filename, and reports save results through the existing Material snackbar pattern. Existing export formatting and attachment privacy behavior are reused.
 - **Validation:** Added filename sanitization tests. `testDebugUnitTest assembleDebug` passed. No Android device was attached for document-provider save verification.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Explain local model download failures
+
+- **Finding:** Hugging Face model downloads returned to the Get action without telling users whether a transfer failed, a checksum was rejected, or they cancelled it.
+- **Decision:** Keep download recovery on the existing model card and show a concise inline status with an immediate retry path.
+- **Implementation:** Added per-repository transient download errors to model UI state. Failed or unverified downloads and user cancellations now display distinct explanations; starting a retry clears the prior message, and successful downloads clear the state.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached to exercise a real interrupted transfer or checksum failure.
+- **Experiments / unsuccessful attempts:** The first build exposed the typed Flow `combine` overload limit after adding a sixth source; grouped progress and error maps into one flow, then reran validation.

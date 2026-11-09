@@ -297,6 +297,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _hfFormatFilter = MutableStateFlow(com.birkneo.Renai.ai.HFModelFormatFilter.ALL)
     val hfFormatFilter: StateFlow<com.birkneo.Renai.ai.HFModelFormatFilter> = _hfFormatFilter.asStateFlow()
     private val _downloadProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
+    private val _downloadErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val modelDownloadUiState = combine(_downloadProgress, _downloadErrors) { progress, errors ->
+        progress to errors
+    }
     private val hfModelDownloadJobs = ConcurrentHashMap<String, Job>()
     private val _selectedVariants = MutableStateFlow<Map<String, String>>(emptyMap())
     private val _isFetchingHF = MutableStateFlow(false)
@@ -321,8 +325,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val isMiniBrowserOpen: StateFlow<Boolean> = _isMiniBrowserOpen.asStateFlow()
 
     val hfModelsUIState: StateFlow<List<HFModelUIState>> = combine(
-        _hfModels, _downloadProgress, _hfFormatFilter, _selectedVariants, _downloadedModels
-    ) { models, progressMap, formatFilter, selectedVariantMap, _ ->
+        _hfModels, modelDownloadUiState, _hfFormatFilter, _selectedVariants, _downloadedModels
+    ) { models, downloadState, formatFilter, selectedVariantMap, _ ->
+        val (progressMap, errorMap) = downloadState
         val totalRam = getTotalRam()
         val modelsDir = File(getApplication<Application>().filesDir, "models")
         models.map { model ->
@@ -447,6 +452,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 localPath = if (resolvedLocalFile.exists()) resolvedLocalFile.absolutePath else null,
                 downloadProgress = progressMap[model.id],
                 isDownloading = progressMap.containsKey(model.id),
+                downloadError = errorMap[model.id],
                 formattedSize = if (fileSize > 0) formatFileSize(fileSize) else null,
                 hasRamWarning = hasWarning,
                 quantizationTags = qTags,
@@ -580,6 +586,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun downloadHFModel(model: HFModel, explicitFileName: String? = null) {
         if (hfModelDownloadJobs[model.id]?.isActive == true) return
+        _downloadErrors.update { it - model.id }
         val selectedFile = explicitFileName ?: _selectedVariants.value[model.id]
         val targetSibling = model.siblings?.firstOrNull { it.rfilename == selectedFile }
             ?: HuggingFaceClient.selectBestSibling(model.siblings, _hfFormatFilter.value)
@@ -623,7 +630,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                if (allSucceeded) refreshDownloadedModels()
+                if (allSucceeded) {
+                    _downloadErrors.update { it - model.id }
+                    refreshDownloadedModels()
+                } else {
+                    _downloadErrors.update {
+                        it + (model.id to "Download failed or the file did not pass verification. Check your connection and retry.")
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                _downloadErrors.update { it + (model.id to "Download cancelled. You can retry it.") }
+                throw cancelled
+            } catch (error: Exception) {
+                _downloadErrors.update { it + (model.id to "Download failed. Check your connection and retry.") }
+                android.util.Log.e("ChatViewModel", "Unable to download model ${model.id}", error)
             } finally {
                 val ownJob = currentCoroutineContext()[Job]
                 if (hfModelDownloadJobs.remove(model.id, ownJob)) {

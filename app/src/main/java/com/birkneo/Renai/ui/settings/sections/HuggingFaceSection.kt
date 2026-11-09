@@ -1126,6 +1126,14 @@ fun HFModelItem(
                         .clip(CircleShape)
                 )
             }
+
+            uiState.downloadError?.let { error ->
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
         }
     }
 }
