@@ -127,6 +127,19 @@ private fun persistedOnlyFiles(files: List<WorkspaceFile>): List<WorkspaceFile> 
     return if (pendingNewIds.isEmpty()) files else files.filter { it.id !in pendingNewIds }
 }
 
+internal fun updateWorkspaceFileSnapshot(
+    projectId: String,
+    files: List<WorkspaceFile>,
+    fileId: String,
+    newContent: String
+): List<WorkspaceFile>? {
+    val index = files.indexOfFirst { it.id == fileId && it.projectId == projectId }
+    if (index == -1) return null
+    return files.toMutableList().also { updated ->
+        updated[index] = updated[index].copy(content = newContent)
+    }
+}
+
 private fun workspaceAgentProposalSnapshot(
     files: List<WorkspaceFile>,
     pendingDiffs: Map<String, String>,
@@ -247,6 +260,8 @@ fun ChatViewModel.selectWorkspaceProject(project: WorkspaceProject) {
         activeProjectLoadJob?.cancel()
         val loadGeneration = projectLoadGeneration.incrementAndGet()
         _activeProject.value = project
+        _activeProjectFiles.value = emptyList()
+        _activeWorkspaceFileId.value = null
         _workspacePendingAgentDiffs.value = emptyMap()
         _workspacePendingNewFileIds.value = emptySet()
         _workspacePendingAgentBaseHashes.value = emptyMap()
@@ -403,15 +418,21 @@ fun ChatViewModel.createWorkspaceFile(fileName: String, content: String) {
 
 fun ChatViewModel.updateWorkspaceFileContent(fileId: String, newContent: String) {
     val project = _activeProject.value ?: return
+    val updatedFiles = updateWorkspaceFileSnapshot(
+        projectId = project.id,
+        files = _activeProjectFiles.value,
+        fileId = fileId,
+        newContent = newContent
+    ) ?: return
+    _activeProjectFiles.value = updatedFiles
+    _workspacePendingNewFileIds.value = _workspacePendingNewFileIds.value - fileId
+    val filesToPersist = persistedOnlyFiles(updatedFiles)
+    val loadGeneration = projectLoadGeneration.get()
+
     viewModelScope.launch(Dispatchers.IO) {
         val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
-        val currentList = _activeProjectFiles.value.toMutableList()
-        val idx = currentList.indexOfFirst { it.id == fileId }
-        if (idx != -1) {
-            currentList[idx] = currentList[idx].copy(content = newContent)
-            _activeProjectFiles.value = currentList
-            _workspacePendingNewFileIds.value = _workspacePendingNewFileIds.value - fileId
-            storage.saveFilesForProject(project.id, persistedOnlyFiles(currentList)).onFailure { e ->
+        storage.saveFilesForProject(project.id, filesToPersist).onFailure { e ->
+            if (_activeProject.value?.id == project.id && projectLoadGeneration.get() == loadGeneration) {
                 _workspacePersistenceError.value = e.message ?: "Failed to save updated file content."
             }
         }

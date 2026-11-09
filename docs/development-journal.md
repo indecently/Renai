@@ -8,6 +8,14 @@
 - **Validation:** Added codec round-trip, traversal/duplicate-path, proposal-preservation, and storage import/re-key tests. `testDebugUnitTest assembleDebug` passed. No connected device was available for Android document-picker interaction checks.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Keep workspace editor saves tied to their project
+
+- **Finding:** An editor save looked up the current file list after dispatching to I/O. A quick project switch could replace that list before the save ran, causing the saved file to be missed or associated with stale editor state.
+- **Decision:** Capture a file snapshot synchronously and only update files whose project ID matches the active project. Clear the prior project's file selection immediately when switching so its editor cannot be mistaken for the new project.
+- **Implementation:** Added a project-aware immutable snapshot update helper, moved editor-state publication before asynchronous persistence, and suppresses stale save errors after a later project switch.
+- **Validation:** Added a unit test that verifies file updates stay scoped to the matching project. Full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound voice-note recording and recover microphone read errors
 
 - **Finding:** Audio recording had no duration or byte cap. Negative `AudioRecord.read` results were ignored, which could spin in a tight loop while the UI continued to show an active recording.

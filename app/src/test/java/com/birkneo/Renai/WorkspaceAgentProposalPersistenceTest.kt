@@ -6,11 +6,13 @@ import com.birkneo.Renai.ui.chat.AGENT_PROPOSED_DELETE_SENTINEL
 import com.birkneo.Renai.ui.chat.restoreWorkspaceAgentProposals
 import com.birkneo.Renai.ui.chat.workspaceContentHash
 import com.birkneo.Renai.ui.chat.workspaceProposalBaselineMatches
+import com.birkneo.Renai.ui.chat.updateWorkspaceFileSnapshot
 import com.birkneo.Renai.ui.workspace.models.WorkspaceFile
 import com.birkneo.Renai.ui.workspace.models.WorkspaceProject
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -18,6 +20,20 @@ import java.nio.file.Files
 import java.util.UUID
 
 class WorkspaceAgentProposalPersistenceTest {
+
+    @Test
+    fun editorSnapshotUpdatesOnlyTheMatchingProjectFile() {
+        val source = listOf(
+            WorkspaceFile(id = "source-file", projectId = "source", path = "Main.kt", content = "old", language = "kotlin"),
+            WorkspaceFile(id = "other-file", projectId = "other", path = "Main.kt", content = "other", language = "kotlin")
+        )
+
+        val updated = updateWorkspaceFileSnapshot("source", source, "source-file", "new")
+
+        assertEquals("new", updated?.first()?.content)
+        assertEquals("other", updated?.last()?.content)
+        assertNull(updateWorkspaceFileSnapshot("other", source, "source-file", "wrong project"))
+    }
 
     @Test
     fun proposalsSurviveReloadAndCanBeClearedAfterReview() = runBlocking {
