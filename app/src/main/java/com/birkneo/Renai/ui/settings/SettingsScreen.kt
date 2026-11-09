@@ -24,6 +24,7 @@ import com.birkneo.Renai.ui.theme.renaiElasticPress
 import com.birkneo.Renai.ui.theme.renaiSharedCapsuleBounds
 import com.birkneo.Renai.ui.theme.renaiSkipToLookaheadSize
 import com.birkneo.Renai.ui.theme.renaiStaggeredCapsuleEntrance
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,6 +37,7 @@ fun SettingsScreen(
     val view = LocalView.current
     val settingsManager = remember { GemmaContainer.getSettingsManager(context) }
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val modelPath by settingsManager.modelPath.collectAsState(initial = "")
     val homeWallpaperPath by settingsManager.homeWallpaperPath.collectAsState(initial = null)
@@ -61,7 +63,8 @@ fun SettingsScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
@@ -167,7 +170,8 @@ fun SettingsScreen(
                         },
                         homeWallpaperPath = homeWallpaperPath,
                         bottomSearchBar = bottomSearchBar,
-                        config = personalizationConfig
+                        config = personalizationConfig,
+                        onError = { message -> scope.launch { snackbarHostState.showSnackbar(message) } }
                     )
                 }
 

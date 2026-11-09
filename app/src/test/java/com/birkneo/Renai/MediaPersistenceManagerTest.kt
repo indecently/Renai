@@ -126,4 +126,28 @@ class MediaPersistenceManagerTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun orphanCleanupPreservesReferencedMediaAndDeletesOnlyManagedFiles() {
+        val directory = Files.createTempDirectory("renai-media-orphans-").toFile()
+        try {
+            val referenced = File(directory, "media_saved.jpg").apply { writeText("keep") }
+            val orphan = File(directory, "media_orphan.jpg").apply { writeText("delete") }
+            val unrelated = File(directory, "user-file.jpg").apply { writeText("keep") }
+            val interrupted = File(directory, ".media_partial.tmp").apply { writeText("delete") }
+
+            val deleted = MediaPersistenceManager.deleteOrphanedMediaFiles(
+                mediaDirectory = directory,
+                referencedPaths = setOf(referenced.absolutePath)
+            )
+
+            assertTrue(deleted == 2)
+            assertTrue(referenced.exists())
+            assertFalse(orphan.exists())
+            assertTrue(unrelated.exists())
+            assertFalse(interrupted.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }

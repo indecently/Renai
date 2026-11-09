@@ -475,8 +475,8 @@ class ChatRepository(private val chatDao: ChatDao) {
     }
 
     suspend fun updateSessionFavorite(id: String, favorite: Boolean) = chatDao.updateSessionFavorite(id, favorite)
-    suspend fun updateSessionImage(id: String, imageUri: String?) = chatDao.updateSessionImage(id, imageUri)
-    suspend fun updateSessionBackground(id: String, backgroundUri: String?) = chatDao.updateSessionBackground(id, backgroundUri)
+    suspend fun updateSessionImage(id: String, imageUri: String?): Int = chatDao.updateSessionImage(id, imageUri)
+    suspend fun updateSessionBackground(id: String, backgroundUri: String?): Int = chatDao.updateSessionBackground(id, backgroundUri)
     suspend fun updateSessionPersona(id: String, persona: String?) = chatDao.updateSessionPersona(id, persona)
     suspend fun updateSessionReasoning(id: String, enabled: Boolean) = chatDao.updateSessionReasoning(id, enabled)
     suspend fun deleteIncognitoSessions() {

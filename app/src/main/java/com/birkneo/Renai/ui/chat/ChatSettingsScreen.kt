@@ -1,6 +1,5 @@
 package com.birkneo.Renai.ui.chat
 
-import android.content.Intent
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +36,7 @@ import com.birkneo.Renai.ui.theme.renaiElasticPress
 import com.birkneo.Renai.ui.theme.renaiSharedCapsuleBounds
 import com.birkneo.Renai.ui.theme.renaiSkipToLookaheadSize
 import com.birkneo.Renai.ui.theme.renaiStaggeredCapsuleEntrance
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,6 +49,7 @@ fun ChatSettingsScreen(
     val view = LocalView.current
     val chatDao = remember { ChatDatabase.getDatabase(context).chatDao() }
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val session by viewModel.getSessionFlow(sessionId).collectAsStateWithLifecycle(initialValue = null)
     val activeLtmFacts by viewModel.getActiveLtmFactsFlow(sessionId).collectAsStateWithLifecycle(initialValue = emptyList())
@@ -107,31 +108,24 @@ fun ChatSettingsScreen(
 
     val pictureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    it,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (e: Exception) {}
-            viewModel.updateSessionImage(sessionId, it.toString())
+            viewModel.updateSessionImage(sessionId, it.toString()) { message ->
+                scope.launch { snackbarHostState.showSnackbar(message) }
+            }
         }
     }
 
     val backgroundLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    it,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (e: Exception) {}
-            viewModel.updateSessionBackground(sessionId, it.toString())
+            viewModel.updateSessionBackground(sessionId, it.toString()) { message ->
+                scope.launch { snackbarHostState.showSnackbar(message) }
+            }
         }
     }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize()) {
             // 1. Scrollable Content - Extends to top

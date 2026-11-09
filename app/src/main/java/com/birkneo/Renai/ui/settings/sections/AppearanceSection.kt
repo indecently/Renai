@@ -37,8 +37,11 @@ import com.birkneo.Renai.ui.personalization.model.*
 import com.birkneo.Renai.ui.settings.components.InferenceParameterRow
 import com.birkneo.Renai.ui.settings.components.SettingsSection
 import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.util.WallpaperStorage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun AppearanceSection(
@@ -48,7 +51,8 @@ fun AppearanceSection(
     onExpandToggle: () -> Unit,
     homeWallpaperPath: String?,
     bottomSearchBar: Boolean,
-    config: PersonalizationConfig
+    config: PersonalizationConfig,
+    onError: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -60,10 +64,13 @@ fun AppearanceSection(
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { picked ->
             scope.launch {
-                runCatching {
+                try {
                     val file = context.filesDir.resolve("home_wallpaper.jpg")
-                    context.contentResolver.openInputStream(picked)?.use { input ->
-                        file.outputStream().use(input::copyTo)
+                    withContext(Dispatchers.IO) {
+                        WallpaperStorage.replaceAtomically(
+                            input = context.contentResolver.openInputStream(picked),
+                            destination = file
+                        )
                     }
                     settingsManager.setHomeWallpaperPath(file.absolutePath)
                     settingsManager.updatePersonalization(
@@ -72,6 +79,10 @@ fun AppearanceSection(
                             homeWallpaperUri = file.absolutePath
                         )
                     )
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    onError(error.message ?: "Could not save the selected wallpaper.")
                 }
             }
         }

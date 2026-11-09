@@ -495,3 +495,11 @@
 - **Implementation:** `MediaPersistenceManager.persistMedia` now returns only app-managed durable paths or throws a user-readable persistence error. Chat attachment persistence is sequential so partial success is available for existing orphan cleanup. Voice-call media copying now runs on I/O and degrades to transcript-only when possible.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. Added a strict-copy failure test that verifies no temporary residue remains. No Android device was attached for picker permission-expiry verification.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Persist session appearance media safely
+
+- **Finding:** Chat pictures and backgrounds stored `GetContent` URIs directly, despite their temporary read grants. Home wallpaper writes also targeted the final file directly and silently accepted a missing provider stream. Session-level media was absent from the repository's media-reference set.
+- **Decision:** Copy selected session images into app-managed storage, replace home wallpaper atomically, and include session appearance paths in media-reference cleanup so deleting one session cannot remove media still used elsewhere.
+- **Implementation:** Session appearance updates now persist on I/O, serialize per image/background field, report failures through existing snackbar styling, and clean replaced/deleted media only when no stored message or session still refers to it. Wallpaper replacement stages and fsyncs a temporary file before atomic promotion; failure preserves the prior wallpaper.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Added successful and failed atomic replacement tests plus orphan-reference cleanup coverage. No Android device was attached for gallery permission-expiry verification.
+- **Experiments / unsuccessful attempts:** The first compile exposed missing coroutine `launch` imports in the two snackbar call sites; imports were added and the build passed on rerun.

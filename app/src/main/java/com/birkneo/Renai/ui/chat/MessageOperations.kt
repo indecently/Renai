@@ -156,6 +156,10 @@ fun ChatViewModel.deleteMessageById(messageId: String) {
 }
 
 internal suspend fun ChatViewModel.deleteUnreferencedMediaForMessages(messages: List<ChatMessage>) {
+    deleteUnreferencedMediaPaths(messages.flatMap { listOf(it.imageUri, it.audioUri) })
+}
+
+internal suspend fun ChatViewModel.deleteUnreferencedMediaPaths(paths: Iterable<String?>) {
     val referencedPaths = try {
         repository.getReferencedMediaPaths()
     } catch (error: Exception) {
@@ -163,9 +167,9 @@ internal suspend fun ChatViewModel.deleteUnreferencedMediaForMessages(messages: 
         android.util.Log.w("MessageOperations", "Unable to verify media references before cleanup", error)
         return
     }
-    messages.asSequence()
-        .flatMap { sequenceOf(it.imageUri, it.audioUri) }
+    paths.asSequence()
         .filterNotNull()
+        .distinct()
         .filterNot(referencedPaths::contains)
         .forEach { MediaPersistenceManager.deleteMedia(getApplication(), it) }
 }

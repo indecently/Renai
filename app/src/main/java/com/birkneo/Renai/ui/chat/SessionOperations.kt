@@ -6,11 +6,17 @@ import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.entity.ChatSession
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.UUID
+import com.birkneo.Renai.util.MediaPersistenceException
+import com.birkneo.Renai.util.MediaPersistenceManager
 
 private val branchingMessageIds = ConcurrentHashMap.newKeySet<String>()
+private val sessionMediaUpdateLocks = ConcurrentHashMap<String, Mutex>()
 
 fun ChatViewModel.selectSession(sessionId: String) {
     if (currentSessionId == sessionId) return
@@ -57,8 +63,10 @@ fun ChatViewModel.createNewSession(
 
 fun ChatViewModel.deleteSession(session: ChatSession) {
     viewModelScope.launch {
-        clearMessagesAndMediaForSession(session.id)
-        repository.deleteSession(session)
+        val currentSession = repository.getSessionById(session.id) ?: session
+        clearMessagesAndMediaForSession(currentSession.id)
+        repository.deleteSession(currentSession)
+        deleteUnreferencedMediaPaths(listOf(currentSession.imageUri, currentSession.backgroundUri))
         if (currentSessionId == session.id) {
             currentSessionId = null
             _currentSessionIdFlow.value = null
@@ -72,15 +80,55 @@ fun ChatViewModel.toggleFavorite(sessionId: String, isFavorite: Boolean) {
     }
 }
 
-fun ChatViewModel.updateSessionImage(sessionId: String, imageUri: String?) {
-    viewModelScope.launch {
-        repository.updateSessionImage(sessionId, imageUri)
-    }
-}
+fun ChatViewModel.updateSessionImage(
+    sessionId: String,
+    imageUri: String?,
+    onError: (String) -> Unit = {}
+) = updateSessionMedia(sessionId, imageUri, isBackground = false, onError = onError)
 
-fun ChatViewModel.updateSessionBackground(sessionId: String, backgroundUri: String?) {
+fun ChatViewModel.updateSessionBackground(
+    sessionId: String,
+    backgroundUri: String?,
+    onError: (String) -> Unit = {}
+) = updateSessionMedia(sessionId, backgroundUri, isBackground = true, onError = onError)
+
+private fun ChatViewModel.updateSessionMedia(
+    sessionId: String,
+    sourceUri: String?,
+    isBackground: Boolean,
+    onError: (String) -> Unit
+) {
+    val lockKey = "$sessionId:${if (isBackground) "background" else "image"}"
+    val updateLock = sessionMediaUpdateLocks.computeIfAbsent(lockKey) { Mutex() }
     viewModelScope.launch {
-        repository.updateSessionBackground(sessionId, backgroundUri)
+        updateLock.withLock {
+            var persistedPath: String? = null
+            try {
+                val session = repository.getSessionById(sessionId) ?: return@withLock
+                persistedPath = sourceUri?.let {
+                    withContext(Dispatchers.IO) {
+                        MediaPersistenceManager.persistMedia(getApplication(), it)
+                    }
+                }
+                val previousPath = if (isBackground) session.backgroundUri else session.imageUri
+                val updatedRows = if (isBackground) {
+                    repository.updateSessionBackground(sessionId, persistedPath)
+                } else {
+                    repository.updateSessionImage(sessionId, persistedPath)
+                }
+                if (updatedRows == 0) throw IllegalStateException("This chat no longer exists.")
+                deleteUnreferencedMediaPaths(listOf(previousPath))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                persistedPath?.let { deleteUnreferencedMediaPaths(listOf(it)) }
+                android.util.Log.w("SessionOperations", "Unable to save session appearance media", error)
+                onError(
+                    (error as? MediaPersistenceException)?.message
+                        ?: "Could not update this chat image. Please try again."
+                )
+            }
+        }
     }
 }
 
@@ -318,6 +366,7 @@ fun ChatViewModel.closeSession(expectedSessionId: String? = null) {
         if (session?.isIncognito == true) {
             clearMessagesAndMediaForSession(sessionId)
             repository.deleteSession(session)
+            deleteUnreferencedMediaPaths(listOf(session.imageUri, session.backgroundUri))
         }
         modelOperationMutex.withLock {
             if (sessionSelectionGeneration.get() != closeGeneration || currentSessionId != null) {

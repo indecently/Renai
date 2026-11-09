@@ -105,10 +105,10 @@ interface ChatDao {
     suspend fun updateSessionPersona(sessionId: String, persona: String?)
 
     @Query("UPDATE chat_sessions SET imageUri = :imageUri WHERE id = :sessionId")
-    suspend fun updateSessionImage(sessionId: String, imageUri: String?)
+    suspend fun updateSessionImage(sessionId: String, imageUri: String?): Int
 
     @Query("UPDATE chat_sessions SET backgroundUri = :backgroundUri WHERE id = :sessionId")
-    suspend fun updateSessionBackground(sessionId: String, backgroundUri: String?)
+    suspend fun updateSessionBackground(sessionId: String, backgroundUri: String?): Int
 
     @Query("UPDATE chat_sessions SET isFavorite = :isFavorite WHERE id = :sessionId")
     suspend fun updateSessionFavorite(sessionId: String, isFavorite: Boolean)
@@ -183,6 +183,10 @@ interface ChatDao {
         SELECT imageUri FROM chat_messages WHERE imageUri IS NOT NULL
         UNION
         SELECT audioUri FROM chat_messages WHERE audioUri IS NOT NULL
+        UNION
+        SELECT imageUri FROM chat_sessions WHERE imageUri IS NOT NULL
+        UNION
+        SELECT backgroundUri FROM chat_sessions WHERE backgroundUri IS NOT NULL
     """)
     suspend fun getReferencedMediaPaths(): List<String>
 
