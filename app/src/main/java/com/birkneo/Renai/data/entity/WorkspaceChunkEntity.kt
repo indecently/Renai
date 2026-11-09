@@ -76,6 +76,8 @@ data class WorkspaceChunkEntity(
 /** Minimal Room projection used during retrieval so full source text is not reloaded from SQLite. */
 data class WorkspaceChunkVectorCache(
     val chunkKey: String,
+    val startLine: Int,
+    val endLine: Int,
     @ColumnInfo(typeAffinity = ColumnInfo.BLOB)
     val embeddingBlob: ByteArray
 ) {

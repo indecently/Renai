@@ -13,7 +13,7 @@ import com.birkneo.Renai.data.entity.WorkspaceChunkEntity
 @Dao
 interface WorkspaceRagDao {
 
-    @Query("SELECT chunkKey, embeddingBlob FROM workspace_chunks WHERE projectId = :projectId")
+    @Query("SELECT chunkKey, startLine, endLine, embeddingBlob FROM workspace_chunks WHERE projectId = :projectId")
     suspend fun getChunkVectorsForProject(projectId: String): List<WorkspaceChunkVectorCache>
 
     @Query("SELECT * FROM workspace_chunks WHERE chunkKey = :chunkKey LIMIT 1")

@@ -233,6 +233,29 @@ class WorkspaceRagPipelineTest {
     }
 
     @Test
+    fun workspaceEmbeddingIdentitySurvivesLineShiftsAndKeepsDuplicateChunksDistinct() {
+        val pipeline = WorkspaceRagPipeline()
+        val first = CodeChunk(
+            filePath = "src/Cache.kt",
+            startLine = 2,
+            endLine = 4,
+            content = "fun cacheValue() = 42",
+            headerHint = "fun cacheValue"
+        )
+        val second = first.copy(startLine = 40, endLine = 42)
+
+        val originalIndex = pipeline.buildChunkIndex("project", listOf(first, second))
+        val shiftedIndex = pipeline.buildChunkIndex(
+            "project",
+            listOf(first.copy(startLine = 102, endLine = 104), second.copy(startLine = 140, endLine = 142))
+        )
+
+        assertEquals(2, originalIndex.chunksByKey.size)
+        assertEquals(originalIndex.chunksByKey.keys, shiftedIndex.chunksByKey.keys)
+        assertEquals(originalIndex.contentHashByKey, shiftedIndex.contentHashByKey)
+    }
+
+    @Test
     fun testVectorBlobRoundTripAndKvCacheTurnFormatting() {
         val original = floatArrayOf(0.25f, -0.5f, 0.75f, 0.125f)
         val entity = com.birkneo.Renai.data.entity.WorkspaceChunkEntity(
@@ -250,6 +273,8 @@ class WorkspaceRagPipelineTest {
         assertArrayEquals(original, restored, 1e-6f)
         val cacheProjection = com.birkneo.Renai.data.entity.WorkspaceChunkVectorCache(
             chunkKey = entity.chunkKey,
+            startLine = entity.startLine,
+            endLine = entity.endLine,
             embeddingBlob = entity.embeddingBlob
         )
         assertArrayEquals(original, cacheProjection.toFloatArray(), 1e-6f)

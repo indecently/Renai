@@ -77,6 +77,11 @@ data class CodeChunk(
     }
 }
 
+internal data class WorkspaceChunkIndex(
+    val chunksByKey: LinkedHashMap<String, CodeChunk>,
+    val contentHashByKey: HashMap<String, String>
+)
+
 /**
  * Dedicated Workspace Hybrid RAG Pipeline (SQLite FTS5 + Dense Vector Embeddings + RRF).
  *
@@ -198,14 +203,9 @@ class WorkspaceRagPipeline(
         val allChunks = candidateFiles.flatMap { chunkFile(it) }.map { markQueryMatchLine(it, query) }
         if (allChunks.isEmpty()) return@withContext emptyList()
 
-        val chunkByKey = LinkedHashMap<String, CodeChunk>(allChunks.size)
-        val hashByKey = HashMap<String, String>(allChunks.size)
-        for (chunk in allChunks) {
-            val contentHash = sha256("${chunk.filePath}:${chunk.startLine}:${chunk.endLine}:${chunk.content}")
-            val chunkKey = "$projectId:$contentHash"
-            chunkByKey[chunkKey] = chunk
-            hashByKey[chunkKey] = contentHash
-        }
+        val index = buildChunkIndex(projectId, allChunks)
+        val chunkByKey = index.chunksByKey
+        val hashByKey = index.contentHashByKey
 
         // 2. Sync chunks & persistent vectors with Room / SQLite FTS5
         val persistedVectors = syncAndLoadPersistentChunks(
@@ -477,6 +477,12 @@ class WorkspaceRagPipeline(
                     entitiesToUpsert.add(
                         buildChunkEntity(chunkKey, projectId, chunk, hashByKey[chunkKey] ?: "", memVector)
                     )
+                } else if (dao != null &&
+                    (existingVector?.startLine != chunk.startLine || existingVector.endLine != chunk.endLine)
+                ) {
+                    entitiesToUpsert.add(
+                        buildChunkEntity(chunkKey, projectId, chunk, hashByKey[chunkKey] ?: "", memVector)
+                    )
                 }
                 continue
             }
@@ -488,10 +494,30 @@ class WorkspaceRagPipeline(
                     if (dbVector.isNotEmpty()) {
                         putInMemoryCache(chunkKey, dbVector)
                         resultVectors[chunkKey] = dbVector
+                        if (dao != null &&
+                            (existingVector.startLine != chunk.startLine || existingVector.endLine != chunk.endLine)
+                        ) {
+                            entitiesToUpsert.add(
+                                buildChunkEntity(chunkKey, projectId, chunk, hashByKey[chunkKey] ?: "", dbVector)
+                            )
+                        }
                         continue
                     }
                 } else {
                     // Dense retrieval is unverified; chunk is already indexed in Room/FTS5 for lexical search
+                    if (dao != null &&
+                        (existingVector.startLine != chunk.startLine || existingVector.endLine != chunk.endLine)
+                    ) {
+                        entitiesToUpsert.add(
+                            buildChunkEntity(
+                                chunkKey,
+                                projectId,
+                                chunk,
+                                hashByKey[chunkKey] ?: "",
+                                existingVector.toFloatArray()
+                            )
+                        )
+                    }
                     continue
                 }
             }
@@ -547,6 +573,25 @@ class WorkspaceRagPipeline(
         .filterNot(activeChunkKeys::contains)
         .toList()
         .chunked(batchSize.coerceAtLeast(1))
+
+    internal fun buildChunkIndex(projectId: String, chunks: List<CodeChunk>): WorkspaceChunkIndex {
+        val chunksByKey = LinkedHashMap<String, CodeChunk>(chunks.size)
+        val contentHashByKey = HashMap<String, String>(chunks.size)
+        val occurrencesByFingerprint = HashMap<String, Int>()
+
+        for (chunk in chunks) {
+            // Line numbers are retrieval metadata, not embedded text. Excluding them lets unchanged
+            // code reuse its cached vector after an insertion above it; occurrence keeps duplicate
+            // identical chunks within one file independently addressable.
+            val fingerprint = sha256("${chunk.filePath}\u0000${chunk.headerHint.orEmpty()}\u0000${chunk.content}")
+            val occurrence = occurrencesByFingerprint[fingerprint] ?: 0
+            occurrencesByFingerprint[fingerprint] = occurrence + 1
+            val chunkKey = "$projectId:$fingerprint:$occurrence"
+            chunksByKey[chunkKey] = chunk
+            contentHashByKey[chunkKey] = fingerprint
+        }
+        return WorkspaceChunkIndex(chunksByKey, contentHashByKey)
+    }
 
     private fun buildChunkEntity(
         chunkKey: String,

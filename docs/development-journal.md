@@ -143,3 +143,11 @@
 - **Implementation:** Added a Room projection for workspace vector-cache rows and switched the retrieval synchronization path to use it. The projection decodes vectors with the same little-endian format as stored chunks.
 - **Validation:** Added a vector round-trip assertion for the projection. KSP/Room compilation, full `testDebugUnitTest`, and `assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Source-stable workspace embedding identities
+
+- **Finding:** Workspace chunk cache keys included start/end line numbers even though the embedding input is file path, header hint, and chunk text. Adding lines before unchanged code invalidated its cached vector and forced redundant embedding work.
+- **Decision:** Key vectors by the actual embedding content and keep repeated identical chunks distinct with a per-fingerprint occurrence index. Keep line numbers as mutable index metadata.
+- **Implementation:** Added deterministic content-based chunk keys and update persisted line ranges when a chunk shifts. Line-range refreshes preserve existing vectors even when semantic embedding is unavailable.
+- **Validation:** Added regression coverage for line-shift stability and duplicate-chunk identity. Full `testDebugUnitTest assembleDebug` passed after fixing vector preservation in the metadata-only path.
+- **Experiments / unsuccessful attempts:** The first metadata-refresh draft would have replaced a cached vector with an empty BLOB when dense retrieval was unavailable; changed it to carry forward the stored vector.
