@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Redact sensitive assistant screen context
+
+- **Finding:** The assistant traversed visible `AssistStructure` text without checking Android's `isAssistBlocked` marker or password input/autofill metadata, and it retained complete web URLs including query and fragment values.
+- **Decision:** Treat app-declared blocked nodes, password fields, and payment-card credential fields as private. Keep the URL origin/path for context while discarding query strings and fragments that can carry search content or tokens.
+- **Implementation:** Added a reusable screen privacy policy and applied it before collecting node text. Blocked/sensitive nodes exclude their entire subtree. Captured web URLs are stripped before state or inference receives them.
+- **Validation:** Added tests for text/number password input types, password and credit-card autofill hints, normal text inputs, and URL query/fragment removal. `testDebugUnitTest` and `assembleDebug` passed. Android assist-structure behavior still needs device validation.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Manage system-assistant screenshot storage
 
 - **Finding:** System-assistant screenshots used a filename outside the managed-media naming policy. Deleting a chat could not remove those files, and replacing/clearing an unused capture could leave more private screenshots in app storage. Starting a new assistant conversation also retained the prior foreground screen context.

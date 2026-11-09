@@ -1,5 +1,6 @@
 package com.birkneo.Renai.ai.assistant
 
+import android.text.InputType
 import com.birkneo.Renai.ai.ModelPersistenceService
 import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
@@ -67,5 +68,36 @@ class AssistantInferenceManagerTest {
             ModelPersistenceService.EXTRA_ASSISTANT_HANDOFF_SESSION_ID ==
                 RenaiAssistantTileService.EXTRA_SHOW_ASSISTANT_OVERLAY
         )
+    }
+
+    @Test
+    fun `screen capture excludes password and payment autofill inputs`() {
+        assertTrue(
+            AssistantScreenPrivacy.isSensitiveInput(
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                null
+            )
+        )
+        assertTrue(
+            AssistantScreenPrivacy.isSensitiveInput(
+                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+                null
+            )
+        )
+        assertTrue(AssistantScreenPrivacy.isSensitiveInput(0, arrayOf("credit-card-security-code")))
+        assertTrue(AssistantScreenPrivacy.isSensitiveInput(0, arrayOf("current-password")))
+        assertFalse(AssistantScreenPrivacy.isSensitiveInput(InputType.TYPE_CLASS_TEXT, arrayOf("emailAddress")))
+    }
+
+    @Test
+    fun `screen context URLs omit query and fragment values`() {
+        assertEquals(
+            "https://example.test/article",
+            AssistantScreenPrivacy.stripUrlQueryAndFragment(
+                "https://example.test/article?access_token=secret#comments"
+            )
+        )
+        assertEquals("https://example.test/path", AssistantScreenPrivacy.stripUrlQueryAndFragment("https://example.test/path#part"))
+        assertNull(AssistantScreenPrivacy.stripUrlQueryAndFragment("?token=secret#fragment"))
     }
 }

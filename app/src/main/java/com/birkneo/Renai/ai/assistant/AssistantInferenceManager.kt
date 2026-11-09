@@ -1003,7 +1003,7 @@ class AssistantInferenceManager(
             maxChars: Int = MAX_SCREEN_CONTEXT_CAPTURE_CHARS
         ): ExtractedScreenContext {
             val boundedMaxChars = maxChars.coerceIn(0, MAX_SCREEN_CONTEXT_CAPTURE_CHARS)
-            val webUrl = content?.webUri?.toString()
+            val webUrl = AssistantScreenPrivacy.stripUrlQueryAndFragment(content?.webUri?.toString())
             if (structure == null) {
                 return ExtractedScreenContext(
                     packageName = null,
@@ -1047,7 +1047,10 @@ class AssistantInferenceManager(
             maxChars: Int,
             onAddAndCheckContinue: (Int) -> Boolean
         ) {
-            if (node.visibility != android.view.View.VISIBLE) return
+            if (node.visibility != android.view.View.VISIBLE ||
+                node.isAssistBlocked ||
+                AssistantScreenPrivacy.isSensitiveInput(node.inputType, node.autofillHints)
+            ) return
 
             val text = node.text?.toString()?.trim()
             val contentDesc = node.contentDescription?.toString()?.trim()

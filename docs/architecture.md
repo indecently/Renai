@@ -31,7 +31,7 @@ Conversation menus can export a linked Markdown transcript or a ZIP archive. Arc
 
 Android's share sheet can send plain text, links, one image, WAV audio, or locally supported documents to Renai. Shared PDF, DOCX, text, JSON, and XML content is read through the bounded local document reader, then appears in the fresh chat composer for review. Shares are never sent automatically. Entry intents remain behind the app lock and are deferred while first-run setup is incomplete.
 
-The system assistant stores captured screenshots as managed private media. Files already referenced by conversation messages are retained; clearing or replacing an unused capture removes it, startup prunes unreferenced screenshots written by older versions, and starting a fresh assistant conversation clears the prior screen's text/URL/screenshot context.
+The system assistant stores captured screenshots as managed private media. Files already referenced by conversation messages are retained; clearing or replacing an unused capture removes it, startup prunes unreferenced screenshots written by older versions, and starting a fresh assistant conversation clears the prior screen's text/URL/screenshot context. Screen text extraction honors Android's assist-blocked nodes, skips password and payment autofill fields, and removes URL query/fragment values before the captured context is offered to inference.
 
 Chat sends set an in-flight state before asynchronous media copying begins. The composer shows a sending indicator and rejects duplicate send requests until the user message is committed. If persistence fails, the draft and its attachments are restored with a retryable error.
 
