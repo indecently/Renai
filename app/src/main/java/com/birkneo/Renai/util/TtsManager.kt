@@ -64,6 +64,10 @@ class TtsManager(
     @Volatile
     private var activeAudioTrack: AudioTrack? = null
     private val streamingCompletion = OneShotCompletion()
+    @Volatile
+    private var activeSystemTtsTurn: ActiveSystemTtsTurn? = null
+
+    private data class ActiveSystemTtsTurn(val utterancePrefix: String, val completionGeneration: Long)
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
@@ -107,21 +111,21 @@ class TtsManager(
 
                     override fun onDone(utteranceId: String?) {
                         if (utteranceId?.endsWith("_last") == true) {
-                            finishSystemTtsPlayback()
+                            finishSystemTtsPlayback(utteranceId)
                         }
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        finishSystemTtsPlayback(stopQueuedSpeech = true)
+                        finishSystemTtsPlayback(utteranceId, stopQueuedSpeech = true)
                     }
 
                     override fun onError(utteranceId: String?, errorCode: Int) {
-                        finishSystemTtsPlayback(stopQueuedSpeech = true)
+                        finishSystemTtsPlayback(utteranceId, stopQueuedSpeech = true)
                     }
 
                     override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                        finishSystemTtsPlayback()
+                        finishSystemTtsPlayback(utteranceId)
                     }
                 })
             }
@@ -148,11 +152,16 @@ class TtsManager(
         systemAmplitudeSimJob = null
     }
 
-    private fun finishSystemTtsPlayback(stopQueuedSpeech: Boolean = false) {
+    private fun finishSystemTtsPlayback(utteranceId: String?, stopQueuedSpeech: Boolean = false) {
+        val activeTurn = activeSystemTtsTurn
+        if (activeTurn != null && !belongsToStreamingTtsTurn(utteranceId, activeTurn.utterancePrefix)) return
+        if (activeTurn == null && utteranceId?.startsWith("voice_turn_") == true) return
         stopSystemTtsAmplitudeSimulation()
         _isSpeaking.value = false
         _speechAmplitude.value = 0f
-        val callback = streamingCompletion.take()
+        if (activeTurn == null) return
+        activeSystemTtsTurn = null
+        val callback = streamingCompletion.take(activeTurn.completionGeneration)
         if (callback != null) {
             if (stopQueuedSpeech) systemTts?.stop()
             callback.invoke()
@@ -400,7 +409,9 @@ class TtsManager(
      */
     fun startStreamingTurn(onComplete: () -> Unit = {}) {
         stop()
-        streamingCompletion.set(onComplete)
+        val completionGeneration = streamingCompletion.set(onComplete)
+        val turnPrefix = "voice_turn_${completionGeneration}_"
+        activeSystemTtsTurn = ActiveSystemTtsTurn(turnPrefix, completionGeneration)
         val clauseChannel = Channel<String>(capacity = Channel.UNLIMITED)
         streamingClauseChannel = clauseChannel
 
@@ -494,7 +505,7 @@ class TtsManager(
                     _speechAmplitude.value = 0f
                     _isSpeaking.value = false
                     releaseAudioTrack(track)
-                    streamingCompletion.take()?.invoke()
+                    finishStreamingTurn(completionGeneration)
                 }
             } else {
                 // System TTS Clause Streaming Fallback
@@ -513,18 +524,18 @@ class TtsManager(
                         withContext(Dispatchers.Main) {
                             _isSpeaking.value = true
                             val mode = if (isFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-                            systemTts?.speak(cleaned, mode, null, "stream_clause_$clauseIdx")
+                            systemTts?.speak(cleaned, mode, null, "${turnPrefix}clause_$clauseIdx")
                         }
                     }
                 }
                 // Enqueue a tiny silent sentinel with "_last" so UtteranceProgressListener fires onDone
                 if (clauseIdx > 0 && isSystemTtsInitialized) {
                     withContext(Dispatchers.Main) {
-                        systemTts?.playSilentUtterance(40L, TextToSpeech.QUEUE_ADD, "stream_clause_end_last")
+                        systemTts?.playSilentUtterance(40L, TextToSpeech.QUEUE_ADD, "${turnPrefix}end_last")
                     }
                 } else {
                     _isSpeaking.value = false
-                    streamingCompletion.take()?.invoke()
+                    finishStreamingTurn(completionGeneration)
                 }
             }
         }
@@ -533,6 +544,13 @@ class TtsManager(
     fun enqueueStreamingClause(clause: String) {
         if (clause.isBlank()) return
         streamingClauseChannel?.trySend(clause)
+    }
+
+    private fun finishStreamingTurn(completionGeneration: Long) {
+        if (activeSystemTtsTurn?.completionGeneration == completionGeneration) {
+            activeSystemTtsTurn = null
+        }
+        streamingCompletion.take(completionGeneration)?.invoke()
     }
 
     fun finishStreamingTurn() {
@@ -568,6 +586,7 @@ class TtsManager(
     fun stop() {
         streamingClauseChannel?.close()
         streamingClauseChannel = null
+        activeSystemTtsTurn = null
         streamingCompletion.clear()
         stopSystemTtsAmplitudeSimulation()
         activeSpeechJob?.cancel()

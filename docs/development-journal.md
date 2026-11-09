@@ -607,3 +607,11 @@
 - **Implementation:** Raised the shared digest cap, added larger context tiers, and allowed GGUF digest generation to use the corresponding output budget. Existing repository persistence, prompt insertion, and copied-digest clamping continue to use the shared cap.
 - **Validation:** Added tier and generation-budget assertions for 8K through 64K contexts. `testDebugUnitTest assembleDebug` passed. No device model with a 16K+ context window was available for runtime digest-quality checks.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Reject stale voice playback callbacks
+
+- **Finding:** A platform TTS stop event can arrive after a replacement voice turn starts. The one-shot callback alone did not identify which generation owned the event, and an old neural playback coroutine could also finish late.
+- **Decision:** Bind completion callbacks to a generation and tag each Android TTS utterance with that generation so late events cannot complete or mutate the replacement turn.
+- **Implementation:** The one-shot completion holder now returns a generation on registration and accepts a generation-checked consume. System-TTS clauses use unique per-turn prefixes, and neural completion uses the same generation guard.
+- **Validation:** Added tests that verify current utterance IDs match, stale IDs do not match, and an older completion generation cannot consume a newer callback. `testDebugUnitTest assembleDebug` passed. No device was attached to reproduce platform callback timing.
+- **Experiments / unsuccessful attempts:** The first patch expected different import and callback context than the current file; it made no changes. Applied smaller edits after inspecting the actual code.
