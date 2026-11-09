@@ -56,6 +56,7 @@ fun IsolateItem(
     onCopyAll: () -> Unit,
     onShare: () -> Unit,
     onExportMarkdown: () -> Unit,
+    onExportArchive: () -> Unit,
     onEnterSelectionMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -266,6 +267,7 @@ fun IsolateItem(
                                     Triple("Copy All Text", AppIcons.CopyAll, onCopyAll),
                                     Triple("Share Conversation", AppIcons.Share, onShare),
                                     Triple("Save as Markdown", AppIcons.Download, onExportMarkdown),
+                                    Triple("Export with Attachments", AppIcons.Download, onExportArchive),
                                     Triple("Select Multiple", AppIcons.Check, onEnterSelectionMode)
                                 )
 

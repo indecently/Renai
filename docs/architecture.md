@@ -25,6 +25,8 @@ When App Screen Lock is enabled, the root waits for its persisted setting before
 
 Message actions can branch a conversation at any persisted message. The branch contains only the chronological prefix through that point, copies attachments by reference, retains persona and reasoning settings, and starts without long-term memory or a continuity digest that could contain later-turn facts. Regular branches insert the session and transcript in one Room transaction; incognito branches keep transcript content in volatile state.
 
+Conversation menus can export a linked Markdown transcript or a ZIP archive. Archives include managed private image/audio attachments and stored text-document context under generated relative names, omit absolute device paths, and cap uncompressed content at 512 MiB. Incognito exports are explicitly marked; export remains an explicit user action through Android's document picker.
+
 `ChatInput` shows Send when the composer has text or a pending image, audio, or text-document attachment. The add menu keeps photo selection and document context as separate actions.
 
 Android's share sheet can send plain text, links, and one image to Renai. An incoming share opens a fresh chat; text is prefilled and an image is copied into bounded app-private attachment storage before it is shown for review. Shares are never sent automatically, and image imports use the same 256 MiB attachment limit as other chat media. Entry intents remain behind the app lock and are deferred while first-run setup is incomplete.

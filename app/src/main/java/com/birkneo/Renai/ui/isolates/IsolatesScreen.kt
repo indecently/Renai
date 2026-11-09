@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.entity.ChatSession
 import com.birkneo.Renai.di.GemmaContainer
 import com.birkneo.Renai.ui.chat.*
@@ -39,6 +40,7 @@ import com.birkneo.Renai.ui.theme.RenaiMotion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.nio.charset.StandardCharsets
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +70,7 @@ fun IsolatesScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var markdownExportPending by remember { mutableStateOf<String?>(null) }
+    var archiveExportPending by remember { mutableStateOf<Pair<ChatSession, List<ChatMessage>>?>(null) }
     val markdownExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/markdown")
     ) { uri ->
@@ -85,6 +88,36 @@ fun IsolatesScreen(
                 } catch (error: Exception) {
                     snackbarHostState.showSnackbar(
                         "Could not save conversation: ${error.message ?: "storage error"}"
+                    )
+                }
+            }
+        }
+    }
+    val archiveExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val pending = archiveExportPending
+        archiveExportPending = null
+        if (uri != null && pending != null) {
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(uri, "w")
+                            ?: error("Could not open the selected archive file.")
+                        output.use {
+                            ConversationArchiveExporter.writeArchive(
+                                session = pending.first,
+                                messages = pending.second,
+                                mediaDirectory = File(context.filesDir, "media"),
+                                output = it
+                            )
+                        }
+                    }
+                    snackbarHostState.showSnackbar("Conversation archive saved.")
+                } catch (error: Exception) {
+                    runCatching { context.contentResolver.delete(uri, null, null) }
+                    snackbarHostState.showSnackbar(
+                        "Could not export conversation: ${error.message ?: "storage error"}"
                     )
                 }
             }
@@ -313,6 +346,15 @@ fun IsolatesScreen(
                                             ConversationExportFormatter.fileName(session.title)
                                         )
                                     }
+                                }
+                            },
+                            onExportArchive = {
+                                scope.launch {
+                                    val messages = viewModel.getSessionMessagesForExport(session.id)
+                                    archiveExportPending = session to messages
+                                    archiveExportLauncher.launch(
+                                        ConversationExportFormatter.archiveFileName(session.title)
+                                    )
                                 }
                             },
                             onEnterSelectionMode = {

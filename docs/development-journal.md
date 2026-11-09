@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Export portable conversation archives
+
+- **Finding:** Individual conversations could be copied, shared as text, or saved as Markdown, but a text export left private image/audio files and attached document context out of the archive.
+- **Decision:** Add an explicit ZIP export alongside the existing Markdown action. Preserve the existing chat/session screens and include only attachment files owned by Renai's private media directory.
+- **Implementation:** Added `Export with Attachments` to the conversation menu. Archives contain a linked Markdown transcript, managed image/audio files, stored text-document context, and a short README. Archive paths are generated from message order, never from private absolute paths or message IDs; unowned/missing media remains labeled in the transcript. Enforced a 512 MiB uncompressed archive cap and delete a partial SAF destination if export fails.
+- **Validation:** Added archive tests for valid image/audio/document inclusion, incognito labeling, path non-disclosure, rejection of external file paths, and safe filenames. `testDebugUnitTest` passed. Android document-picker and large-file behavior still need device validation.
+- **Experiments / unsuccessful attempts:** The first archive test run retained the prior README phrase after the copy was tightened to describe exporter-added paths; updated the assertion and reran successfully.
+
 ## 2026-11-09 — Import and export Workspace projects
 
 - **Finding:** Workspace projects and staged agent review proposals were stored locally with no portable backup path, so users could not move a project between RenAI installs without copying internal app data.

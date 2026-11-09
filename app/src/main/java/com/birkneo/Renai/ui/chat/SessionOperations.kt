@@ -321,6 +321,9 @@ suspend fun ChatViewModel.getSessionMarkdown(sessionId: String): String {
     return ConversationExportFormatter.toMarkdown(session, repository.getAllMessages(sessionId))
 }
 
+suspend fun ChatViewModel.getSessionMessagesForExport(sessionId: String): List<ChatMessage> =
+    repository.getAllMessages(sessionId)
+
 fun ChatViewModel.updateSessionPersona(sessionId: String, persona: String?) {
     viewModelScope.launch {
         repository.updateSessionPersona(sessionId, persona)
