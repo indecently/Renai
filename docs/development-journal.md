@@ -16,6 +16,14 @@
 - **Validation:** Added a unit test that verifies file updates stay scoped to the matching project. Full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Serialize voice microphone restarts
+
+- **Finding:** Ending a voice turn set a shared `micRunning` flag to false, then a following turn could set it true before the old `AudioRecord.read` returned. Both the old and new audio threads could then continue capture.
+- **Decision:** Stop the active recorder to unblock its read and wait for the previous capture thread to terminate before opening another microphone loop. If shutdown does not finish within one second, surface the existing microphone retry state instead of overlapping capture.
+- **Implementation:** `VoiceSttEngine` now retains the active `AudioRecord`, interrupts it during stop, joins the previous capture thread off the main dispatcher, and checks the stop flag again after recorder construction to close the start/stop race.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No connected device was available to exercise Android `AudioRecord.stop()` behavior under repeated turn restarts.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound voice-note recording and recover microphone read errors
 
 - **Finding:** Audio recording had no duration or byte cap. Negative `AudioRecord.read` results were ignored, which could spin in a tight loop while the UI continued to show an active recording.

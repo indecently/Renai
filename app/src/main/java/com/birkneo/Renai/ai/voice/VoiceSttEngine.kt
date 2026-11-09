@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -88,6 +89,7 @@ class VoiceSttEngine(
 
     // ---- Mic thread state ----
     @Volatile private var micThread: Thread? = null
+    @Volatile private var activeAudioRecord: AudioRecord? = null
     @Volatile private var micRunning = false
     @Volatile private var forceEndRequested = false
     @Volatile private var pipeOut: OutputStream? = null
@@ -123,7 +125,17 @@ class VoiceSttEngine(
         onMicrophoneError: (String) -> Unit = {}
     ) {
         main.launch {
-            stopListeningInternal()
+            val previousMicThread = stopListeningInternal()
+            if (previousMicThread != null && previousMicThread !== Thread.currentThread()) {
+                withContext(Dispatchers.IO) {
+                    runCatching { previousMicThread.join(MIC_LOOP_SHUTDOWN_TIMEOUT_MS) }
+                }
+            }
+            if (previousMicThread?.isAlive == true) {
+                resetTurnState()
+                onMicrophoneError(MICROPHONE_FAILURE_MESSAGE)
+                return@launch
+            }
             onUtteranceCommitted = onCommitted
             this@VoiceSttEngine.onMicrophoneError = onMicrophoneError
             committedInCurrentCycle = false
@@ -199,6 +211,14 @@ class VoiceSttEngine(
         if (record.state != AudioRecord.STATE_INITIALIZED) {
             record.release()
             reportMicrophoneFailure()
+            return
+        }
+        activeAudioRecord = record
+        // A stop can race with AudioRecord construction. Do not start hardware capture
+        // after the caller has already invalidated this listening cycle.
+        if (!micRunning) {
+            activeAudioRecord = null
+            record.release()
             return
         }
         val aec = if (AcousticEchoCanceler.isAvailable()) {
@@ -281,6 +301,7 @@ class VoiceSttEngine(
             runCatching { record.stop() }
             runCatching { aec?.release() }
             record.release()
+            if (activeAudioRecord === record) activeAudioRecord = null
             _micAmplitude.value = 0f
         }
     }
@@ -526,9 +547,10 @@ class VoiceSttEngine(
 
     // =====================================================================================
 
-    private fun stopListeningInternal() {
+    private fun stopListeningInternal(): Thread? {
         micRunning = false
-        micThread = null
+        val stoppingThread = micThread
+        runCatching { activeAudioRecord?.stop() }
         finalizeTimeoutJob?.cancel()
         closePipeWriter()
         if (recognizerActive) runCatching { recognizer?.cancel() }
@@ -538,6 +560,7 @@ class VoiceSttEngine(
         _isListening.value = false
         _isUserSpeaking.value = false
         _micAmplitude.value = 0f
+        return stoppingThread
     }
 
     private fun writeWav(file: File, pcm: ByteArray) {
@@ -563,6 +586,7 @@ class VoiceSttEngine(
 
     companion object {
         private const val TAG = "VoiceSttEngine"
+        private const val MIC_LOOP_SHUTDOWN_TIMEOUT_MS = 1_000L
         private const val PRE_ROLL_FRAMES = 10 // 320 ms
         private const val FINAL_RESULT_TIMEOUT_MS = 1_200L
         const val AUDIO_TURN_PROMPT = "Respond naturally in spoken conversation to my voice message."
