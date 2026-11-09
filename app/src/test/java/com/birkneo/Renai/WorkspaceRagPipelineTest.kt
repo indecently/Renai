@@ -460,6 +460,43 @@ class WorkspaceRagPipelineTest {
     }
 
     @Test
+    fun contextualRetrievalQueryResolvesShortFollowUpsFromRecentExchange() {
+        val messages = listOf(
+            com.birkneo.Renai.data.ChatMessage(
+                id = "older",
+                role = com.birkneo.Renai.data.MessageRole.USER,
+                text = "Unrelated older topic about travel"
+            ),
+            com.birkneo.Renai.data.ChatMessage(
+                id = "prior-user",
+                role = com.birkneo.Renai.data.MessageRole.USER,
+                text = "How does Room FTS5 index Kotlin source files?"
+            ),
+            com.birkneo.Renai.data.ChatMessage(
+                id = "prior-assistant",
+                role = com.birkneo.Renai.data.MessageRole.ASSISTANT,
+                text = "Room FTS5 indexes workspace chunks and supports BM25 ranking."
+            ),
+            com.birkneo.Renai.data.ChatMessage(
+                id = "current",
+                role = com.birkneo.Renai.data.MessageRole.USER,
+                text = "What about that?"
+            )
+        )
+
+        val retrievalQuery = com.birkneo.Renai.ai.ContextualRetrievalQuery.build(
+            currentQuery = "What about that?",
+            recentMessagesChronological = messages,
+            excludeMessageId = "current"
+        )
+
+        assertTrue(retrievalQuery.startsWith("What about that?"))
+        assertTrue(retrievalQuery.contains("Room FTS5"))
+        assertTrue(retrievalQuery.contains("BM25 ranking"))
+        assertFalse(retrievalQuery.contains("travel"))
+    }
+
+    @Test
     fun episodicExchangeRetainsMoreDetailWhenGivenALargerSnippetBudget() {
         val messages = buildList {
             add(com.birkneo.Renai.data.ChatMessage(

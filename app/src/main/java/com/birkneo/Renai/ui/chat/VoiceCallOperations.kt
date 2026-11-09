@@ -211,12 +211,22 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                 val ragStartMs = System.currentTimeMillis()
                 val retrievalBudget = com.birkneo.Renai.ai.ExtendedContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
                 val session = repository.getSessionById(sessionId)
+                val episodicScanLimit = ConversationBudgetPolicy.historyScanLimit(
+                    gemmaInference.currentMaxTokens,
+                    baselineLimit = 80
+                )
+                val allRecentChrono = repository.getRecentMessages(sessionId, episodicScanLimit)
+                val retrievalQuery = com.birkneo.Renai.ai.ContextualRetrievalQuery.build(
+                    currentQuery = cleanUserText,
+                    recentMessagesChronological = allRecentChrono,
+                    excludeMessageId = userMsgId
+                )
                 val activeLtmFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
                 val fullLtm = session?.longTermMemory ?: ""
 
                 val relevantLtmFragments = if (activeLtmFacts.isNotEmpty() && cleanUserText.isNotBlank()) {
                     val rankedFacts = embeddingInference.rankLtmFacts(
-                        cleanUserText,
+                        retrievalQuery,
                         activeLtmFacts,
                         topK = retrievalBudget.ltmFactTopK
                     )
@@ -225,15 +235,10 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                 } else if (fullLtm.isNotEmpty() && cleanUserText.isNotBlank()) {
                     val chunks = LtmConsolidator.splitIntoAtomicFragments(fullLtm)
                     if (chunks.isNotEmpty()) {
-                        embeddingInference.rankFragments(cleanUserText, chunks, topK = retrievalBudget.ltmFactTopK)
+                        embeddingInference.rankFragments(retrievalQuery, chunks, topK = retrievalBudget.ltmFactTopK)
                     } else emptyList()
                 } else emptyList()
 
-                val episodicScanLimit = ConversationBudgetPolicy.historyScanLimit(
-                    gemmaInference.currentMaxTokens,
-                    baselineLimit = 80
-                )
-                val allRecentChrono = repository.getRecentMessages(sessionId, episodicScanLimit)
                 val episodicCandidates = LtmConsolidator.buildEpisodicExchangeChunks(
                     allMessagesChronological = allRecentChrono,
                     seededMessageCount = 10,
@@ -241,7 +246,7 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                     maxSnippetChars = retrievalBudget.episodicMaxSnippetChars
                 )
                 val relevantEpisodicFragments = if (episodicCandidates.isNotEmpty() && cleanUserText.isNotBlank()) {
-                    embeddingInference.rankFragments(cleanUserText, episodicCandidates, topK = retrievalBudget.episodicTopK)
+                    embeddingInference.rankFragments(retrievalQuery, episodicCandidates, topK = retrievalBudget.episodicTopK)
                 } else emptyList()
 
                 val isWorkspaceOn = settingsManager.workspaceEnabled.first()

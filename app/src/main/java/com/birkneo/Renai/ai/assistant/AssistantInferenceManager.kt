@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import com.birkneo.Renai.ai.ConversationBudgetPolicy
 import com.birkneo.Renai.ai.ConversationHistoryWindow
+import com.birkneo.Renai.ai.ContextualRetrievalQuery
 import com.birkneo.Renai.ai.EmbeddingInference
 import com.birkneo.Renai.ai.ExtendedContextBudget
 import com.birkneo.Renai.ai.GemmaInference
@@ -558,10 +559,19 @@ class AssistantInferenceManager(
                 // 1. Hybrid RAG Pre-pass (outside loadMutex)
                 val maxTokensTotal = gemmaInference.currentMaxTokens
                 val retrievalBudget = ExtendedContextBudget.forTokenCapacity(maxTokensTotal)
+                val recentChrono = repository.getRecentMessages(
+                    sessionId,
+                    ConversationBudgetPolicy.historyScanLimit(maxTokensTotal, baselineLimit = 40)
+                )
+                val retrievalQuery = ContextualRetrievalQuery.build(
+                    currentQuery = trimmed,
+                    recentMessagesChronological = recentChrono,
+                    excludeMessageId = userMsg.id
+                )
                 val activeLtmFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
                 val relevantLtmFragments = if (activeLtmFacts.isNotEmpty() && trimmed.isNotBlank()) {
                     val ranked = embeddingInference.rankLtmFacts(
-                        trimmed,
+                        retrievalQuery,
                         activeLtmFacts,
                         topK = retrievalBudget.ltmFactTopK
                     )
@@ -569,10 +579,6 @@ class AssistantInferenceManager(
                     ranked.map { it.toTaggedLine() }
                 } else emptyList()
 
-                val recentChrono = repository.getRecentMessages(
-                    sessionId,
-                    ConversationBudgetPolicy.historyScanLimit(maxTokensTotal, baselineLimit = 40)
-                )
                 val episodicCandidates = LtmConsolidator.buildEpisodicExchangeChunks(
                     allMessagesChronological = recentChrono,
                     seededMessageCount = 8,
@@ -581,7 +587,7 @@ class AssistantInferenceManager(
                 )
                 val episodicFragments = if (episodicCandidates.isNotEmpty() && trimmed.isNotBlank()) {
                     embeddingInference.rankFragments(
-                        trimmed,
+                        retrievalQuery,
                         episodicCandidates,
                         topK = retrievalBudget.episodicTopK
                     )

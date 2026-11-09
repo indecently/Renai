@@ -159,3 +159,11 @@
 - **Implementation:** `WorkspaceChunkIndex` now retains a legacy-key alias for each stable key. Cache sync reuses the old vector, upserts the new identity, then removes the old row through the bounded stale-key cleanup. Changed line ranges still receive current metadata.
 - **Validation:** Extended the identity test to verify stable keys survive shifts while legacy keys change. Full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Conversationally grounded retrieval queries
+
+- **Finding:** LTM and episodic retrieval ranked only the current user text. Short follow-ups such as "What about that?" lost their referent and could not retrieve facts or past exchanges connected to the immediately preceding turn.
+- **Decision:** Build a retrieval-only query from the current text plus the two most recent non-current messages, with each history snippet capped at 180 characters. Keep the actual user prompt and workspace intent gate unchanged.
+- **Implementation:** Added `ContextualRetrievalQuery` and applied it to LTM and episodic ranking in main chat, voice calls, and the Android assistant. The same recent-message scan is reused for episodic construction.
+- **Validation:** Added a regression confirming a short follow-up includes its immediate Room/FTS5 exchange, excludes older unrelated history, and retains the current query first. Full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** The first full compile found a missing import in `AssistantInferenceManager`; added it and reran the complete build successfully.

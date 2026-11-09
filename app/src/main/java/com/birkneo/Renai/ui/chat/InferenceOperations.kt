@@ -282,22 +282,27 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
             // PERF: Move heavy processing to a background thread to keep UI thread idle for drawing
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val retrievalBudget = ExtendedContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
-            
-            // 1. Extended RAG Pre-pass (Discrete LtmFactEntity rows + Episodic Chat History + Optional Workspace Code Context)
-            // Computed OUTSIDE the engine lock so the AI engine remains free while doing retrieval.
-            val activeLtmFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
-            val relevantLtmFragments = if (activeLtmFacts.isNotEmpty() && turnText.isNotBlank()) {
-                val rankedFacts = embeddingInference.rankLtmFacts(turnText, activeLtmFacts, topK = retrievalBudget.ltmFactTopK)
-                repository.recordLtmFactAccess(sessionId, rankedFacts.map { it.id })
-                rankedFacts.map { it.toTaggedLine() }
-            } else emptyList()
-
-            // 1b. Small-to-Big Episodic Chat Recall from older turns outside the recent window
             val episodicScanLimit = ConversationBudgetPolicy.historyScanLimit(
                 gemmaInference.currentMaxTokens,
                 baselineLimit = 80
             )
             val allRecentChrono = repository.getRecentMessages(sessionId, episodicScanLimit)
+            val retrievalQuery = com.birkneo.Renai.ai.ContextualRetrievalQuery.build(
+                currentQuery = turnText,
+                recentMessagesChronological = allRecentChrono,
+                excludeMessageId = currentMsgId
+            )
+            
+            // 1. Extended RAG Pre-pass (Discrete LtmFactEntity rows + Episodic Chat History + Optional Workspace Code Context)
+            // Computed OUTSIDE the engine lock so the AI engine remains free while doing retrieval.
+            val activeLtmFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
+            val relevantLtmFragments = if (activeLtmFacts.isNotEmpty() && turnText.isNotBlank()) {
+                val rankedFacts = embeddingInference.rankLtmFacts(retrievalQuery, activeLtmFacts, topK = retrievalBudget.ltmFactTopK)
+                repository.recordLtmFactAccess(sessionId, rankedFacts.map { it.id })
+                rankedFacts.map { it.toTaggedLine() }
+            } else emptyList()
+
+            // 1b. Small-to-Big Episodic Chat Recall from older turns outside the recent window
             val episodicCandidates = com.birkneo.Renai.ai.LtmConsolidator.buildEpisodicExchangeChunks(
                 allMessagesChronological = allRecentChrono,
                 seededMessageCount = 10,
@@ -305,7 +310,7 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                 maxSnippetChars = retrievalBudget.episodicMaxSnippetChars
             )
             val relevantEpisodicFragments = if (episodicCandidates.isNotEmpty() && turnText.isNotBlank()) {
-                embeddingInference.rankFragments(turnText, episodicCandidates, topK = retrievalBudget.episodicTopK)
+                embeddingInference.rankFragments(retrievalQuery, episodicCandidates, topK = retrievalBudget.episodicTopK)
             } else emptyList()
 
             // 1c. Cross-Workspace Extended RAG (when Workspace is enabled and query references active project files/code)
