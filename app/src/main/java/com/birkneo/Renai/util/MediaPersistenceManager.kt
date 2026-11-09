@@ -59,4 +59,26 @@ object MediaPersistenceManager {
             e.printStackTrace()
         }
     }
+
+    /** Deletes manager-owned media files that no persisted chat message references. */
+    fun cleanupOrphanedMedia(context: Context, referencedPaths: Set<String>): Int =
+        deleteOrphanedMediaFiles(File(context.filesDir, "media"), referencedPaths)
+
+    internal fun deleteOrphanedMediaFiles(mediaDirectory: File, referencedPaths: Set<String>): Int {
+        if (!mediaDirectory.isDirectory) return 0
+        val referencedCanonicalPaths = referencedPaths.mapNotNullTo(mutableSetOf()) { path ->
+            runCatching { File(path).canonicalPath }.getOrNull()
+        }
+        var deletedCount = 0
+        mediaDirectory.listFiles().orEmpty()
+            .filter { file ->
+                val canonicalPath = runCatching { file.canonicalPath }.getOrNull()
+                file.isFile && file.name.startsWith("media_") &&
+                    canonicalPath != null && canonicalPath !in referencedCanonicalPaths
+            }
+            .forEach { file ->
+                if (file.delete()) deletedCount++
+            }
+        return deletedCount
+    }
 }

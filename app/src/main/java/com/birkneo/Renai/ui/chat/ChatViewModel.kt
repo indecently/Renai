@@ -16,6 +16,7 @@ import com.birkneo.Renai.data.entity.ChatSession
 import com.birkneo.Renai.di.GemmaContainer
 import com.birkneo.Renai.ui.isolates.SessionSortOrder
 import com.birkneo.Renai.util.HuggingFaceClient
+import com.birkneo.Renai.util.MediaPersistenceManager
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -600,6 +601,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // OPTIMIZATION: Move blocking DB/IO operations to background dispatcher
             withContext(Dispatchers.IO) {
                 repository.deleteIncognitoSessions()
+                try {
+                    MediaPersistenceManager.cleanupOrphanedMedia(
+                        getApplication(),
+                        repository.getReferencedMediaPaths()
+                    )
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    android.util.Log.w("ChatViewModel", "Unable to clean orphaned media", error)
+                }
             }
 
             val lockEnabled = settingsManager.appLockEnabled.first()
@@ -767,6 +777,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             com.birkneo.Renai.data.database.ChatDatabase.getDatabase(getApplication()).clearAllTables()
             repository.nukeVolatileMessages()
+            MediaPersistenceManager.cleanupOrphanedMedia(getApplication(), emptySet())
             _currentSessionIdFlow.value = null
         }
     }

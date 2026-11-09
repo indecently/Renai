@@ -73,6 +73,60 @@ class ChatRepositoryIncognitoTest {
         assertEquals(emptyList<String>(), repository.getRecentMessages(sessionId, 10).map { it.id })
     }
 
+    @Test
+    fun lastMessageAndIncognitoCleanupUseTheVolatileTranscript() = runBlocking {
+        val repository = ChatRepository(incognitoDao())
+        val first = ChatMessage(id = "first", role = MessageRole.USER, text = "first", timestamp = 1L)
+        val last = ChatMessage(id = "last", role = MessageRole.ASSISTANT, text = "last", timestamp = 2L)
+        repository.insertMessage(sessionId, first)
+        repository.insertMessage(sessionId, last)
+        repository.saveConversationDigest(sessionId, "Earlier continuity", first)
+
+        assertEquals(last.id, repository.getLastMessage(sessionId)?.id)
+        repository.deleteMessageById(sessionId, last.id)
+        assertEquals(first.id, repository.getLastMessage(sessionId)?.id)
+
+        repository.deleteIncognitoSessions()
+
+        assertEquals(null, repository.getLastMessage(sessionId))
+        assertEquals(emptyList<String>(), repository.getRecentMessages(sessionId, 10).map { it.id })
+        assertEquals("", repository.getConversationDigest(sessionId).text)
+    }
+
+    @Test
+    fun deletingOneIncognitoSessionClearsItsVolatileState() = runBlocking {
+        val repository = ChatRepository(incognitoDao())
+        val message = ChatMessage(id = "private", role = MessageRole.USER, text = "private", timestamp = 1L)
+        repository.insertMessage(sessionId, message)
+        repository.saveConversationDigest(sessionId, "private summary", message)
+
+        repository.deleteSession(ChatSession(id = sessionId, title = "Incognito", isIncognito = true))
+
+        assertEquals(null, repository.getLastMessage(sessionId))
+        assertEquals(emptyList<String>(), repository.getRecentMessages(sessionId, 10).map { it.id })
+        assertEquals("", repository.getConversationDigest(sessionId).text)
+    }
+
+    @Test
+    fun mediaReferenceLookupIncludesRamOnlyAttachments() = runBlocking {
+        val repository = ChatRepository(incognitoDao())
+        repository.insertMessage(
+            sessionId,
+            ChatMessage(
+                id = "media",
+                role = MessageRole.USER,
+                text = "",
+                imageUri = "/files/media/media_photo.jpg",
+                audioUri = "/files/media/media_audio.wav"
+            )
+        )
+
+        assertEquals(
+            setOf("/files/media/media_photo.jpg", "/files/media/media_audio.wav"),
+            repository.getReferencedMediaPaths()
+        )
+    }
+
     private fun incognitoDao(): ChatDao {
         val session = ChatSession(id = sessionId, title = "Incognito", isIncognito = true)
         return Proxy.newProxyInstance(
@@ -81,6 +135,9 @@ class ChatRepositoryIncognitoTest {
         ) { _, method, _ ->
             when (method.name) {
                 "getSessionById" -> session
+                "getReferencedMediaPaths" -> emptyList<String>()
+                "deleteIncognitoLtmFacts", "deleteIncognitoSessions",
+                "deleteLtmFactsForSession", "deleteSession" -> Unit
                 else -> error("Unexpected DAO call in incognito repository test: ${method.name}")
             }
         } as ChatDao

@@ -307,12 +307,24 @@ class ChatRepository(private val chatDao: ChatDao) {
     // Proxy methods for DAO
     fun getAllSessionsFlow() = chatDao.getAllSessions()
     suspend fun getSessionById(id: String) = chatDao.getSessionById(id)
+    suspend fun getReferencedMediaPaths(): Set<String> = buildSet {
+        addAll(chatDao.getReferencedMediaPaths())
+        _volatileMessages.value.values.flatten().forEach { message ->
+            message.imageUri?.let(::add)
+            message.audioUri?.let(::add)
+        }
+    }
     fun getSessionFlowById(id: String) = chatDao.getSessionFlowById(id)
     suspend fun insertSession(session: ChatSession) = chatDao.insertSession(session)
     suspend fun deleteSession(session: ChatSession) {
-        chatDao.deleteLtmFactsForSession(session.id)
-        chatDao.deleteSession(session)
-        _volatileConversationDigests.update { it - session.id }
+        try {
+            chatDao.deleteLtmFactsForSession(session.id)
+            chatDao.deleteSession(session)
+        } finally {
+            _volatileMessages.update { it - session.id }
+            _volatileLtmFacts.update { it - session.id }
+            _volatileConversationDigests.update { it - session.id }
+        }
     }
     suspend fun updateSessionTitle(id: String, title: String) = chatDao.updateSessionTitle(id, title)
 
@@ -379,8 +391,12 @@ class ChatRepository(private val chatDao: ChatDao) {
     suspend fun updateSessionPersona(id: String, persona: String?) = chatDao.updateSessionPersona(id, persona)
     suspend fun updateSessionReasoning(id: String, enabled: Boolean) = chatDao.updateSessionReasoning(id, enabled)
     suspend fun deleteIncognitoSessions() {
-        chatDao.deleteIncognitoLtmFacts()
-        chatDao.deleteIncognitoSessions()
+        try {
+            chatDao.deleteIncognitoLtmFacts()
+            chatDao.deleteIncognitoSessions()
+        } finally {
+            nukeVolatileMessages()
+        }
     }
 
     fun nukeVolatileMessages() {
@@ -389,7 +405,25 @@ class ChatRepository(private val chatDao: ChatDao) {
         _volatileConversationDigests.update { emptyMap() }
     }
 
-    suspend fun getLastMessage(sessionId: String) = chatDao.getLastMessageForSession(sessionId)?.toDomain()
+    suspend fun getLastMessage(sessionId: String): ChatMessage? {
+        val session = chatDao.getSessionById(sessionId)
+        return if (session?.isIncognito == true) {
+            _volatileMessages.value[sessionId]?.lastOrNull()
+        } else {
+            chatDao.getLastMessageForSession(sessionId)?.toDomain()
+        }
+    }
+
+    suspend fun getMessageById(sessionId: String, messageId: String): ChatMessage? {
+        val session = chatDao.getSessionById(sessionId)
+        return if (session?.isIncognito == true) {
+            _volatileMessages.value[sessionId]?.firstOrNull { it.id == messageId }
+        } else {
+            chatDao.getMessageById(messageId)
+                ?.takeIf { it.sessionId == sessionId }
+                ?.toDomain()
+        }
+    }
     suspend fun deleteMessagesAfter(sessionId: String, timestamp: Long) {
         clearConversationDigest(sessionId)
         chatDao.deleteMessagesAfter(sessionId, timestamp)

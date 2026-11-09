@@ -111,6 +111,13 @@ interface ChatDao {
     @Query("SELECT * FROM chat_messages WHERE id = :messageId LIMIT 1")
     suspend fun getMessageById(messageId: String): ChatMessageEntity?
 
+    @Query("""
+        SELECT imageUri FROM chat_messages WHERE imageUri IS NOT NULL
+        UNION
+        SELECT audioUri FROM chat_messages WHERE audioUri IS NOT NULL
+    """)
+    suspend fun getReferencedMediaPaths(): List<String>
+
     @Query("DELETE FROM chat_sessions WHERE isIncognito = 1")
     suspend fun deleteIncognitoSessions()
 

@@ -33,7 +33,7 @@ fun ChatViewModel.createNewSession(
 
 fun ChatViewModel.deleteSession(session: ChatSession) {
     viewModelScope.launch {
-        repository.clearMessagesForSession(session.id)
+        clearMessagesAndMediaForSession(session.id)
         repository.deleteSession(session)
         if (currentSessionId == session.id) {
             currentSessionId = null
@@ -154,7 +154,7 @@ fun ChatViewModel.closeSession() {
     viewModelScope.launch {
         val session = repository.getSessionById(sessionId)
         if (session?.isIncognito == true) {
-            repository.clearMessagesForSession(sessionId)
+            clearMessagesAndMediaForSession(sessionId)
             repository.deleteSession(session)
         }
         currentSessionId = null

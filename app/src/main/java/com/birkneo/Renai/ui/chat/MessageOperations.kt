@@ -50,15 +50,32 @@ fun ChatViewModel.sendMessage(text: String) {
 fun ChatViewModel.deleteMessageById(messageId: String) {
     val sessionId = currentSessionId ?: return
     viewModelScope.launch {
-        // Optional: Cleanup disk space on message deletion
-        val recent = repository.getRecentMessages(sessionId, 1000)
-        val target = recent.find { it.id == messageId }
-        MediaPersistenceManager.deleteMedia(target?.imageUri)
-        MediaPersistenceManager.deleteMedia(target?.audioUri)
-        
+        val target = repository.getMessageById(sessionId, messageId)
         repository.deleteMessageById(sessionId, messageId)
+        if (target != null) deleteUnreferencedMediaForMessages(listOf(target))
         inferenceSessionId = null
     }
+}
+
+internal suspend fun ChatViewModel.deleteUnreferencedMediaForMessages(messages: List<ChatMessage>) {
+    val referencedPaths = try {
+        repository.getReferencedMediaPaths()
+    } catch (error: Exception) {
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        android.util.Log.w("MessageOperations", "Unable to verify media references before cleanup", error)
+        return
+    }
+    messages.asSequence()
+        .flatMap { sequenceOf(it.imageUri, it.audioUri) }
+        .filterNotNull()
+        .filterNot(referencedPaths::contains)
+        .forEach(MediaPersistenceManager::deleteMedia)
+}
+
+internal suspend fun ChatViewModel.clearMessagesAndMediaForSession(sessionId: String) {
+    val messages = repository.getRecentMessages(sessionId, Int.MAX_VALUE)
+    repository.clearMessagesForSession(sessionId)
+    deleteUnreferencedMediaForMessages(messages)
 }
 
 fun ChatViewModel.editMessage(messageId: String, newText: String) {
@@ -83,9 +100,11 @@ fun ChatViewModel.undoLastExchange() {
         val lastMsg = repository.getLastMessage(sessionId)
         if (lastMsg != null) {
             repository.deleteMessageById(sessionId, lastMsg.id)
+            deleteUnreferencedMediaForMessages(listOf(lastMsg))
             val precedingMsg = repository.getLastMessage(sessionId)
             if (precedingMsg?.role == MessageRole.USER) {
                 repository.deleteMessageById(sessionId, precedingMsg.id)
+                deleteUnreferencedMediaForMessages(listOf(precedingMsg))
             }
         }
         inferenceSessionId = null
@@ -101,6 +120,7 @@ fun ChatViewModel.regenerateResponse() {
             val lastMsg = repository.getLastMessage(sessionId)
             if (lastMsg?.role == MessageRole.ASSISTANT) {
                 repository.deleteMessageById(sessionId, lastMsg.id)
+                deleteUnreferencedMediaForMessages(listOf(lastMsg))
                 inferenceSessionId = null
                 val userMsg = repository.getLastMessage(sessionId)
                 if (userMsg?.role == MessageRole.USER) {
@@ -118,7 +138,7 @@ fun ChatViewModel.clearChat() {
     val sessionId = currentSessionId ?: return
     viewModelScope.launch {
         stopGeneration()
-        repository.clearMessagesForSession(sessionId)
+        clearMessagesAndMediaForSession(sessionId)
         repository.updateSessionMemory(sessionId, null)
         inferenceSessionId = null
     }
