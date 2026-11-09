@@ -736,7 +736,10 @@ class GemmaInference(private val context: Context) {
                             temperature = 0.1,
                             topK = 1,
                             topP = 1.0,
-                            maxTokens = maxOutputTokens.coerceIn(64, 512)
+                            maxTokens = maxOutputTokens.coerceIn(
+                                64,
+                                ConversationContextCompactor.MAX_DIGEST_GENERATION_TOKENS
+                            )
                         )
                     )
                 ) ?: return@withLock null

@@ -599,3 +599,11 @@
 - **Implementation:** A shared transcript selector now normalizes final candidates and falls back to the latest partial text on recognition errors, timeouts, and incomplete audio streaming.
 - **Validation:** Added unit coverage for final-result priority, partial fallback, and blank-result rejection. `testDebugUnitTest assembleDebug` passed. No Android device was attached to exercise recognizer errors or timeouts.
 - **Experiments / unsuccessful attempts:** The first patch context did not match existing test imports; no files changed before applying the narrower patch.
+
+## 2026-11-09 — Scale continuity digests for large context windows
+
+- **Finding:** Continuity digests stopped growing at 1,600 characters even when local models exposed 16K–64K context windows, limiting how much durable transcript detail could be carried into later turns.
+- **Decision:** Keep existing budgets through 8K contexts and scale digest size further at 16K, 32K, and 64K, with a 6,400-character and 1,600-token ceiling.
+- **Implementation:** Raised the shared digest cap, added larger context tiers, and allowed GGUF digest generation to use the corresponding output budget. Existing repository persistence, prompt insertion, and copied-digest clamping continue to use the shared cap.
+- **Validation:** Added tier and generation-budget assertions for 8K through 64K contexts. `testDebugUnitTest assembleDebug` passed. No device model with a 16K+ context window was available for runtime digest-quality checks.
+- **Experiments / unsuccessful attempts:** None.

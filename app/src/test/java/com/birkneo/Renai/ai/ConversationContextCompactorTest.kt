@@ -14,10 +14,15 @@ class ConversationContextCompactorTest {
         assertEquals(800, ConversationContextCompactor.digestCharacterBudget(2_048))
         assertEquals(1_000, ConversationContextCompactor.digestCharacterBudget(3_072))
         assertEquals(1_400, ConversationContextCompactor.digestCharacterBudget(4_096))
-        assertEquals(1_600, ConversationContextCompactor.digestCharacterBudget(16_384))
+        assertEquals(1_600, ConversationContextCompactor.digestCharacterBudget(8_192))
+        assertEquals(3_200, ConversationContextCompactor.digestCharacterBudget(16_384))
+        assertEquals(4_800, ConversationContextCompactor.digestCharacterBudget(32_768))
+        assertEquals(6_400, ConversationContextCompactor.digestCharacterBudget(65_536))
         assertTrue(ConversationContextCompactor.digestGenerationTokenBudget(4_096) >
             ConversationContextCompactor.digestGenerationTokenBudget(2_048))
-        assertTrue(ConversationContextCompactor.digestGenerationTokenBudget(16_384) <= 512)
+        assertEquals(832, ConversationContextCompactor.digestGenerationTokenBudget(16_384))
+        assertEquals(ConversationContextCompactor.MAX_DIGEST_GENERATION_TOKENS,
+            ConversationContextCompactor.digestGenerationTokenBudget(65_536))
     }
 
     @Test

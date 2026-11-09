@@ -15,7 +15,8 @@ object ConversationContextCompactor {
     const val COMPACTION_BATCH_SIZE = 12
     const val MIN_MESSAGES_TO_COMPACT = 8
     const val MAX_MESSAGE_CHARS = 500
-    const val MAX_DIGEST_CHARS = 1_600
+    const val MAX_DIGEST_CHARS = 6_400
+    const val MAX_DIGEST_GENERATION_TOKENS = 1_600
     private const val MESSAGE_OMISSION_MARKER = "\n[middle omitted]\n"
 
     private val messageOrder = compareBy<ChatMessage>({ it.timestamp }, { it.id })
@@ -39,14 +40,17 @@ object ConversationContextCompactor {
     }
 
     fun digestCharacterBudget(contextLimit: Int): Int = when {
-        contextLimit >= 8_192 -> MAX_DIGEST_CHARS
+        contextLimit >= 65_536 -> MAX_DIGEST_CHARS
+        contextLimit >= 32_768 -> 4_800
+        contextLimit >= 16_384 -> 3_200
+        contextLimit >= 8_192 -> 1_600
         contextLimit >= 4_096 -> 1_400
         contextLimit >= 3_072 -> 1_000
         else -> 800
     }
 
     fun digestGenerationTokenBudget(contextLimit: Int): Int =
-        (digestCharacterBudget(contextLimit) / 4 + 32).coerceAtMost(512)
+        (digestCharacterBudget(contextLimit) / 4 + 32).coerceAtMost(MAX_DIGEST_GENERATION_TOKENS)
 
     fun buildPrompt(
         previousDigest: String,
