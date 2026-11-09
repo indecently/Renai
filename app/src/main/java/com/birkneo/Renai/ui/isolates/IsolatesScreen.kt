@@ -228,7 +228,7 @@ fun IsolatesScreen(
                         IsolateItem(
                             session = session,
                             isSelected = isSelected.value,
-                            searchMatchPreview = searchMatchPreviews[session.id],
+                            searchMatchPreview = searchMatchPreviews[session.id]?.snippet,
                             modifier = Modifier.animateItem(
                                 fadeInSpec = RenaiMotion.ItemFadeInSpec,
                                 placementSpec = RenaiMotion.ItemPlacementSpring,
@@ -243,6 +243,11 @@ fun IsolatesScreen(
                                         selectedSessionIds.add(session.id)
                                     }
                                 } else {
+                                    if (searchQuery.trim().length >= 2) {
+                                        searchMatchPreviews[session.id]?.messageId?.let { messageId ->
+                                            viewModel.requestMessageNavigation(session.id, messageId)
+                                        }
+                                    }
                                     onSessionSelected(session.id)
                                 }
                             },

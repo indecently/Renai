@@ -364,8 +364,8 @@
 
 - **Finding:** Home search only matched session titles, so renamed or long-running chats were not discoverable by terms in their messages or attached text references.
 - **Decision:** Extend the existing search field without changing navigation or the list layout. Search persisted message text and document references through Room, search incognito messages from their RAM-only store, and show a bounded excerpt in the existing subtitle line.
-- **Implementation:** Added a reactive Room query for message/document matches, a 500-row result cap and 120-character excerpts, repository merging for volatile incognito messages, and ViewModel filtering over both titles and content. Matching rows show the excerpt where the date normally appears; no document contents are written to logs or added to exports.
-- **Validation:** `testDebugUnitTest assembleDebug` passed; Room KSP compiled the search projection, and unit tests cover snippet matching, clipping, and short-query behavior. No device was connected for end-to-end search interaction checks.
+- **Implementation:** Added a reactive Room query for message/document matches, a 500-row result cap and 120-character excerpts, repository merging for volatile incognito messages, and ViewModel filtering over both titles and content. Matching rows show the excerpt where the date normally appears; opening a content result scrolls to the exact matching message, accounts for a leading streaming row, suppresses the initial newest-message auto-scroll, and clears stale navigation when the chat closes. No document contents are written to logs or added to exports.
+- **Validation:** `testDebugUnitTest assembleDebug` passed; Room KSP compiled the search projection, and unit tests cover snippet matching, clipping, and short-query behavior. No device was connected for end-to-end search and scroll checks.
 - **Experiments / unsuccessful attempts:** None.
 
 ## 2026-11-09 — Bound and constrain optional web fetching

@@ -16,6 +16,7 @@ import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
 import com.birkneo.Renai.data.TextDocumentAttachment
 import com.birkneo.Renai.data.entity.ChatSession
+import com.birkneo.Renai.data.search.ConversationSearchMatch
 import com.birkneo.Renai.di.GemmaContainer
 import com.birkneo.Renai.ui.isolates.SessionSortOrder
 import com.birkneo.Renai.util.HuggingFaceClient
@@ -164,7 +165,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private val messageSearchMatches: StateFlow<Map<String, String>> = combine(_searchQuery, sessions) { query, _ ->
+    private val messageSearchMatches: StateFlow<Map<String, ConversationSearchMatch>> = combine(_searchQuery, sessions) { query, _ ->
         query.trim()
     }
         .flatMapLatest { query ->
@@ -178,7 +179,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    val searchMatchPreviews: StateFlow<Map<String, String>> = messageSearchMatches
+    val searchMatchPreviews: StateFlow<Map<String, ConversationSearchMatch>> = messageSearchMatches
+
+    private val _pendingMessageNavigation = MutableStateFlow<PendingMessageNavigation?>(null)
+    val pendingMessageNavigation: StateFlow<PendingMessageNavigation?> = _pendingMessageNavigation.asStateFlow()
 
     private val _sortOrder = MutableStateFlow(SessionSortOrder.DATE_NEWEST)
     val sortOrder: StateFlow<SessionSortOrder> = _sortOrder.asStateFlow()
@@ -215,6 +219,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    fun requestMessageNavigation(sessionId: String, messageId: String) {
+        _pendingMessageNavigation.value = PendingMessageNavigation(sessionId, messageId)
+    }
+
+    fun clearMessageNavigation(target: PendingMessageNavigation) {
+        if (_pendingMessageNavigation.value == target) _pendingMessageNavigation.value = null
+    }
+
+    fun clearMessageNavigationForSession(sessionId: String) {
+        if (_pendingMessageNavigation.value?.sessionId == sessionId) {
+            _pendingMessageNavigation.value = null
+        }
     }
 
     fun setSortOrder(order: SessionSortOrder) {
@@ -953,3 +971,5 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 }
+
+data class PendingMessageNavigation(val sessionId: String, val messageId: String)

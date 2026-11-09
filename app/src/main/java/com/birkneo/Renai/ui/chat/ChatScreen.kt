@@ -91,6 +91,7 @@ fun ChatScreen(
     val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
     val isSendingMessage by viewModel.isSendingMessage.collectAsStateWithLifecycle()
     val messageSendError by viewModel.messageSendError.collectAsStateWithLifecycle()
+    val pendingMessageNavigation by viewModel.pendingMessageNavigation.collectAsStateWithLifecycle()
     val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
     val recordingAmplitude by viewModel.recordingAmplitude.collectAsStateWithLifecycle()
     val isCompressing by viewModel.isCompressingContext.collectAsStateWithLifecycle()
@@ -124,6 +125,16 @@ fun ChatScreen(
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+    LaunchedEffect(sessionId, dbMessages, pendingMessageNavigation, isGenerating, streamingMessage) {
+        val target = pendingMessageNavigation ?: return@LaunchedEffect
+        if (target.sessionId != sessionId) return@LaunchedEffect
+        val targetIndex = dbMessages.indexOfFirst { it.id == target.messageId }
+        if (targetIndex >= 0) {
+            val leadingItems = if (isGenerating || streamingMessage != null) 1 else 0
+            listState.animateScrollToItem(targetIndex + leadingItems)
+            viewModel.clearMessageNavigation(target)
+        }
+    }
     val isScrolledUp by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120
@@ -234,8 +245,9 @@ fun ChatScreen(
     }
 
     // Reverse Layout Optimization: Scroll to bottom (index 0) on new messages unless user scrolled up
-    LaunchedEffect(dbMessages.size) {
-        if (dbMessages.isNotEmpty() && !isScrolledUp) {
+    LaunchedEffect(dbMessages.size, sessionId) {
+        val hasPendingSearchNavigation = pendingMessageNavigation?.sessionId == sessionId
+        if (dbMessages.isNotEmpty() && !isScrolledUp && !hasPendingSearchNavigation) {
             listState.animateScrollToItem(0)
         }
     }

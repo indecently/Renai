@@ -40,6 +40,7 @@ interface ChatDao {
 
     @Query("""
         SELECT sessionId,
+               id AS messageId,
                CASE
                    WHEN instr(lower(text), lower(:query)) > 0 THEN
                        substr(text, max(1, instr(lower(text), lower(:query)) - 48), 120)

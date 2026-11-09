@@ -8,6 +8,7 @@ import com.birkneo.Renai.data.dao.ChatDao
 import com.birkneo.Renai.data.entity.ChatMessageEntity
 import com.birkneo.Renai.data.entity.ChatSession
 import com.birkneo.Renai.data.entity.LtmFactEntity
+import com.birkneo.Renai.data.search.ConversationSearchMatch
 import com.birkneo.Renai.data.search.MessageSearchSnippet
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -226,25 +227,29 @@ class ChatRepository(private val chatDao: ChatDao) {
         }
     }
 
-    fun getMessageSearchMatches(query: String, limit: Int = 500): Flow<Map<String, String>> {
+    fun getMessageSearchMatches(query: String, limit: Int = 500): Flow<Map<String, ConversationSearchMatch>> {
         val normalizedQuery = query.trim()
         if (normalizedQuery.length < 2) return flowOf(emptyMap())
 
         return combine(chatDao.searchMessageMatches(normalizedQuery, limit), _volatileMessages) { dbHits, volatile ->
-            val matches = LinkedHashMap<String, String>()
+            val matches = LinkedHashMap<String, ConversationSearchMatch>()
             dbHits.forEach { hit ->
                 if (hit.sessionId !in matches) {
-                    matches[hit.sessionId] = MessageSearchSnippet.fromDatabaseSnippet(hit.snippet)
+                    matches[hit.sessionId] = ConversationSearchMatch(
+                        messageId = hit.messageId,
+                        snippet = MessageSearchSnippet.fromDatabaseSnippet(hit.snippet)
+                    )
                 }
             }
             volatile.forEach { (sessionId, messages) ->
                 if (sessionId !in matches) {
-                    val snippet = messages.asReversed().firstNotNullOfOrNull { message ->
-                        MessageSearchSnippet.excerpt(message.text, normalizedQuery)
+                    val match = messages.asReversed().firstNotNullOfOrNull { message ->
+                        val snippet = MessageSearchSnippet.excerpt(message.text, normalizedQuery)
                             ?: message.documentName?.let { MessageSearchSnippet.excerpt(it, normalizedQuery) }
                             ?: message.documentText?.let { MessageSearchSnippet.excerpt(it, normalizedQuery) }
+                        snippet?.let { ConversationSearchMatch(message.id, it) }
                     }
-                    if (snippet != null) matches[sessionId] = snippet
+                    if (match != null) matches[sessionId] = match
                 }
             }
             matches

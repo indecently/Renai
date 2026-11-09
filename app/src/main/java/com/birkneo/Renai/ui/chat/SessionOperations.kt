@@ -194,6 +194,7 @@ fun ChatViewModel.updateSessionMemory(sessionId: String, memory: String?) {
 
 fun ChatViewModel.closeSession() {
     val sessionId = currentSessionId ?: return
+    clearMessageNavigationForSession(sessionId)
     val closeGeneration = sessionSelectionGeneration.incrementAndGet()
     stopGeneration()
     stopSpeaking()

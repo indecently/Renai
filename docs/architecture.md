@@ -19,7 +19,7 @@ Renai is the Android app label; its Kotlin namespace and application ID are inte
 
 Database messages and the active streaming response have separate flows. This keeps token updates independent from database-backed message collection updates.
 
-The home search filters session titles and searches persisted message text, text-document names/content, and RAM-only incognito messages. Database search returns a bounded match excerpt so large attached documents are not loaded into the session-list UI.
+The home search filters session titles and searches persisted message text, text-document names/content, and RAM-only incognito messages. Database search returns a bounded match excerpt so large attached documents are not loaded into the session-list UI; opening a content result scrolls to the matching message.
 
 `ChatInput` shows Send when the composer has text or a pending image, audio, or text-document attachment. The add menu keeps photo selection and text-file context as separate actions.
 
