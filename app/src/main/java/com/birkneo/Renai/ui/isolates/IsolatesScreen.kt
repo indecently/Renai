@@ -95,6 +95,7 @@ fun IsolatesScreen(
 
     // Selection Mode State
     var isSelectionMode by remember { mutableStateOf(false) }
+    var showBulkDeleteConfirmation by remember { mutableStateOf(false) }
     val selectedSessionIds = remember { mutableStateListOf<String>() }
 
     BackHandler(enabled = isSelectionMode) {
@@ -145,12 +146,7 @@ fun IsolatesScreen(
                                 selectedSessionIds.clear()
                             },
                             onDelete = {
-                                scope.launch {
-                                    val toDelete = sessions.filter { it.id in selectedSessionIds }
-                                    toDelete.forEach { viewModel.deleteSession(it) }
-                                    isSelectionMode = false
-                                    selectedSessionIds.clear()
-                                }
+                                showBulkDeleteConfirmation = selectedSessionIds.isNotEmpty()
                             }
                         )
                     } else if (!bottomSearchBar) {
@@ -347,6 +343,40 @@ fun IsolatesScreen(
                     },
                     dismissButton = {
                         TextButton(onClick = { sessionToDelete = null }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+
+            if (showBulkDeleteConfirmation) {
+                val selectedCount = sessions.count { it.id in selectedSessionIds }
+                AlertDialog(
+                    onDismissRequest = { showBulkDeleteConfirmation = false },
+                    icon = { Icon(AppIcons.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                    title = { Text("Delete selected chats?") },
+                    text = {
+                        Text(
+                            "Permanently remove $selectedCount selected ${if (selectedCount == 1) "chat" else "chats"} and their attachments? This can't be undone."
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                val toDelete = sessions.filter { it.id in selectedSessionIds }
+                                toDelete.forEach(viewModel::deleteSession)
+                                showBulkDeleteConfirmation = false
+                                isSelectionMode = false
+                                selectedSessionIds.clear()
+                            },
+                            enabled = selectedCount > 0,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Text("Delete $selectedCount")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showBulkDeleteConfirmation = false }) {
                             Text("Cancel")
                         }
                     }

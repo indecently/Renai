@@ -24,6 +24,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No connected device was available to exercise Android `AudioRecord.stop()` behavior under repeated turn restarts.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Confirm bulk chat deletion
+
+- **Finding:** Deleting one chat required confirmation, but the selection toolbar permanently deleted every selected conversation immediately.
+- **Decision:** Require an explicit confirmation before the bulk action, consistent with the existing single-chat delete dialog.
+- **Implementation:** Added a Material 3 confirmation dialog that shows the number of selected chats and warns that their attachments will also be removed. Cancel keeps the selection intact; confirm removes the selected chats and exits selection mode.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No device was attached for visual dialog validation.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound voice-note recording and recover microphone read errors
 
 - **Finding:** Audio recording had no duration or byte cap. Negative `AudioRecord.read` results were ignored, which could spin in a tight loop while the UI continued to show an active recording.
