@@ -9,6 +9,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 
+internal fun agentInferenceFailureMessage(error: Exception): String {
+    val detail = error.message
+        ?.replace(Regex("\\s+"), " ")
+        ?.trim()
+        ?.take(120)
+        ?.ifBlank { null }
+        ?: error.javaClass.simpleName.ifBlank { "unknown error" }
+    return "Workspace inference failed ($detail). Any staged changes remain available for review."
+}
+
 class AgentLoopOrchestrator(
     private val gemmaInference: GemmaInference,
     val executionTrace: AgentExecutionTrace = AgentExecutionTrace()
@@ -109,56 +119,71 @@ class AgentLoopOrchestrator(
             var firstTokenMs = 0L
             var tokenCount = 0
 
-            val flow = gemmaInference.sendAgenticMessage(
-                fullPrompt = fullPrompt,
-                temperature = 0.2,
-                topK = 1
-            ) ?: gemmaInference.sendMessage(fullPrompt)
-
-            var jniFailed = false
+            var inferenceFailed = false
             try {
-                flow?.collect { token ->
-                    val now = System.currentTimeMillis()
-                    if (firstTokenMs == 0L) {
-                        firstTokenMs = (now - turnStartMs).coerceAtLeast(1L)
-                    }
-                    tokenCount++
-                    val elapsedSec = ((now - turnStartMs).coerceAtLeast(1L)) / 1000f
-                    val approxTokens = (turnOutput.length + token.length) / 3.8f
-                    onMetrics?.invoke(firstTokenMs, (approxTokens / elapsedSec).coerceAtLeast(0.1f))
+                val flow = gemmaInference.sendAgenticMessage(
+                    fullPrompt = fullPrompt,
+                    temperature = 0.2,
+                    topK = 1
+                ) ?: gemmaInference.sendMessage(fullPrompt)
 
-                    turnOutput += token
-
-                    // Real-time live thought interception directly into the active thought bubble
-                    val inThought = (turnOutput.contains("<thought>", ignoreCase = true) && !turnOutput.contains("</thought>", ignoreCase = true)) ||
-                                    (turnOutput.contains("<think>", ignoreCase = true) && !turnOutput.contains("</think>", ignoreCase = true))
-                    if (inThought) {
-                        val liveThought = when {
-                            turnOutput.contains("<thought>", ignoreCase = true) -> {
-                                val idx = turnOutput.indexOf("<thought>", ignoreCase = true)
-                                if (idx >= 0) turnOutput.substring(idx + 9) else ""
-                            }
-                            else -> {
-                                val idx = turnOutput.indexOf("<think>", ignoreCase = true)
-                                if (idx >= 0) turnOutput.substring(idx + 7) else ""
-                            }
-                        }.trim()
-                        if (liveThought.isNotEmpty()) {
-                            executionTrace.updateOrAddCurrentThought(liveThought)
+                if (flow == null) {
+                    inferenceFailed = true
+                    val error = "Workspace inference did not start. Any staged changes remain available for review."
+                    executionTrace.addEvent(TraceEvent.Error(error))
+                    onOutputToken(error)
+                    isFinished = true
+                } else {
+                    flow.collect { token ->
+                        val now = System.currentTimeMillis()
+                        if (firstTokenMs == 0L) {
+                            firstTokenMs = (now - turnStartMs).coerceAtLeast(1L)
                         }
+                        tokenCount++
+                        val elapsedSec = ((now - turnStartMs).coerceAtLeast(1L)) / 1000f
+                        val approxTokens = (turnOutput.length + token.length) / 3.8f
+                        onMetrics?.invoke(firstTokenMs, (approxTokens / elapsedSec).coerceAtLeast(0.1f))
+
+                        turnOutput += token
+
+                        // Real-time live thought interception directly into the active thought bubble
+                        val inThought = (turnOutput.contains("<thought>", ignoreCase = true) && !turnOutput.contains("</thought>", ignoreCase = true)) ||
+                                        (turnOutput.contains("<think>", ignoreCase = true) && !turnOutput.contains("</think>", ignoreCase = true))
+                        if (inThought) {
+                            val liveThought = when {
+                                turnOutput.contains("<thought>", ignoreCase = true) -> {
+                                    val idx = turnOutput.indexOf("<thought>", ignoreCase = true)
+                                    if (idx >= 0) turnOutput.substring(idx + 9) else ""
+                                }
+                                else -> {
+                                    val idx = turnOutput.indexOf("<think>", ignoreCase = true)
+                                    if (idx >= 0) turnOutput.substring(idx + 7) else ""
+                                }
+                            }.trim()
+                            if (liveThought.isNotEmpty()) {
+                                executionTrace.updateOrAddCurrentThought(liveThought)
+                            }
+                        }
+                    }
+                    if (turnOutput.isBlank()) {
+                        inferenceFailed = true
+                        val error = "Workspace inference returned no output. Any staged changes remain available for review."
+                        executionTrace.addEvent(TraceEvent.Error(error))
+                        onOutputToken(error)
+                        isFinished = true
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (t: Throwable) {
-                jniFailed = true
-                val errMsg = "Context budget reached (${t.message?.take(120) ?: "inference limit"}). Finalizing with staged changes."
+            } catch (error: Exception) {
+                inferenceFailed = true
+                val errMsg = agentInferenceFailureMessage(error)
                 executionTrace.addEvent(TraceEvent.Error(errMsg))
                 onOutputToken(errMsg)
                 isFinished = true
             }
 
-            if (jniFailed || !currentCoroutineContext().isActive) break
+            if (inferenceFailed || !currentCoroutineContext().isActive) break
 
             // Parse turn output into Thought and Structured Action
             val parsedTurn = AgentActionParser.parse(turnOutput, defaultFilePath = activeFile?.path)

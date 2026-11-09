@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Report Workspace inference failures accurately
+
+- **Finding:** The Workspace ReAct loop caught every `Throwable` and reported it as a context-budget overflow, which hid ordinary engine failures and also swallowed fatal JVM errors. Engine calls made before flow collection were outside that handler, and null/empty output could fall through to malformed-action recovery.
+- **Decision:** Handle expected `Exception` failures around both engine startup and collection, rethrow coroutine cancellation, and let fatal errors propagate. Distinguish unavailable or empty inference from malformed model output.
+- **Implementation:** Workspace failures now name the engine exception detail and state that already staged proposals remain reviewable. Missing and empty response flows produce explicit trace errors. Added focused message-format tests.
+- **Validation:** `testDebugUnitTest assembleDebug assembleRelease` passed on the updated source. No connected device was available for an on-device engine failure check.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Throttle repeated app-lock guesses
 
 - **Finding:** Unlock attempts had no delay, and process restarts left no record of repeated failed guesses.
