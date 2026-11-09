@@ -35,7 +35,7 @@ For warm LiteRT conversations, use the runtime conversation token count for KV o
 Retrieval allowances scale with the active engine context capacity: the 2K baseline stays at 5 LTM facts, 2 episodic exchanges, 2 workspace chunks, and 1,100 workspace characters; 3K and 4K engines receive larger budgets. Keep this policy in `ExtendedContextBudget` so chat, voice, and workspace retrieval stay aligned.
 
 Dense retrieval is enabled only when the embedding path reports `isSemanticVerified`. The tokenizer fallback is explicitly unverified; lexical retrieval remains available. Do not describe that fallback as verified SentencePiece tokenization.
-Web page fetching accepts arbitrary HTTP/HTTPS URLs, follows redirects, and reads the full response body into the token budget.
+Web page fetching permits public HTTP/HTTPS addresses, validates redirects and resolved destinations, rejects HTTPS downgrade redirects, and caps each page at 2 MB and 25 seconds. DuckDuckGo search responses are capped at 1 MB. Converted content remains subject to the active token budget.
 
 ## Persistence and agent operations
 

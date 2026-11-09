@@ -13,6 +13,7 @@ class DuckDuckGoSearchScraper(
     companion object {
         private const val DDG_HTML_ENDPOINT = "https://html.duckduckgo.com/html/"
         private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        private const val MAX_SEARCH_RESPONSE_BYTES = 1024 * 1024
     }
 
     /**
@@ -38,13 +39,19 @@ class DuckDuckGoSearchScraper(
                 .header("Accept-Language", "en-US,en;q=0.5")
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                return@runCatching emptyList()
-            }
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@runCatching emptyList()
+                }
 
-            val html = response.body?.string() ?: return@runCatching emptyList()
-            parseSearchResults(html, maxResults)
+                val body = response.body ?: return@runCatching emptyList()
+                val html = readBoundedResponseBody(
+                    body,
+                    MAX_SEARCH_RESPONSE_BYTES,
+                    "The search service returned a response larger than 1 MB."
+                )
+                parseSearchResults(html, maxResults)
+            }
         }
     }
 

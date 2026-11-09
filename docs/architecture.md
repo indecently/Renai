@@ -54,7 +54,7 @@ The workspace is an app-contained project editor backed by JSON metadata and Roo
 
 `WorkspaceRagPipeline` combines available SQLite full-text search, lexical and dense retrieval, rank fusion, diversity selection, and expanded parent context. FTS5 is detected at runtime; fallback paths remain necessary.
 
-Web browsing is optional. `WebBrowsingManager` accepts arbitrary HTTP/HTTPS URLs, follows redirects, and reads the full response body. `HtmlToMarkdownConverter` extracts budgeted text, and `MiniBrowserSheet` displays pages and can send page context to chat. Download and web features are connected paths even when model inference runs locally.
+Web browsing is optional. `WebBrowsingManager` fetches public HTTP/HTTPS pages, validates each redirect and resolved address, rejects HTTPS downgrade redirects, and bounds page bodies to 2 MB and 25 seconds. DuckDuckGo search responses are capped at 1 MB. `HtmlToMarkdownConverter` extracts budgeted text, and `MiniBrowserSheet` displays pages and can send page context to chat. Download and web features are connected paths even when model inference runs locally.
 
 ## Persistence and compatibility
 

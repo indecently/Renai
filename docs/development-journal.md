@@ -279,3 +279,11 @@
 - **Implementation:** Added resumable model download and guarded archive extraction, model installation/removal controls in Settings, a Generate Image action in the existing chat attachment menu, prompt entry, progress and cancellation, assistant-message persistence with the generated image, and chat-model unload/reload around generation to free memory. Added archive traversal and model-integrity tests. Verified the archive is about 2.1 GB and its unpacked model about 3.95 GB, so the installer requires 6.5 GB free before download. Generated bitmap memory is released after persistence, and dismissed errors are cleared.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached, so full native model generation and runtime memory behavior have not been exercised here.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Bound and constrain optional web fetching
+
+- **Finding:** Model-requested page fetches accepted redirect destinations without revalidation, used unbounded response reads, and did not consistently close OkHttp responses. A redirect could reach a private device or LAN address, and oversized pages could consume unnecessary memory.
+- **Decision:** Restrict page retrieval to public HTTP(S) hosts, resolve and validate every destination, disable implicit redirects, reject HTTPS downgrade redirects, cap pages at 2 MB, cap the overall fetch at 25 seconds, and close responses on every path. Apply a 1 MB cap and response cleanup to DuckDuckGo search results as well.
+- **Implementation:** Added URL/DNS address policy for private, loopback, link-local, reserved, transition, and documentation ranges; manually validate up to five redirects; added bounded charset-aware response reading and focused policy tests.
+- **Validation:** `testDebugUnitTest assembleDebug` passed, including IPv4/IPv6 range checks, a private-loopback fetch rejection, and body-size enforcement. Live browsing and redirect behavior were not exercised against external servers.
+- **Experiments / unsuccessful attempts:** The first compile caught Kotlin's non-SAM `Dns` interface and byte-array literal typing; switched to an explicit implementation and byte conversions, then reran successfully.

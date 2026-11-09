@@ -1,7 +1,9 @@
 package com.birkneo.Renai.data.web
 
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Dns
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -10,11 +12,16 @@ class WebBrowsingManager(
 ) {
     companion object {
         private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        private const val MAX_PAGE_BYTES = 2 * 1024 * 1024
+        private const val MAX_FETCH_DURATION_MS = 25_000L
+        private const val MAX_REDIRECTS = 5
+        private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
 
         private fun defaultClient(): OkHttpClient {
             return OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(25, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .build()
@@ -58,24 +65,70 @@ class WebBrowsingManager(
      */
     fun fetchRawHtml(url: String): Result<String> {
         val trimmedUrl = url.trim()
-        if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
-            return Result.failure(IllegalArgumentException("Invalid URL protocol. Must start with http:// or https://"))
-        }
+        val initialUrl = WebAddressPolicy.parseHttpUrl(trimmedUrl)
+            ?: return Result.failure(IllegalArgumentException("Enter a valid public HTTP or HTTPS URL."))
 
         return runCatching {
-            val request = Request.Builder()
-                .url(trimmedUrl)
-                .header("User-Agent", USER_AGENT)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .header("Accept-Language", "en-US,en;q=0.5")
+            val guardedClient = httpClient.newBuilder()
+                .callTimeout(MAX_FETCH_DURATION_MS, TimeUnit.MILLISECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .connectionPool(ConnectionPool())
+                .dns(object : Dns {
+                    override fun lookup(hostname: String) = WebAddressPolicy.resolvePublicHost(hostname)
+                })
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                throw IllegalStateException("HTTP ${response.code}: ${response.message}")
-            }
+            var currentUrl = initialUrl
+            val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(MAX_FETCH_DURATION_MS)
+            for (redirectCount in 0..MAX_REDIRECTS) {
+                WebAddressPolicy.requirePublicLiteralAddress(currentUrl.host)
+                val remainingNanos = deadlineNanos - System.nanoTime()
+                check(remainingNanos > 0) { "The page took too long to load." }
+                val attemptClient = guardedClient.newBuilder()
+                    .callTimeout(remainingNanos, TimeUnit.NANOSECONDS)
+                    .build()
+                val request = Request.Builder()
+                    .url(currentUrl)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Accept-Language", "en-US,en;q=0.5")
+                    .build()
 
-            response.body?.string() ?: ""
+                attemptClient.newCall(request).execute().use { response ->
+                    if (response.code in REDIRECT_CODES) {
+                        check(redirectCount < MAX_REDIRECTS) { "The page redirected too many times." }
+                        val location = response.header("Location")
+                            ?: error("The page returned a redirect without a destination.")
+                        val nextUrl = currentUrl.resolve(location)
+                            ?: error("The page returned an invalid redirect destination.")
+                        check(nextUrl.scheme == "http" || nextUrl.scheme == "https") {
+                            "The page redirected to an unsupported URL protocol."
+                        }
+                        check(currentUrl.scheme != "https" || nextUrl.scheme == "https") {
+                            "The page attempted to downgrade from HTTPS to HTTP."
+                        }
+                        check(WebAddressPolicy.parseHttpUrl(nextUrl.toString()) != null) {
+                            "The page redirected to an invalid or private network URL."
+                        }
+                        WebAddressPolicy.requirePublicLiteralAddress(nextUrl.host)
+                        currentUrl = nextUrl
+                    } else {
+                        check(response.isSuccessful) { "HTTP ${response.code}: ${response.message}" }
+                        val body = response.body ?: error("The page returned an empty response.")
+                        val contentType = body.contentType()
+                        check(contentType == null || contentType.type == "text" ||
+                            contentType.subtype == "xhtml+xml" || contentType.subtype == "xml"
+                        ) { "The URL did not return an HTML or text page." }
+                        return@runCatching readBoundedResponseBody(
+                            body,
+                            MAX_PAGE_BYTES,
+                            "The page is larger than the 2 MB web browsing limit."
+                        )
+                    }
+                }
+            }
+            error("Could not load the page.")
         }
     }
 
@@ -120,4 +173,5 @@ class WebBrowsingManager(
             }
         }
     }
+
 }
