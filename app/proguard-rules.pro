@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Keep ONNX Runtime JNI classes for Kokoro-82M / KittenTTS neural synthesis
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**

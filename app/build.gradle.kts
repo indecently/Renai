@@ -6,21 +6,42 @@ plugins {
 }
 
 android {
-    namespace = "com.birkneo.Aiworks"
+    namespace = "com.birkneo.Renai"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.birkneo.Aiworks"
+        applicationId = "com.birkneo.Renai"
+        // Intentional Product Target: Android 15 (API 35+) and arm64-v8a only.
+        // Required for 64-bit memory mapping of 1.5GB–4GB .litertlm models and modern LiteRT GPU/NPU delegation.
         minSdk = 35
         targetSdk = 37
-        versionCode = 10
-        versionName = "0.8.0.0"
+        versionCode = 12
+        versionName = "0.8.0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
         ndk {
-            // Focus on modern 64-bit ARM for weight reduction and performance
+            // Focus on modern 64-bit ARM (arm64-v8a) for LiteRT SIMD/NPU acceleration and APK weight reduction
             abiFilters += listOf("arm64-v8a")
+        }
+
+        externalNativeBuild {
+            cmake {
+                cppFlags += listOf("-std=c++17", "-O3", "-fPIC")
+                cFlags += listOf("-O3", "-fPIC")
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                    "-DCMAKE_BUILD_TYPE=Release"
+                )
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 
@@ -50,7 +71,7 @@ android {
     }
 
     androidResources {
-        noCompress += "tflite"
+        noCompress += listOf("tflite", "gguf", "litertlm")
     }
 }
 
@@ -87,6 +108,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.jsoup)
+    implementation(libs.onnxruntime.android)
     implementation(libs.litertlm.android)
     implementation(libs.mediapipe.tasks.text)
     implementation(libs.litert.gpu)

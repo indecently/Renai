@@ -1,0 +1,616 @@
+package com.birkneo.Renai.util
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import com.birkneo.Renai.ai.tts.KokoroOnnxEngine
+import com.birkneo.Renai.ai.tts.KokoroVoice
+import com.birkneo.Renai.ai.tts.MisakiG2P
+import com.birkneo.Renai.ai.tts.NeuralTtsModelManager
+import com.birkneo.Renai.ai.tts.NeuralTtsModelStatus
+import com.birkneo.Renai.ai.tts.TtsEngineTier
+import com.birkneo.Renai.settings.SettingsManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.math.sqrt
+
+/**
+ * Hybrid On-Device Neural Text-To-Speech Manager powered by **Kokoro-82M** & **KittenTTS Nano**
+ * (ONNX Runtime Android `arm64-v8a` + pure-Kotlin `MisakiG2P`) with seamless Android System TTS fallback.
+ *
+ * Streaming Pipeline:
+ * 1. Incoming Markdown text is cleaned and split into low-latency synthesis clauses (`MisakiG2P.splitIntoSynthesisClauses`),
+ *    where Clause 0 is capped short (`<= 75` chars) for sub-350ms Time-to-First-Audio (TTFA).
+ * 2. A producer coroutine phonemizes and synthesizes each clause via `KokoroOnnxEngine` into a buffered
+ *    `Channel<FloatArray>(capacity = 3)`.
+ * 3. A consumer coroutine writes 24,000 Hz mono float32 PCM chunks into an `AudioTrack` (`MODE_STREAM`),
+ *    computing live RMS amplitude for UI/mascot reactivity.
+ * 4. If the selected neural tier hasn't been downloaded yet (or if `SYSTEM_FALLBACK` is chosen),
+ *    transparently falls back to Android's `TextToSpeech` engine so voice playback always works out of the box.
+ */
+class TtsManager(
+    context: Context,
+    private val settingsManager: SettingsManager = SettingsManager(context.applicationContext)
+) : TextToSpeech.OnInitListener {
+
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+
+    val modelManager = NeuralTtsModelManager(appContext)
+    val misakiG2P = MisakiG2P()
+    private val onnxEngine = KokoroOnnxEngine()
+
+    private var systemTts: TextToSpeech? = null
+    private var isSystemTtsInitialized = false
+    private var activeSpeechJob: Job? = null
+    private var systemAmplitudeSimJob: Job? = null
+    private var streamingClauseChannel: Channel<String>? = null
+    @Volatile
+    private var activeAudioTrack: AudioTrack? = null
+    @Volatile
+    private var onStreamingCompleteCallback: (() -> Unit)? = null
+
+    private val _isSpeaking = MutableStateFlow(false)
+    val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
+
+    private val _isSynthesizing = MutableStateFlow(false)
+    val isSynthesizing: StateFlow<Boolean> = _isSynthesizing.asStateFlow()
+
+    private val _speechAmplitude = MutableStateFlow(0f)
+    val speechAmplitude: StateFlow<Float> = _speechAmplitude.asStateFlow()
+
+    private val _activeEngineLabel = MutableStateFlow("Kokoro-82M Neural")
+    val activeEngineLabel: StateFlow<String> = _activeEngineLabel.asStateFlow()
+
+    val modelStatus: StateFlow<NeuralTtsModelStatus> = modelManager.status
+
+    init {
+        systemTts = TextToSpeech(appContext, this)
+        scope.launch {
+            val tierId = settingsManager.ttsEngineTier.first()
+            val tier = TtsEngineTier.fromId(tierId)
+            modelManager.refreshStatus(tier)
+            updateEngineLabel(tier)
+            // Preload Misaki 170k lexicon in the background if already downloaded
+            val lexFile = modelManager.getLexiconFile()
+            if (lexFile.exists()) {
+                misakiG2P.loadExternalLexiconIfPresent(lexFile)
+            }
+        }
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            val result = systemTts?.setLanguage(Locale.getDefault())
+            if (result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED) {
+                isSystemTtsInitialized = true
+                systemTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        _isSpeaking.value = true
+                        startSystemTtsAmplitudeSimulation()
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        if (utteranceId?.endsWith("_last") == true) {
+                            stopSystemTtsAmplitudeSimulation()
+                            _isSpeaking.value = false
+                            _speechAmplitude.value = 0f
+                            val cb = onStreamingCompleteCallback
+                            onStreamingCompleteCallback = null
+                            cb?.invoke()
+                        }
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        stopSystemTtsAmplitudeSimulation()
+                        _isSpeaking.value = false
+                        _speechAmplitude.value = 0f
+                    }
+
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        stopSystemTtsAmplitudeSimulation()
+                        _isSpeaking.value = false
+                        _speechAmplitude.value = 0f
+                    }
+
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        stopSystemTtsAmplitudeSimulation()
+                        _isSpeaking.value = false
+                        _speechAmplitude.value = 0f
+                    }
+                })
+            }
+        }
+    }
+
+    private fun startSystemTtsAmplitudeSimulation() {
+        if (systemAmplitudeSimJob?.isActive == true) return
+        systemAmplitudeSimJob = scope.launch {
+            var phase = 0.0
+            while (_isSpeaking.value && kotlinx.coroutines.currentCoroutineContext().isActive) {
+                // Organic multi-sine speech envelope for the 60 FPS Voice Call Orb when using System TTS
+                val env = (0.38 + 0.28 * kotlin.math.sin(phase) + 0.18 * kotlin.math.sin(phase * 2.3 + 0.7)).toFloat()
+                _speechAmplitude.value = env.coerceIn(0.08f, 0.92f)
+                phase += 0.42
+                kotlinx.coroutines.delay(45L)
+            }
+            _speechAmplitude.value = 0f
+        }
+    }
+
+    private fun stopSystemTtsAmplitudeSimulation() {
+        systemAmplitudeSimJob?.cancel()
+        systemAmplitudeSimJob = null
+    }
+
+    /**
+     * Speaks [text] using the configured Neural TTS model (`Kokoro-82M` or `KittenTTS Nano`),
+     * or falls back to Android's `TextToSpeech` if the neural model is not yet downloaded.
+     */
+    fun speak(text: String) {
+        if (text.isBlank()) return
+        stop()
+
+        activeSpeechJob = scope.launch {
+            val tier = TtsEngineTier.fromId(settingsManager.ttsEngineTier.first())
+            val primaryVoice = KokoroVoice.fromId(settingsManager.ttsPrimaryVoice.first())
+            val secondaryVoiceId = settingsManager.ttsSecondaryVoice.first()
+            val secondaryVoice = secondaryVoiceId?.let { KokoroVoice.fromId(it) }
+            val blendRatio = settingsManager.ttsVoiceBlend.first()
+            val speed = settingsManager.ttsSpeed.first().coerceIn(0.5f, 2.0f)
+
+            modelManager.refreshStatus(tier)
+
+            // Check if neural engine is selected & downloaded on disk
+            val modelFile = modelManager.getModelFile(tier)
+            val canUseNeural = tier != TtsEngineTier.SYSTEM_FALLBACK &&
+                modelFile != null &&
+                modelManager.isTierDownloaded(tier)
+
+            if (canUseNeural && modelFile != null) {
+                _activeEngineLabel.value = "${tier.displayName} • ${primaryVoice.displayName}"
+                val spokeNaturally = speakWithNeuralEngine(
+                    rawText = text,
+                    tier = tier,
+                    modelFile = modelFile,
+                    primaryVoice = primaryVoice,
+                    secondaryVoice = secondaryVoice,
+                    blendRatio = blendRatio,
+                    speed = speed
+                )
+                if (spokeNaturally) return@launch
+            }
+
+            // Fallback to Android System TTS (cleaned of Markdown syntax + speed applied)
+            _activeEngineLabel.value = "System TTS"
+            speakWithSystemTts(text, speed)
+        }
+    }
+
+    private suspend fun speakWithNeuralEngine(
+        rawText: String,
+        tier: TtsEngineTier,
+        modelFile: java.io.File,
+        primaryVoice: KokoroVoice,
+        secondaryVoice: KokoroVoice?,
+        blendRatio: Float,
+        speed: Float
+    ): Boolean {
+        _isSynthesizing.value = true
+        _isSpeaking.value = true
+
+        try {
+            val loaded = onnxEngine.ensureLoaded(tier, modelFile)
+            if (!loaded) {
+                _isSynthesizing.value = false
+                return false
+            }
+
+            misakiG2P.loadExternalLexiconIfPresent(modelManager.getLexiconFile())
+
+            val maxTokensPerBatch = if (tier == TtsEngineTier.KITTEN_NANO_INT8) 260 else 150
+            val tokenBatches = misakiG2P.textToTokenBatches(rawText, maxTokensPerBatch = maxTokensPerBatch)
+            if (tokenBatches.isEmpty()) {
+                _isSynthesizing.value = false
+                _isSpeaking.value = false
+                return true
+            }
+
+            val pcmChannel = Channel<FloatArray>(capacity = 3)
+
+            // Producer coroutine: synthesizes token batches ahead of playback
+            val producerJob = scope.launch {
+                try {
+                    for (batch in tokenBatches) {
+                        if (!isActive) break
+                        val styleVector = modelManager.resolveStyleVector(
+                            tier = tier,
+                            primaryVoice = primaryVoice,
+                            secondaryVoice = secondaryVoice,
+                            blendRatio = blendRatio,
+                            tokenCount = batch.size
+                        )
+                        val audioSamples = onnxEngine.synthesizeBatch(
+                            unpaddedTokens = batch,
+                            styleVector = styleVector,
+                            speed = speed
+                        )
+                        _isSynthesizing.value = false
+                        if (audioSamples.isNotEmpty() && isActive) {
+                            pcmChannel.send(audioSamples)
+                        }
+                    }
+                } finally {
+                    _isSynthesizing.value = false
+                    pcmChannel.close()
+                }
+            }
+
+            // Consumer: streams 24,000 Hz float32 PCM to AudioTrack in sub-chunks for smooth RMS telemetry
+            val sampleRate = KokoroOnnxEngine.SAMPLE_RATE_HZ
+            val minBufBytes = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_FLOAT
+            ).coerceAtLeast(sampleRate * 4 / 5)
+
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(minBufBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+
+            activeAudioTrack = track
+            track.play()
+
+            val frameSliceSize = 1200 // 50ms slices at 24kHz for 20 FPS amplitude telemetry
+            try {
+                for (pcmChunk in pcmChannel) {
+                    var offset = 0
+                    while (offset < pcmChunk.size && kotlinx.coroutines.currentCoroutineContext().isActive) {
+                        val count = minOf(frameSliceSize, pcmChunk.size - offset)
+                        // Calculate RMS amplitude for UI reactivity
+                        var sumSq = 0f
+                        for (i in offset until (offset + count)) {
+                            val s = pcmChunk[i]
+                            sumSq += s * s
+                        }
+                        val rms = sqrt(sumSq / count.toFloat()).coerceIn(0f, 1f)
+                        _speechAmplitude.value = (rms * 3.2f).coerceIn(0f, 1f)
+
+                        val written = track.write(pcmChunk, offset, count, AudioTrack.WRITE_BLOCKING)
+                        if (written < 0) break
+                        offset += count
+                    }
+                }
+            } finally {
+                producerJob.cancel()
+                _speechAmplitude.value = 0f
+                runCatching {
+                    track.stop()
+                    track.release()
+                }
+                if (activeAudioTrack === track) {
+                    activeAudioTrack = null
+                }
+            }
+
+            _isSpeaking.value = false
+            return true
+        } catch (ce: CancellationException) {
+            _isSynthesizing.value = false
+            _isSpeaking.value = false
+            _speechAmplitude.value = 0f
+            throw ce
+        } catch (_: Exception) {
+            _isSynthesizing.value = false
+            _speechAmplitude.value = 0f
+            return false
+        }
+    }
+
+    private suspend fun speakWithSystemTts(rawText: String, speed: Float) {
+        if (!isSystemTtsInitialized) {
+            _isSpeaking.value = false
+            return
+        }
+        val cleanedText = misakiG2P.cleanMarkdownForSpeech(rawText)
+        if (cleanedText.isBlank()) {
+            _isSpeaking.value = false
+            return
+        }
+
+        val chunks = chunkTextForSystemTts(cleanedText)
+        withContext(Dispatchers.Main) {
+            systemTts?.stop()
+            systemTts?.setSpeechRate(speed.coerceIn(0.5f, 2.0f))
+            _isSpeaking.value = true
+            chunks.forEachIndexed { index, chunk ->
+                val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                val suffix = if (index == chunks.lastIndex) "_last" else ""
+                systemTts?.speak(chunk, queueMode, null, "chunk_${index}$suffix")
+            }
+        }
+    }
+
+    private fun chunkTextForSystemTts(text: String): List<String> {
+        val maxChunkSize = 3900
+        if (text.length <= maxChunkSize) return listOf(text)
+
+        val chunks = mutableListOf<String>()
+        var remainingText = text
+        while (remainingText.isNotEmpty()) {
+            if (remainingText.length <= maxChunkSize) {
+                chunks.add(remainingText)
+                break
+            }
+            var breakPoint = remainingText.lastIndexOf(". ", maxChunkSize)
+            if (breakPoint == -1) breakPoint = remainingText.lastIndexOf("? ", maxChunkSize)
+            if (breakPoint == -1) breakPoint = remainingText.lastIndexOf("! ", maxChunkSize)
+            if (breakPoint == -1) breakPoint = remainingText.lastIndexOf(" ", maxChunkSize)
+
+            if (breakPoint == -1 || breakPoint < maxChunkSize / 2) {
+                breakPoint = maxChunkSize
+            } else {
+                breakPoint += 1
+            }
+            chunks.add(remainingText.substring(0, breakPoint).trim())
+            remainingText = remainingText.substring(breakPoint).trim()
+        }
+        return chunks
+    }
+
+    suspend fun downloadNeuralModel(tier: TtsEngineTier, primaryVoice: KokoroVoice): Result<java.io.File> {
+        val res = modelManager.downloadModelBundle(tier, primaryVoice)
+        if (res.isSuccess) {
+            misakiG2P.loadExternalLexiconIfPresent(modelManager.getLexiconFile())
+            updateEngineLabel(tier)
+        }
+        return res
+    }
+
+    fun deleteNeuralModel(tier: TtsEngineTier) {
+        stop()
+        onnxEngine.release()
+        modelManager.deleteTierModel(tier)
+    }
+
+    fun updateEngineLabel(tier: TtsEngineTier) {
+        _activeEngineLabel.value = when {
+            tier == TtsEngineTier.SYSTEM_FALLBACK -> "System TTS"
+            modelManager.isTierDownloaded(tier) -> tier.displayName
+            else -> "${tier.displayName} (System Fallback until downloaded)"
+        }
+    }
+
+    /**
+     * Begins an incremental clause-streaming TTS turn for Conversational Voice Mode.
+     * As `GemmaInference` streams tokens, each completed sentence/clause is pushed via
+     * [enqueueStreamingClause] so audio begins playing while the LLM is still generating!
+     */
+    fun startStreamingTurn(onComplete: () -> Unit = {}) {
+        stop()
+        onStreamingCompleteCallback = onComplete
+        val clauseChannel = Channel<String>(capacity = Channel.UNLIMITED)
+        streamingClauseChannel = clauseChannel
+
+        activeSpeechJob = scope.launch {
+            val tier = TtsEngineTier.fromId(settingsManager.ttsEngineTier.first())
+            val primaryVoice = KokoroVoice.fromId(settingsManager.ttsPrimaryVoice.first())
+            val secondaryVoiceId = settingsManager.ttsSecondaryVoice.first()
+            val secondaryVoice = secondaryVoiceId?.let { KokoroVoice.fromId(it) }
+            val blendRatio = settingsManager.ttsVoiceBlend.first()
+            val speed = settingsManager.ttsSpeed.first().coerceIn(0.5f, 2.0f)
+
+            val modelFile = modelManager.getModelFile(tier)
+            val canUseNeural = tier != TtsEngineTier.SYSTEM_FALLBACK &&
+                modelFile != null &&
+                modelManager.isTierDownloaded(tier) &&
+                onnxEngine.ensureLoaded(tier, modelFile)
+
+            if (canUseNeural) {
+                _activeEngineLabel.value = "${tier.displayName} • ${primaryVoice.displayName}"
+                misakiG2P.loadExternalLexiconIfPresent(modelManager.getLexiconFile())
+
+                val pcmChannel = Channel<FloatArray>(capacity = 4)
+                val maxTokensPerBatch = if (tier == TtsEngineTier.KITTEN_NANO_INT8) 240 else 140
+
+                val producerJob = scope.launch {
+                    try {
+                        for (rawClause in clauseChannel) {
+                            if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
+                            _isSynthesizing.value = true
+                            val batches = misakiG2P.textToTokenBatches(rawClause, maxTokensPerBatch = maxTokensPerBatch)
+                            for (batch in batches) {
+                                if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
+                                val styleVector = modelManager.resolveStyleVector(
+                                    tier = tier,
+                                    primaryVoice = primaryVoice,
+                                    secondaryVoice = secondaryVoice,
+                                    blendRatio = blendRatio,
+                                    tokenCount = batch.size
+                                )
+                                val samples = onnxEngine.synthesizeBatch(
+                                    unpaddedTokens = batch,
+                                    styleVector = styleVector,
+                                    speed = speed
+                                )
+                                _isSynthesizing.value = false
+                                if (samples.isNotEmpty() && kotlinx.coroutines.currentCoroutineContext().isActive) {
+                                    _isSpeaking.value = true
+                                    pcmChannel.send(samples)
+                                }
+                            }
+                        }
+                    } finally {
+                        _isSynthesizing.value = false
+                        pcmChannel.close()
+                    }
+                }
+
+                val sampleRate = KokoroOnnxEngine.SAMPLE_RATE_HZ
+                val minBufBytes = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_FLOAT
+                ).coerceAtLeast(sampleRate * 4 / 5)
+
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBufBytes)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+
+                activeAudioTrack = track
+                track.play()
+
+                val frameSliceSize = 1200 // 50ms slices at 24kHz
+                try {
+                    for (pcmChunk in pcmChannel) {
+                        var offset = 0
+                        while (offset < pcmChunk.size && kotlinx.coroutines.currentCoroutineContext().isActive) {
+                            val count = minOf(frameSliceSize, pcmChunk.size - offset)
+                            var sumSq = 0f
+                            for (i in offset until (offset + count)) {
+                                val s = pcmChunk[i]
+                                sumSq += s * s
+                            }
+                            val rms = sqrt(sumSq / count.toFloat()).coerceIn(0f, 1f)
+                            _speechAmplitude.value = (rms * 3.2f).coerceIn(0f, 1f)
+
+                            val written = track.write(pcmChunk, offset, count, AudioTrack.WRITE_BLOCKING)
+                            if (written < 0) break
+                            offset += count
+                        }
+                    }
+                } finally {
+                    producerJob.cancel()
+                    _speechAmplitude.value = 0f
+                    _isSpeaking.value = false
+                    runCatching {
+                        track.stop()
+                        track.release()
+                    }
+                    if (activeAudioTrack === track) {
+                        activeAudioTrack = null
+                    }
+                    val cb = onStreamingCompleteCallback
+                    onStreamingCompleteCallback = null
+                    cb?.invoke()
+                }
+            } else {
+                // System TTS Clause Streaming Fallback
+                _activeEngineLabel.value = "System TTS • Streaming"
+                var clauseIdx = 0
+                withContext(Dispatchers.Main) {
+                    systemTts?.stop()
+                    systemTts?.setSpeechRate(speed.coerceIn(0.5f, 2.0f))
+                }
+                for (rawClause in clauseChannel) {
+                    if (!kotlinx.coroutines.currentCoroutineContext().isActive) break
+                    val cleaned = misakiG2P.cleanMarkdownForSpeech(rawClause)
+                    if (cleaned.isNotBlank() && isSystemTtsInitialized) {
+                        val isFirst = clauseIdx == 0
+                        clauseIdx++
+                        withContext(Dispatchers.Main) {
+                            _isSpeaking.value = true
+                            val mode = if (isFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                            systemTts?.speak(cleaned, mode, null, "stream_clause_$clauseIdx")
+                        }
+                    }
+                }
+                // Enqueue a tiny silent sentinel with "_last" so UtteranceProgressListener fires onDone
+                if (clauseIdx > 0 && isSystemTtsInitialized) {
+                    withContext(Dispatchers.Main) {
+                        systemTts?.playSilentUtterance(40L, TextToSpeech.QUEUE_ADD, "stream_clause_end_last")
+                    }
+                } else {
+                    _isSpeaking.value = false
+                    val cb = onStreamingCompleteCallback
+                    onStreamingCompleteCallback = null
+                    cb?.invoke()
+                }
+            }
+        }
+    }
+
+    fun enqueueStreamingClause(clause: String) {
+        if (clause.isBlank()) return
+        streamingClauseChannel?.trySend(clause)
+    }
+
+    fun finishStreamingTurn() {
+        streamingClauseChannel?.close()
+    }
+
+    fun stop() {
+        streamingClauseChannel?.close()
+        streamingClauseChannel = null
+        onStreamingCompleteCallback = null
+        stopSystemTtsAmplitudeSimulation()
+        activeSpeechJob?.cancel()
+        activeSpeechJob = null
+        _isSynthesizing.value = false
+        _isSpeaking.value = false
+        _speechAmplitude.value = 0f
+
+        activeAudioTrack?.let { track ->
+            runCatching {
+                track.pause()
+                track.flush()
+                track.stop()
+            }
+        }
+        systemTts?.stop()
+    }
+
+    fun release() {
+        stop()
+        onnxEngine.release()
+        systemTts?.shutdown()
+        systemTts = null
+        isSystemTtsInitialized = false
+        scope.cancel()
+    }
+}

@@ -1,0 +1,328 @@
+package com.birkneo.Renai.data.repository
+
+import com.birkneo.Renai.ai.LtmConsolidator
+import com.birkneo.Renai.data.ChatMessage
+import com.birkneo.Renai.data.dao.ChatDao
+import com.birkneo.Renai.data.entity.ChatMessageEntity
+import com.birkneo.Renai.data.entity.ChatSession
+import com.birkneo.Renai.data.entity.LtmFactEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class ChatRepository(private val chatDao: ChatDao) {
+
+    // Volatile memory for incognito sessions (RAM-only)
+    private val _volatileMessages = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
+    private val _volatileLtmFacts = MutableStateFlow<Map<String, List<LtmFactEntity>>>(emptyMap())
+
+    fun getMessagesForSession(sessionId: String): Flow<List<ChatMessage>> {
+        return chatDao.getSessionFlowById(sessionId).flatMapLatest { session ->
+            if (session?.isIncognito == true) {
+                _volatileMessages.map { it[sessionId] ?: emptyList() }
+            } else {
+                chatDao.getMessagesForSession(sessionId).map { entities ->
+                    entities.map { it.toDomain() }
+                }
+            }
+        }
+    }
+
+    /**
+     * Reactive stream of active discrete `LtmFactEntity` records for a session.
+     * Transparently synthesizes fallback entities if a legacy session has `longTermMemory` text
+     * before backfill completes.
+     */
+    fun getActiveLtmFactsFlow(sessionId: String): Flow<List<LtmFactEntity>> {
+        return chatDao.getSessionFlowById(sessionId).flatMapLatest { session ->
+            if (session?.isIncognito == true) {
+                _volatileLtmFacts.map { map ->
+                    (map[sessionId] ?: emptyList()).filter { it.isActive() }
+                }
+            } else {
+                combine(
+                    chatDao.getActiveLtmFactsFlow(sessionId),
+                    chatDao.getSessionFlowById(sessionId)
+                ) { dbFacts, currentSession ->
+                    if (dbFacts.isNotEmpty()) {
+                        dbFacts
+                    } else {
+                        val legacyText = currentSession?.longTermMemory
+                        if (!legacyText.isNullOrBlank()) {
+                            LtmConsolidator.splitIntoAtomicFragments(legacyText).mapIndexed { idx, line ->
+                                LtmFactEntity.fromTaggedLine(
+                                    sessionId = sessionId,
+                                    taggedLine = line,
+                                    now = (currentSession.timestamp) + idx
+                                )
+                            }
+                        } else {
+                            emptyList()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Fetches active discrete `LtmFactEntity` rows for a session, lazily backfilling `session_ltm_facts`
+     * if the table is empty but the session still holds legacy `longTermMemory` text.
+     */
+    suspend fun getActiveLtmFacts(
+        sessionId: String,
+        embedder: ((String) -> FloatArray)? = null
+    ): List<LtmFactEntity> {
+        val session = chatDao.getSessionById(sessionId)
+        if (session?.isIncognito == true) {
+            return (_volatileLtmFacts.value[sessionId] ?: emptyList()).filter { it.isActive() }
+        }
+
+        val dbFacts = chatDao.getActiveLtmFacts(sessionId)
+        if (dbFacts.isNotEmpty()) {
+            return dbFacts
+        }
+
+        val legacyText = session?.longTermMemory
+        if (!legacyText.isNullOrBlank()) {
+            val now = System.currentTimeMillis()
+            val backfilled = LtmConsolidator.splitIntoAtomicFragments(legacyText, embedder).mapIndexed { idx, line ->
+                val vec = embedder?.invoke(line) ?: FloatArray(0)
+                LtmFactEntity.fromTaggedLine(
+                    sessionId = sessionId,
+                    taggedLine = line,
+                    now = now + idx,
+                    embedding = vec
+                )
+            }
+            if (backfilled.isNotEmpty()) {
+                chatDao.insertLtmFacts(backfilled)
+            }
+            return backfilled
+        }
+        return emptyList()
+    }
+
+    /**
+     * Executes semantic `ADD` / `UPDATE` / `DELETE` / `NOOP` reconciliation against the session's
+     * discrete `LtmFactEntity` table and persists both active and bi-temporally invalidated records.
+     */
+    suspend fun reconcileAndSaveSessionLtm(
+        sessionId: String,
+        rawModelOutput: String,
+        embedder: ((String) -> FloatArray)? = null
+    ): LtmConsolidator.ReconciliationResult {
+        val session = chatDao.getSessionById(sessionId)
+        val existingActive = getActiveLtmFacts(sessionId, embedder)
+        val result = LtmConsolidator.reconcileFactEntities(
+            sessionId = sessionId,
+            existingActiveFacts = existingActive,
+            rawModelOutput = rawModelOutput,
+            embedder = embedder
+        )
+
+        if (session?.isIncognito == true) {
+            _volatileLtmFacts.update { current ->
+                val priorInvalidated = (current[sessionId] ?: emptyList()).filterNot { it.isActive() }
+                current + (sessionId to (priorInvalidated + result.invalidatedFacts + result.activeFacts))
+            }
+        } else {
+            val toUpsert = result.invalidatedFacts + result.activeFacts
+            if (toUpsert.isNotEmpty()) {
+                chatDao.insertLtmFacts(toUpsert)
+            }
+            val formatted = result.toFormattedMemoryString().ifBlank { null }
+            chatDao.updateSessionMemory(sessionId, formatted)
+        }
+        return result
+    }
+
+    suspend fun recordLtmFactAccess(sessionId: String, factIds: List<String>) {
+        if (factIds.isEmpty()) return
+        val session = chatDao.getSessionById(sessionId)
+        val now = System.currentTimeMillis()
+        if (session?.isIncognito == true) {
+            val idSet = factIds.toSet()
+            _volatileLtmFacts.update { current ->
+                val list = current[sessionId] ?: return@update current
+                val updated = list.map { f ->
+                    if (f.id in idSet) f.copy(accessCount = f.accessCount + 1, lastAccessedAt = now) else f
+                }
+                current + (sessionId to updated)
+            }
+        } else {
+            chatDao.recordLtmFactAccess(factIds, now)
+        }
+    }
+
+    suspend fun insertMessage(sessionId: String, message: ChatMessage) {
+        val session = chatDao.getSessionById(sessionId)
+        if (session?.isIncognito == true) {
+            _volatileMessages.update { current ->
+                val list = current[sessionId] ?: emptyList()
+                current + (sessionId to (list + message))
+            }
+        } else {
+            chatDao.insertMessage(message.toEntity(sessionId))
+        }
+    }
+
+    suspend fun deleteMessageById(sessionId: String, messageId: String) {
+        val session = chatDao.getSessionById(sessionId)
+        if (session?.isIncognito == true) {
+            _volatileMessages.update { current ->
+                val list = current[sessionId] ?: emptyList()
+                current + (sessionId to list.filter { it.id != messageId })
+            }
+        } else {
+            chatDao.deleteMessageById(messageId)
+        }
+    }
+
+    suspend fun clearMessagesForSession(sessionId: String) {
+        val session = chatDao.getSessionById(sessionId)
+        if (session?.isIncognito == true) {
+            _volatileMessages.update { it - sessionId }
+            _volatileLtmFacts.update { it - sessionId }
+        } else {
+            chatDao.deleteMessagesForSession(sessionId)
+        }
+    }
+
+    suspend fun getRecentMessages(sessionId: String, limit: Int): List<ChatMessage> {
+        val session = chatDao.getSessionById(sessionId)
+        return if (session?.isIncognito == true) {
+            _volatileMessages.value[sessionId]?.takeLast(limit) ?: emptyList()
+        } else {
+            chatDao.getRecentMessagesForSession(sessionId, limit).reversed().map { it.toDomain() }
+        }
+    }
+
+    suspend fun convertIncognitoToRegular(sessionId: String) {
+        val volatileList = _volatileMessages.value[sessionId]
+        if (!volatileList.isNullOrEmpty()) {
+            volatileList.forEach { msg ->
+                chatDao.insertMessage(msg.toEntity(sessionId))
+            }
+            _volatileMessages.update { it - sessionId }
+        }
+        val volatileFacts = _volatileLtmFacts.value[sessionId]
+        if (!volatileFacts.isNullOrEmpty()) {
+            chatDao.insertLtmFacts(volatileFacts)
+            val activeSummary = volatileFacts.filter { it.isActive() }
+                .joinToString("\n") { it.toTaggedLine() }
+                .ifBlank { null }
+            chatDao.updateSessionMemory(sessionId, activeSummary)
+            _volatileLtmFacts.update { it - sessionId }
+        }
+    }
+
+    // Proxy methods for DAO
+    fun getAllSessionsFlow() = chatDao.getAllSessions()
+    suspend fun getSessionById(id: String) = chatDao.getSessionById(id)
+    fun getSessionFlowById(id: String) = chatDao.getSessionFlowById(id)
+    suspend fun insertSession(session: ChatSession) = chatDao.insertSession(session)
+    suspend fun deleteSession(session: ChatSession) {
+        chatDao.deleteLtmFactsForSession(session.id)
+        chatDao.deleteSession(session)
+    }
+    suspend fun updateSessionTitle(id: String, title: String) = chatDao.updateSessionTitle(id, title)
+
+    suspend fun updateSessionMemory(
+        id: String,
+        memory: String?,
+        embedder: ((String) -> FloatArray)? = null
+    ) {
+        val session = chatDao.getSessionById(id)
+        if (memory.isNullOrBlank()) {
+            if (session?.isIncognito == true) {
+                _volatileLtmFacts.update { it - id }
+            } else {
+                chatDao.deleteLtmFactsForSession(id)
+                chatDao.updateSessionMemory(id, null)
+            }
+            return
+        }
+
+        val fragments = LtmConsolidator.splitIntoAtomicFragments(memory, embedder)
+        val now = System.currentTimeMillis()
+        val existingActive = getActiveLtmFacts(id, embedder)
+        val existingByLine = existingActive.associateBy { it.toTaggedLine() }
+
+        val newActiveEntities = fragments.mapIndexed { idx, line ->
+            val existing = existingByLine[line]
+            if (existing != null) {
+                existing
+            } else {
+                val vec = embedder?.invoke(line) ?: FloatArray(0)
+                LtmFactEntity.fromTaggedLine(
+                    sessionId = id,
+                    taggedLine = line,
+                    now = now + idx,
+                    embedding = vec
+                )
+            }
+        }
+
+        val keptIds = newActiveEntities.map { it.id }.toSet()
+        val invalidated = existingActive.filterNot { it.id in keptIds }.map {
+            it.copy(invalidAt = now)
+        }
+
+        val normalizedSummary = newActiveEntities.joinToString("\n") { it.toTaggedLine() }.ifBlank { null }
+
+        if (session?.isIncognito == true) {
+            _volatileLtmFacts.update { current ->
+                current + (id to (invalidated + newActiveEntities))
+            }
+        } else {
+            val toUpsert = invalidated + newActiveEntities
+            if (toUpsert.isNotEmpty()) {
+                chatDao.insertLtmFacts(toUpsert)
+            }
+            chatDao.updateSessionMemory(id, normalizedSummary)
+        }
+    }
+
+    suspend fun updateSessionIncognito(id: String, incognito: Boolean) = chatDao.updateSessionIncognito(id, incognito)
+    suspend fun updateSessionFavorite(id: String, favorite: Boolean) = chatDao.updateSessionFavorite(id, favorite)
+    suspend fun updateSessionImage(id: String, imageUri: String?) = chatDao.updateSessionImage(id, imageUri)
+    suspend fun updateSessionBackground(id: String, backgroundUri: String?) = chatDao.updateSessionBackground(id, backgroundUri)
+    suspend fun updateSessionPersona(id: String, persona: String?) = chatDao.updateSessionPersona(id, persona)
+    suspend fun updateSessionReasoning(id: String, enabled: Boolean) = chatDao.updateSessionReasoning(id, enabled)
+    suspend fun deleteIncognitoSessions() {
+        chatDao.deleteIncognitoLtmFacts()
+        chatDao.deleteIncognitoSessions()
+    }
+
+    fun nukeVolatileMessages() {
+        _volatileMessages.update { emptyMap() }
+        _volatileLtmFacts.update { emptyMap() }
+    }
+
+    suspend fun getLastMessage(sessionId: String) = chatDao.getLastMessageForSession(sessionId)?.toDomain()
+    suspend fun deleteMessagesAfter(sessionId: String, timestamp: Long) = chatDao.deleteMessagesAfter(sessionId, timestamp)
+    suspend fun updateMessageText(messageId: String, text: String) = chatDao.updateMessageText(messageId, text)
+
+    private fun ChatMessageEntity.toDomain() = ChatMessage(
+        id = id,
+        role = role,
+        text = text,
+        imageUri = imageUri,
+        audioUri = audioUri,
+        isStreaming = false
+    )
+
+    private fun ChatMessage.toEntity(sessionId: String) = ChatMessageEntity(
+        id = id,
+        sessionId = sessionId,
+        role = role,
+        text = text,
+        imageUri = imageUri,
+        audioUri = audioUri
+    )
+}

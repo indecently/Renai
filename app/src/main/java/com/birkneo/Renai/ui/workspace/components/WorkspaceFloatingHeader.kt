@@ -1,0 +1,405 @@
+package com.birkneo.Renai.ui.workspace.components
+
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.window.PopupProperties
+import com.birkneo.Renai.ui.mascot.DreadmireAnimationState
+import com.birkneo.Renai.ui.mascot.DreadmireAvatarBadge
+import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.ui.workspace.models.WorkspaceProject
+
+enum class WorkspacePane(val title: String) {
+    AGENT_HUB("Hub"),
+    FILES("Files"),
+    WORKFLOWS("Workflows"),
+    VITALS("Vitals")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WorkspaceFloatingHeader(
+    activeProject: WorkspaceProject,
+    projects: List<WorkspaceProject>,
+    onSelectProject: (WorkspaceProject) -> Unit,
+    onCreateProjectClick: () -> Unit,
+    onDeleteProjectClick: (WorkspaceProject) -> Unit = {},
+    activePane: WorkspacePane,
+    onSelectPane: (WorkspacePane) -> Unit,
+    fileCount: Int,
+    pendingDiffCount: Int = 0,
+    isGenerating: Boolean = false,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    var showProjectMenu by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Top Row: Back + Project Switcher Island + Live Agent Status Badge
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Left Floating Island: Back + Project Switcher
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                tonalElevation = 3.dp,
+                border = androidx.compose.foundation.BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            onBack()
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    Box {
+                        Surface(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                showProjectMenu = true
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                            ),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            ) {
+                                Icon(
+                                    AppIcons.Folder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = activeProject.name,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Icon(
+                                    Icons.Rounded.ArrowDropDown,
+                                    contentDescription = "Select Project",
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = showProjectMenu,
+                            onDismissRequest = { showProjectMenu = false },
+                            modifier = Modifier
+                                .width(250.dp)
+                                .background(Color.Transparent),
+                            shape = RoundedCornerShape(32.dp),
+                            containerColor = Color.Transparent,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                            offset = DpOffset(x = 0.dp, y = 8.dp),
+                            properties = PopupProperties(focusable = true, clippingEnabled = true)
+                        ) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(32.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                ),
+                                shadowElevation = 6.dp,
+                                tonalElevation = 3.dp
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "WORKSPACE PROJECTS",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.outline,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                    projects.forEach { proj ->
+                                        val isSelected = proj.id == activeProject.id
+                                        Surface(
+                                            onClick = {
+                                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                                onSelectProject(proj)
+                                                showProjectMenu = false
+                                            },
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = if (isSelected)
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                            else
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    AppIcons.Folder,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp),
+                                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = proj.name,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = proj.template.displayName,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.outline
+                                                    )
+                                                }
+                                                if (projects.size > 1) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                                            onDeleteProjectClick(proj)
+                                                            showProjectMenu = false
+                                                        },
+                                                        modifier = Modifier.size(28.dp)
+                                                    ) {
+                                                        Icon(
+                                                            AppIcons.Delete,
+                                                            contentDescription = "Delete Project",
+                                                            modifier = Modifier.size(15.dp),
+                                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
+                                                        )
+                                                    }
+                                                } else if (isSelected) {
+                                                    Icon(
+                                                        AppIcons.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp),
+                                                        tint = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Surface(
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                            showProjectMenu = false
+                                            onCreateProjectClick()
+                                        },
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                AppIcons.Add,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = "New Project",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Right Floating Island: Agent Status & Pending Diff Pill (Clean status dot without top-bar mascot)
+            Surface(
+                onClick = {
+                    if (pendingDiffCount > 0) {
+                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        onSelectPane(WorkspacePane.FILES)
+                    }
+                },
+                shape = CircleShape,
+                color = when {
+                    pendingDiffCount > 0 -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
+                    isGenerating -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                },
+                border = androidx.compose.foundation.BorderStroke(
+                    width = 1.dp,
+                    color = when {
+                        pendingDiffCount > 0 -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                        isGenerating -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    }
+                ),
+                modifier = Modifier.height(42.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(
+                                when {
+                                    pendingDiffCount > 0 -> MaterialTheme.colorScheme.tertiary
+                                    isGenerating -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.secondary
+                                },
+                                CircleShape
+                            )
+                    )
+                    Text(
+                        text = when {
+                            pendingDiffCount > 0 -> "$pendingDiffCount Review"
+                            isGenerating -> "Agent Active"
+                            else -> "ReAct Ready"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            pendingDiffCount > 0 -> MaterialTheme.colorScheme.onTertiaryContainer
+                            isGenerating -> MaterialTheme.colorScheme.onPrimaryContainer
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
+            }
+        }
+
+        // Bottom Row: 4-Pane Segmented Pill Bar (Hub, Files, Workflows, Vitals)
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            border = androidx.compose.foundation.BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                WorkspacePane.entries.forEach { pane ->
+                    val isSelected = pane == activePane
+                    val icon = when (pane) {
+                        WorkspacePane.AGENT_HUB -> AppIcons.Psychology
+                        WorkspacePane.FILES -> AppIcons.Folder
+                        WorkspacePane.WORKFLOWS -> AppIcons.Build
+                        WorkspacePane.VITALS -> AppIcons.Tune
+                    }
+                    val labelText = when (pane) {
+                        WorkspacePane.FILES -> if (pendingDiffCount > 0) "Files ($fileCount•$pendingDiffCount)" else "Files ($fileCount)"
+                        else -> pane.title
+                    }
+
+                    Surface(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            onSelectPane(pane)
+                        },
+                        shape = CircleShape,
+                        color = if (isSelected)
+                            MaterialTheme.colorScheme.primary
+                        else
+                            Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = labelText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

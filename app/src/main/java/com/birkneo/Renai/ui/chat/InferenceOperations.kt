@@ -1,0 +1,496 @@
+package com.birkneo.Renai.ui.chat
+
+import android.util.Log
+import androidx.lifecycle.viewModelScope
+import com.birkneo.Renai.ai.ModelPersistenceService
+import com.birkneo.Renai.ai.ModelStatus
+import com.birkneo.Renai.ai.PromptArchitect
+import com.birkneo.Renai.data.ChatMessage
+import com.birkneo.Renai.data.MessageRole
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.update
+import java.util.UUID
+
+internal fun splitLtmIntoFragments(fullLtm: String): List<String> {
+    return com.birkneo.Renai.ai.LtmConsolidator.splitIntoAtomicFragments(fullLtm)
+}
+
+internal suspend fun ChatViewModel.prepareInferenceForSession(
+    sessionId: String,
+    userInput: String = "",
+    excludeMsgId: String? = null,
+    precalculatedRagFragments: List<String>? = null,
+    precalculatedEpisodicFragments: List<String>? = null,
+    precalculatedWorkspaceContext: String = ""
+) {
+    val temp = settingsManager.temperature.first()
+    val topK = settingsManager.topK.first()
+    val topP = settingsManager.topP.first()
+    val minP = settingsManager.minP.first()
+    val repeatPenalty = settingsManager.repeatPenalty.first()
+    val maxTokensTotal = gemmaInference.currentMaxTokens
+    val runtimeBridgeDesc = gemmaInference.getRuntimeBridgeSummary()
+    val transpilerReport = gemmaInference.lastTranspilationResult
+
+    val session = repository.getSessionById(sessionId)
+    val activeLtmFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
+    val fullLtm = if (activeLtmFacts.isNotEmpty()) {
+        activeLtmFacts.joinToString("\n") { it.toTaggedLine() }
+    } else {
+        session?.longTermMemory ?: ""
+    }
+    val persona = session?.persona ?: ""
+
+    // 1. Semantic + Lexical Hybrid RAG Retrieval over discrete LtmFactEntity rows (injected dynamically into the active user turn)
+    val ragStartTime = System.currentTimeMillis()
+    val relevantLtmFragments = precalculatedRagFragments ?: if (activeLtmFacts.isNotEmpty() && userInput.isNotBlank()) {
+        val rankedFacts = embeddingInference.rankLtmFacts(userInput, activeLtmFacts, topK = 5)
+        repository.recordLtmFactAccess(sessionId, rankedFacts.map { it.id })
+        rankedFacts.map { it.toTaggedLine() }
+    } else if (fullLtm.isNotEmpty() && userInput.isNotBlank()) {
+        val chunks = splitLtmIntoFragments(fullLtm)
+        if (chunks.isNotEmpty()) {
+            embeddingInference.rankFragments(userInput, chunks, topK = 5)
+        } else emptyList()
+    } else emptyList()
+    val episodicFragments = precalculatedEpisodicFragments ?: emptyList()
+    val ragDuration = System.currentTimeMillis() - ragStartTime
+
+    val isWebEnabled = settingsManager.webBrowsingEnabled.first()
+
+    // 2. Static System Prompt Baseline (invariant across turns to preserve LiteRT KV cache)
+    val staticSystemPrompt = PromptArchitect.constructStaticSystemPrompt(
+        session = session,
+        persona = persona,
+        webBrowsingEnabled = isWebEnabled
+    )
+    val activeTurnPreview = PromptArchitect.constructUserTurnPrompt(
+        userInput = userInput,
+        relevantLtmFragments = relevantLtmFragments,
+        episodicRecallFragments = episodicFragments,
+        extendedWorkspaceContext = precalculatedWorkspaceContext,
+        isReasoningMode = session?.isReasoningMode
+    )
+
+    val turnOverheadTokens = gemmaInference.estimateTokens(activeTurnPreview)
+    val maxGenTokens = (maxTokensTotal * 0.35).toInt().coerceAtLeast(512)
+    val currentWarmTokens = sessionWarmTokens[sessionId] ?: 0
+    val hasSufficientKvHeadroom = (currentWarmTokens + turnOverheadTokens + maxGenTokens) <= (maxTokensTotal * 0.82)
+
+    val isKvCacheWarm = inferenceSessionId == sessionId &&
+        cachedSystemPrompt == staticSystemPrompt &&
+        cachedTemperature == temp &&
+        cachedTopK == topK &&
+        cachedTopP == topP &&
+        cachedMaxTokens == maxTokensTotal &&
+        hasSufficientKvHeadroom &&
+        gemmaInference.isConversationActive()
+
+    if (isKvCacheWarm) {
+        val turnTokens = gemmaInference.estimateTokens(activeTurnPreview)
+        val baseTokens = gemmaInference.estimateTokens(staticSystemPrompt)
+        updateInspectionData(
+            prompt = "$staticSystemPrompt\n\n--- ACTIVE USER TURN (KV Cache Warm) ---\n$activeTurnPreview",
+            summary = """
+                KV Cache Status: Warm (Reused — Zero Re-prefill)
+                Runtime Engine: $runtimeBridgeDesc
+                gguf2litertlm Status: ${transpilerReport?.diagnostics ?: "N/A (Native .litertlm)"}
+                Retrieval Mode: ${embeddingInference.getRetrievalModeDescription()}
+                RAG Pre-pass: ${ragDuration}ms
+                Relevant LTM Fragments: ${relevantLtmFragments.size}
+                Episodic Recall Turns: ${episodicFragments.size}
+                Workspace RAG Attached: ${precalculatedWorkspaceContext.isNotBlank()}
+                Static Base + Turn Tokens: ${baseTokens + turnTokens} / $maxTokensTotal
+                Memory Anchor Size: ${fullLtm.length} chars (${activeLtmFacts.size} discrete facts)
+            """.trimIndent()
+        )
+        return
+    }
+
+    // 3. Cold Start / Session Switch / Config Change: Seed KV Cache with static system prompt + recent DB history
+    val contextBudget = (maxTokensTotal * 0.85).toInt()
+    val baseTokens = gemmaInference.estimateTokens(staticSystemPrompt) + turnOverheadTokens
+    var remainingBudgetForWindow = contextBudget - baseTokens
+
+    // Guarantee at least 400 tokens for recent chat history to prevent context loss
+    if (remainingBudgetForWindow < 400) remainingBudgetForWindow = 400
+
+    val historyToInclude = mutableListOf<String>()
+    val recentMsgs = repository.getRecentMessages(sessionId, 60).reversed()
+
+    val charBudget = (remainingBudgetForWindow * 3.0).toInt()
+    var currentChars = 0
+
+    for (msg in recentMsgs) {
+        if (msg.id == excludeMsgId) continue
+        val messageText = "${msg.role}: ${msg.text}"
+        val msgLength = messageText.length
+
+        if (currentChars + msgLength < charBudget) {
+            historyToInclude.add(0, messageText)
+            currentChars += msgLength
+        } else break
+    }
+
+    val recentHistoryText = historyToInclude.joinToString("\n")
+
+    val seededSystemPrompt = PromptArchitect.constructStaticSystemPrompt(
+        session = session,
+        persona = persona,
+        seedHistoryText = recentHistoryText,
+        webBrowsingEnabled = isWebEnabled
+    )
+
+    val totalEstimatedTokens = gemmaInference.estimateTokens(seededSystemPrompt) + turnOverheadTokens
+
+    // Capture inspection data for the Developer Screen
+    updateInspectionData(
+        prompt = "$seededSystemPrompt\n\n--- ACTIVE USER TURN ---\n$activeTurnPreview",
+        summary = """
+            KV Cache Status: Cold Seeded (Initialized)
+            Runtime Engine: $runtimeBridgeDesc
+            gguf2litertlm Status: ${transpilerReport?.diagnostics ?: "N/A (Native .litertlm)"}
+            Retrieval Mode: ${embeddingInference.getRetrievalModeDescription()}
+            RAG Pre-pass: ${ragDuration}ms
+            Relevant LTM Fragments: ${relevantLtmFragments.size}
+            Episodic Recall Turns: ${episodicFragments.size}
+            Workspace RAG Attached: ${precalculatedWorkspaceContext.isNotBlank()}
+            Total Estimated Tokens: $totalEstimatedTokens / $maxTokensTotal
+            Seeded History Messages: ${historyToInclude.size}
+            Memory Anchor Size: ${fullLtm.length} chars (${activeLtmFacts.size} discrete facts)
+        """.trimIndent()
+    )
+
+    cachedSystemPrompt = staticSystemPrompt
+    cachedTemperature = temp
+    cachedTopK = topK
+    cachedTopP = topP
+    cachedMaxTokens = maxTokensTotal
+
+    gemmaInference.resetConversation(
+        temperature = temp,
+        maxTokens = maxTokensTotal,
+        topK = topK,
+        topP = topP,
+        minP = minP,
+        repeatPenalty = repeatPenalty,
+        systemInstruction = seededSystemPrompt
+    )
+    inferenceSessionId = sessionId
+    sessionWarmTokens[sessionId] = totalEstimatedTokens
+}
+
+internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, audioUri: String?, currentMsgId: String? = null) {
+    val sessionId = currentSessionId ?: return
+    _isGenerating.value = true
+    inferenceJob?.cancel()
+
+    inferenceJob = viewModelScope.launch {
+        // PERF: Move heavy processing to a background thread to keep UI thread idle for drawing
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            
+            // 1. Extended RAG Pre-pass (Discrete LtmFactEntity rows + Episodic Chat History + Optional Workspace Code Context)
+            // Computed OUTSIDE the engine lock so the AI engine remains free while doing retrieval.
+            val activeLtmFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
+            val relevantLtmFragments = if (activeLtmFacts.isNotEmpty() && text.isNotBlank()) {
+                val rankedFacts = embeddingInference.rankLtmFacts(text, activeLtmFacts, topK = 5)
+                repository.recordLtmFactAccess(sessionId, rankedFacts.map { it.id })
+                rankedFacts.map { it.toTaggedLine() }
+            } else emptyList()
+
+            // 1b. Small-to-Big Episodic Chat Recall from older turns outside the recent window
+            val allRecentChrono = repository.getRecentMessages(sessionId, 80)
+            val episodicCandidates = com.birkneo.Renai.ai.LtmConsolidator.buildEpisodicExchangeChunks(
+                allMessagesChronological = allRecentChrono,
+                seededMessageCount = 10,
+                excludeMsgId = currentMsgId
+            )
+            val relevantEpisodicFragments = if (episodicCandidates.isNotEmpty() && text.isNotBlank()) {
+                embeddingInference.rankFragments(text, episodicCandidates, topK = 2)
+            } else emptyList()
+
+            // 1c. Cross-Workspace Extended RAG (when Workspace is enabled and query references active project files/code)
+            val isWorkspaceOn = settingsManager.workspaceEnabled.first()
+            val workspaceFiles = _activeProjectFiles.value
+            val extendedWorkspaceContext = if (isWorkspaceOn && workspaceFiles.isNotEmpty() && text.length >= 6) {
+                val lowerText = text.lowercase()
+                val mentionsProjectOrCode = workspaceFiles.any { f ->
+                    val baseName = f.path.substringAfterLast('/').lowercase()
+                    lowerText.contains(baseName) || lowerText.contains(baseName.substringBeforeLast('.'))
+                } || lowerText.contains("workspace") || lowerText.contains("project") ||
+                    lowerText.contains("function") || lowerText.contains("class ")
+                if (mentionsProjectOrCode) {
+                    val ragPipeline = com.birkneo.Renai.di.GemmaContainer.getWorkspaceRagPipeline(getApplication())
+                    val matchedChunks = ragPipeline.retrieveExtendedContext(
+                        query = text,
+                        files = workspaceFiles,
+                        topK = 2,
+                        enableParentExpansion = true
+                    )
+                    ragPipeline.formatExtendedContext(matchedChunks, maxChars = 1100)
+                } else ""
+            } else ""
+
+            // CRITICAL: Synchronize with background LTM tasks using the engine-level loadMutex.
+            // This prevents background summarization from closing the session mid-inference.
+            gemmaInference.loadMutex.withLock {
+                engineMutex.withLock {
+                val assistantMessageId = UUID.randomUUID().toString()
+                var retryCount = 0
+                val maxRetries = 2
+                
+                try {
+                    ModelPersistenceService.updateStatus(getApplication(), true)
+                    var success = false
+                    while (!success && retryCount <= maxRetries) {
+                        try {
+                            // Ensure static system prompt is initialized while preserving KV cache across turns
+                            prepareInferenceForSession(
+                                sessionId = sessionId,
+                                userInput = text,
+                                excludeMsgId = currentMsgId,
+                                precalculatedRagFragments = relevantLtmFragments,
+                                precalculatedEpisodicFragments = relevantEpisodicFragments,
+                                precalculatedWorkspaceContext = extendedWorkspaceContext
+                            )
+                            val session = repository.getSessionById(sessionId)
+                            
+                            if (modelStatus.value is ModelStatus.Ready) {
+                                val isDeepReasoning = session?.isReasoningMode == true
+                                _streamingMessage.value = ChatMessage(
+                                    id = assistantMessageId,
+                                    role = MessageRole.ASSISTANT,
+                                    text = "",
+                                    isStreaming = true,
+                                    isThinking = isDeepReasoning // PROACTIVE: Start in thinking state
+                                )
+
+                                val fullResponseAccumulator = StringBuilder()
+                                var thoughtTagFound = false
+                                var endTagDetected = false
+                                var lastUiUpdateTimestamp = 0L
+                                val UI_THROTTLE_MS = 32L // ~30 FPS throttle
+
+                                val startTime = System.currentTimeMillis()
+                                var firstTokenTime = 0L
+                                var tokenCount = 0
+
+                                // Inject dynamic RAG context into the active user turn to keep KV cache warm
+                                val activeTurnPrompt = PromptArchitect.constructUserTurnPrompt(
+                                    userInput = text,
+                                    relevantLtmFragments = relevantLtmFragments,
+                                    episodicRecallFragments = relevantEpisodicFragments,
+                                    extendedWorkspaceContext = extendedWorkspaceContext,
+                                    isReasoningMode = isDeepReasoning
+                                )
+
+                                val customStopTokens = gemmaInference.lastInspectedGgufMetadata?.stopTokens ?: emptyList()
+
+                                gemmaInference.sendMessage(activeTurnPrompt, imageUri, audioUri)?.collect { token ->
+                                    if (firstTokenTime == 0L) {
+                                        firstTokenTime = System.currentTimeMillis()
+                                        updateVitals(firstTokenTime - startTime, 0f)
+                                    }
+                                    tokenCount++
+
+                                    fullResponseAccumulator.append(token)
+                                    var currentFullText = fullResponseAccumulator.toString()
+                                    if (customStopTokens.isNotEmpty()) {
+                                        for (stopSeq in customStopTokens) {
+                                            if (stopSeq.isNotEmpty() && currentFullText.endsWith(stopSeq)) {
+                                                currentFullText = currentFullText.removeSuffix(stopSeq)
+                                                break
+                                            }
+                                        }
+                                    }
+                                    
+                                    val THOUGHT_START_REGEX = Regex("(?i)<think>|<thought>|<\\|channel>thought")
+                                    val THOUGHT_END_REGEX = Regex("(?i)</think>|</thought>|<channel\\|>")
+                                    val hasThoughtStart = currentFullText.contains(THOUGHT_START_REGEX)
+                                    val hasThoughtEnd = currentFullText.contains(THOUGHT_END_REGEX)
+
+                                    if (hasThoughtStart && !thoughtTagFound) {
+                                        thoughtTagFound = true
+                                    }
+                                    if (hasThoughtEnd && !endTagDetected) {
+                                        endTagDetected = true
+                                    }
+
+                                    // UI Update Dispatcher
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastUiUpdateTimestamp >= UI_THROTTLE_MS || endTagDetected) {
+                                        if (isDeepReasoning) {
+                                            if (hasThoughtEnd) {
+                                                val parts = currentFullText.split(THOUGHT_END_REGEX, limit = 2)
+                                                val visibleAnswer = parts.getOrNull(1)?.trimStart() ?: ""
+                                                _streamingMessage.update { it?.copy(text = visibleAnswer, isThinking = false) }
+                                            } else {
+                                                val progressLabel = if (tokenCount > 0) "Thinking ($tokenCount tokens)..." else "Thinking..."
+                                                _streamingMessage.update { it?.copy(text = progressLabel, isThinking = true) }
+                                            }
+                                        } else {
+                                            // Reasoning mode disabled: hide internal thinking block from the user
+                                            if (hasThoughtStart || hasThoughtEnd) {
+                                                if (hasThoughtEnd) {
+                                                    val parts = currentFullText.split(THOUGHT_END_REGEX, limit = 2)
+                                                    val visibleAnswer = parts.getOrNull(1)?.trimStart() ?: ""
+                                                    _streamingMessage.update { it?.copy(text = visibleAnswer, isThinking = false) }
+                                                } else {
+                                                    _streamingMessage.update { it?.copy(text = "", isThinking = false) }
+                                                }
+                                            } else {
+                                                _streamingMessage.update { it?.copy(text = currentFullText.trimStart(), isThinking = false) }
+                                            }
+                                        }
+                                        lastUiUpdateTimestamp = now
+                                    }
+                                }
+                                
+                                var finalFullText = fullResponseAccumulator.toString()
+                                val activeStopTokens = gemmaInference.lastInspectedGgufMetadata?.stopTokens ?: emptyList()
+                                for (stopSeq in activeStopTokens) {
+                                    if (stopSeq.isNotEmpty() && finalFullText.endsWith(stopSeq)) {
+                                        finalFullText = finalFullText.removeSuffix(stopSeq)
+                                    }
+                                }
+                                android.util.Log.i("InferenceOperations", "Stream completed. Raw output: [$finalFullText]")
+                                val THOUGHT_END_REGEX = Regex("(?i)</think>|</thought>|<channel\\|>")
+                                val THOUGHT_START_REGEX = Regex("(?i)<think>|<thought>|<\\|channel>thought")
+                                val finalResponse = if (finalFullText.contains(THOUGHT_END_REGEX)) {
+                                    val afterThought = finalFullText.split(THOUGHT_END_REGEX, limit = 2).lastOrNull()?.trim() ?: ""
+                                    if (afterThought.isNotBlank()) {
+                                        afterThought
+                                    } else {
+                                        // Fallback: If model concluded thought without post-thought text, surface clean thought content
+                                        finalFullText.replace(THOUGHT_START_REGEX, "").replace(THOUGHT_END_REGEX, "").trim()
+                                    }
+                                } else if (!finalFullText.contains(THOUGHT_START_REGEX)) {
+                                    finalFullText.trim()
+                                } else {
+                                    val stripped = finalFullText.replace(Regex("(?i)<think>[\\s\\S]*$|<thought>[\\s\\S]*$|<\\|channel>thought[\\s\\S]*$"), "").trim()
+                                    if (stripped.isNotBlank()) stripped else finalFullText.replace(THOUGHT_START_REGEX, "").trim()
+                                }
+                                android.util.Log.i("InferenceOperations", "Resolved final response: [$finalResponse]")
+                                
+                                var finalResponseToSave = finalResponse
+                                val isWebBrowsingEnabled = settingsManager.webBrowsingEnabled.first()
+
+                                if (isWebBrowsingEnabled && finalFullText.contains("<action", ignoreCase = true)) {
+                                    val parsedAction = com.birkneo.Renai.ai.agent.AgentActionParser.parse(finalFullText)
+                                    when (val act = parsedAction.action) {
+                                        is com.birkneo.Renai.ai.agent.AgentAction.WebSearch -> {
+                                            _streamingMessage.update { it?.copy(text = "Searching web for \"${act.query}\"...", isThinking = true) }
+                                            val webManager = com.birkneo.Renai.di.GemmaContainer.getWebBrowsingManager()
+                                            val searchResults = webManager.search(act.query, maxResults = 4)
+                                            val formattedObs = webManager.formatSearchResultsForModel(act.query, searchResults.getOrDefault(emptyList()))
+
+                                            val followUpPrompt = "[OBSERVATION]\n$formattedObs\n\n[INSTRUCTION]\nSynthesize your complete response to the user based on the web search results above. Include source URLs."
+                                            val followUpAccumulator = StringBuilder()
+                                            _streamingMessage.update { it?.copy(text = "", isThinking = false) }
+
+                                            gemmaInference.sendMessage(followUpPrompt)?.collect { token ->
+                                                tokenCount++
+                                                followUpAccumulator.append(token)
+                                                val cur = followUpAccumulator.toString()
+                                                _streamingMessage.update { it?.copy(text = cur.trimStart()) }
+                                            }
+                                            val followUpText = followUpAccumulator.toString().trim()
+                                            if (followUpText.isNotBlank()) {
+                                                finalResponseToSave = followUpText
+                                            }
+                                        }
+                                        is com.birkneo.Renai.ai.agent.AgentAction.FetchWebPage -> {
+                                            _streamingMessage.update { it?.copy(text = "Reading web page ${act.url}...", isThinking = true) }
+                                            val webManager = com.birkneo.Renai.di.GemmaContainer.getWebBrowsingManager()
+                                            val maxWebTokens = settingsManager.maxWebTokens.first()
+                                            val pageMarkdown = webManager.fetchPageMarkdown(act.url, maxTokens = maxWebTokens)
+                                            val pageContent = pageMarkdown.getOrDefault("[Unable to load web page: ${pageMarkdown.exceptionOrNull()?.message}]")
+
+                                            val followUpPrompt = "[OBSERVATION]\nSource: ${act.url}\n$pageContent\n\n[INSTRUCTION]\nSynthesize your answer based on the web page content above."
+                                            val followUpAccumulator = StringBuilder()
+                                            _streamingMessage.update { it?.copy(text = "", isThinking = false) }
+
+                                            gemmaInference.sendMessage(followUpPrompt)?.collect { token ->
+                                                tokenCount++
+                                                followUpAccumulator.append(token)
+                                                val cur = followUpAccumulator.toString()
+                                                _streamingMessage.update { it?.copy(text = cur.trimStart()) }
+                                            }
+                                            val followUpText = followUpAccumulator.toString().trim()
+                                            if (followUpText.isNotBlank()) {
+                                                finalResponseToSave = followUpText
+                                            }
+                                        }
+                                        is com.birkneo.Renai.ai.agent.AgentAction.OpenBrowser -> {
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                openMiniBrowser(act.url)
+                                            }
+                                            finalResponseToSave = "Opened [${act.url}](${act.url}) in the browser."
+                                        }
+                                        else -> {
+                                            // Normal response
+                                        }
+                                    }
+                                }
+
+                                if (finalResponseToSave.isNotBlank()) {
+                                    val endTime = System.currentTimeMillis()
+                                    val totalDuration = (endTime - firstTokenTime) / 1000f
+                                    if (totalDuration > 0) {
+                                        updateVitals(firstTokenTime - startTime, tokenCount / totalDuration)
+                                    }
+
+                                    repository.insertMessage(sessionId, ChatMessage(
+                                        id = assistantMessageId,
+                                        role = MessageRole.ASSISTANT,
+                                        text = finalResponseToSave
+                                    ))
+                                    success = true
+
+                                    if (settingsManager.ttsAutoSpeak.first()) {
+                                        speak(assistantMessageId, finalResponseToSave)
+                                    }
+
+                                    val turnInputTokens = gemmaInference.estimateTokens(activeTurnPrompt)
+                                    sessionWarmTokens[sessionId] = (sessionWarmTokens[sessionId] ?: 0) + turnInputTokens + tokenCount
+                                    val count = (sessionMessageCounters[sessionId] ?: 0) + 1
+                                    sessionMessageCounters[sessionId] = count
+                                    if (count >= 4) {
+                                        sessionMessageCounters[sessionId] = 0
+                                        generateLongTermMemory(sessionId, allowAfterTurn = true)
+                                    }
+                                }
+                                return@withLock
+                            } else {
+                                throw IllegalStateException("AI Engine is not ready.")
+                            }
+                        } catch (e: Exception) {
+                            val isNotAlive = e.message?.contains("not alive", ignoreCase = true) == true
+                            val isKvOverflow = e.message?.contains("OUT_OF_RANGE", ignoreCase = true) == true ||
+                                e.message?.contains("enqueue all requested tokens", ignoreCase = true) == true ||
+                                e.message?.contains("max tokens", ignoreCase = true) == true
+                            if ((isNotAlive || isKvOverflow) && retryCount < maxRetries) {
+                                cachedSystemPrompt = null
+                                sessionWarmTokens.remove(sessionId)
+                                retryCount++
+                                delay(500)
+                            } else throw e
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (retryCount >= maxRetries) {
+                        repository.insertMessage(sessionId, ChatMessage(id = assistantMessageId, role = MessageRole.ASSISTANT, text = "\n[Inference Error: ${e.message}]"))
+                    }
+                } finally {
+                    _streamingMessage.value = null
+                    _isGenerating.value = false
+                    ModelPersistenceService.updateStatus(getApplication(), false)
+                }
+            }
+        }
+    }
+}
+}

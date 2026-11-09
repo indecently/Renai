@@ -1,0 +1,366 @@
+package com.birkneo.Renai.ui.chat
+
+import androidx.lifecycle.viewModelScope
+import com.birkneo.Renai.ai.agent.AgentLoopOrchestrator
+import com.birkneo.Renai.di.GemmaContainer
+import com.birkneo.Renai.ui.workspace.models.AgentStep
+import com.birkneo.Renai.ui.workspace.models.ProjectTemplate
+import com.birkneo.Renai.ui.workspace.models.WorkspaceFile
+import com.birkneo.Renai.ui.workspace.models.WorkspaceProject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Sentinel value stored in [_workspacePendingAgentDiffs] when the AI agent proposes
+ * deleting a workspace file. The file is NOT deleted until the user explicitly accepts.
+ */
+const val AGENT_PROPOSED_DELETE_SENTINEL = "__RENAI_AGENT_PROPOSED_DELETE__"
+
+internal val _workspaceProjects = MutableStateFlow<List<WorkspaceProject>>(emptyList())
+val ChatViewModel.workspaceProjects: StateFlow<List<WorkspaceProject>> get() = _workspaceProjects.asStateFlow()
+
+internal val _activeProject = MutableStateFlow<WorkspaceProject?>(null)
+val ChatViewModel.activeProject: StateFlow<WorkspaceProject?> get() = _activeProject.asStateFlow()
+
+internal val _activeProjectFiles = MutableStateFlow<List<WorkspaceFile>>(emptyList())
+val ChatViewModel.activeProjectFiles: StateFlow<List<WorkspaceFile>> get() = _activeProjectFiles.asStateFlow()
+
+internal val _activeWorkspaceFileId = MutableStateFlow<String?>(null)
+val ChatViewModel.activeWorkspaceFileId: StateFlow<String?> get() = _activeWorkspaceFileId.asStateFlow()
+
+internal val _workspaceAgentPrompt = MutableStateFlow("")
+val ChatViewModel.workspaceAgentPrompt: StateFlow<String> get() = _workspaceAgentPrompt.asStateFlow()
+
+internal val _workspaceAgentOutputText = MutableStateFlow("")
+val ChatViewModel.workspaceAgentOutputText: StateFlow<String> get() = _workspaceAgentOutputText.asStateFlow()
+
+internal val _workspacePendingAgentDiffs = MutableStateFlow<Map<String, String>>(emptyMap())
+val ChatViewModel.workspacePendingAgentDiffs: StateFlow<Map<String, String>> get() = _workspacePendingAgentDiffs.asStateFlow()
+
+/**
+ * Tracks IDs of ephemeral draft files created by agent proposals (`create_file` or `stage_edit` on a new path)
+ * that have NOT yet been accepted by the user or persisted to disk.
+ */
+internal val _workspacePendingNewFileIds = MutableStateFlow<Set<String>>(emptySet())
+val ChatViewModel.workspacePendingNewFileIds: StateFlow<Set<String>> get() = _workspacePendingNewFileIds.asStateFlow()
+
+internal val _workspacePersistenceError = MutableStateFlow<String?>(null)
+val ChatViewModel.workspacePersistenceError: StateFlow<String?> get() = _workspacePersistenceError.asStateFlow()
+
+internal val _isWorkspaceAgentGenerating = MutableStateFlow(false)
+val ChatViewModel.isWorkspaceAgentGenerating: StateFlow<Boolean> get() = _isWorkspaceAgentGenerating.asStateFlow()
+
+internal var activeAgentJob: Job? = null
+internal var activeProjectLoadJob: Job? = null
+internal val projectLoadGeneration = AtomicLong(0L)
+internal var agentOrchestratorInstance: AgentLoopOrchestrator? = null
+private val orchestratorLock = Any()
+
+val ChatViewModel.agentOrchestrator: AgentLoopOrchestrator
+    get() = synchronized(orchestratorLock) {
+        if (agentOrchestratorInstance == null) {
+            agentOrchestratorInstance = AgentLoopOrchestrator(gemmaInference)
+        }
+        agentOrchestratorInstance!!
+    }
+
+val ChatViewModel.workspaceAgentSteps: StateFlow<List<AgentStep>>
+    get() = agentOrchestrator.executionTrace.steps
+
+val ChatViewModel.workspaceAgentEvents: StateFlow<List<com.birkneo.Renai.ai.agent.TraceEvent>>
+    get() = agentOrchestrator.executionTrace.events
+
+fun ChatViewModel.clearWorkspacePersistenceError() {
+    _workspacePersistenceError.value = null
+}
+
+private fun inferWorkspaceLanguage(fileName: String): String {
+    val ext = fileName.substringAfterLast('.', "txt").lowercase()
+    return when (ext) {
+        "kt", "kts" -> "kotlin"
+        "java" -> "java"
+        "py" -> "python"
+        "js", "ts", "jsx", "tsx" -> "javascript"
+        "html", "htm" -> "html"
+        "css" -> "css"
+        "xml" -> "xml"
+        "json" -> "json"
+        "sh", "bash" -> "shell"
+        else -> "markdown"
+    }
+}
+
+private fun persistedOnlyFiles(files: List<WorkspaceFile>): List<WorkspaceFile> {
+    val pendingNewIds = _workspacePendingNewFileIds.value
+    return if (pendingNewIds.isEmpty()) files else files.filter { it.id !in pendingNewIds }
+}
+
+fun ChatViewModel.initWorkspaceIfNeeded() {
+    viewModelScope.launch(Dispatchers.IO) {
+        val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
+        val loadedProjects = storage.loadProjects()
+        storage.lastPersistenceError?.let { _workspacePersistenceError.value = it }
+        _workspaceProjects.value = loadedProjects
+        if (_activeProject.value == null && loadedProjects.isNotEmpty()) {
+            selectWorkspaceProject(loadedProjects.first())
+        }
+    }
+}
+
+/**
+ * Selects a Workspace project while cancelling any in-flight load job and verifying
+ * generation + active project ID before mutating [_activeProjectFiles] to prevent stale race conditions.
+ */
+fun ChatViewModel.selectWorkspaceProject(project: WorkspaceProject) {
+    stopWorkspaceAgent()
+    activeProjectLoadJob?.cancel()
+    val generation = projectLoadGeneration.incrementAndGet()
+    _activeProject.value = project
+    _workspacePendingAgentDiffs.value = emptyMap()
+    _workspacePendingNewFileIds.value = emptySet()
+    _workspaceAgentPrompt.value = ""
+    _workspaceAgentOutputText.value = ""
+    agentOrchestrator.executionTrace.reset()
+
+    activeProjectLoadJob = viewModelScope.launch(Dispatchers.IO) {
+        val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
+        val files = storage.loadFilesForProject(project)
+        storage.lastPersistenceError?.let { _workspacePersistenceError.value = it }
+
+        // Guard against stale load results if the user switched projects while IO was in flight
+        if (!isActive || projectLoadGeneration.get() != generation || _activeProject.value?.id != project.id) {
+            return@launch
+        }
+        _activeProjectFiles.value = files
+        _activeWorkspaceFileId.value = files.firstOrNull()?.id
+    }
+}
+
+fun ChatViewModel.selectWorkspaceFile(fileId: String) {
+    _activeWorkspaceFileId.value = fileId
+}
+
+fun ChatViewModel.createWorkspaceProject(name: String, description: String, template: ProjectTemplate) {
+    viewModelScope.launch(Dispatchers.IO) {
+        val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
+        val newProj = WorkspaceProject(
+            name = name,
+            description = description,
+            template = template
+        )
+        val updatedProjects = _workspaceProjects.value + newProj
+        _workspaceProjects.value = updatedProjects
+        storage.saveProjects(updatedProjects).onFailure { e ->
+            _workspacePersistenceError.value = e.message ?: "Failed to save workspace projects."
+        }
+
+        val defaultFile = WorkspaceFile(
+            projectId = newProj.id,
+            path = template.defaultFileName,
+            content = template.defaultContent,
+            language = template.language
+        )
+        val defaultFiles = listOf(defaultFile)
+        storage.saveFilesForProject(newProj.id, defaultFiles).onFailure { e ->
+            _workspacePersistenceError.value = e.message ?: "Failed to save default project files."
+        }
+
+        selectWorkspaceProject(newProj)
+    }
+}
+
+fun ChatViewModel.deleteWorkspaceProject(projectId: String) {
+    if (_workspaceProjects.value.size <= 1) return
+    viewModelScope.launch(Dispatchers.IO) {
+        val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
+        val updatedProjects = _workspaceProjects.value.filterNot { it.id == projectId }
+        _workspaceProjects.value = updatedProjects
+        storage.saveProjects(updatedProjects).onFailure { e ->
+            _workspacePersistenceError.value = e.message ?: "Failed to save workspace projects."
+        }
+        storage.deleteProject(projectId)
+        if (_activeProject.value?.id == projectId) {
+            updatedProjects.firstOrNull()?.let { selectWorkspaceProject(it) }
+        }
+    }
+}
+
+fun ChatViewModel.createWorkspaceFile(fileName: String, content: String) {
+    val project = _activeProject.value ?: return
+    viewModelScope.launch(Dispatchers.IO) {
+        val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
+        val lang = inferWorkspaceLanguage(fileName)
+        val newFile = WorkspaceFile(
+            projectId = project.id,
+            path = fileName,
+            content = content,
+            language = lang
+        )
+        val updatedFiles = _activeProjectFiles.value + newFile
+        _activeProjectFiles.value = updatedFiles
+        _activeWorkspaceFileId.value = newFile.id
+        storage.saveFilesForProject(project.id, persistedOnlyFiles(updatedFiles)).onFailure { e ->
+            _workspacePersistenceError.value = e.message ?: "Failed to save file '$fileName'."
+        }
+    }
+}
+
+fun ChatViewModel.updateWorkspaceFileContent(fileId: String, newContent: String) {
+    val project = _activeProject.value ?: return
+    viewModelScope.launch(Dispatchers.IO) {
+        val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
+        val currentList = _activeProjectFiles.value.toMutableList()
+        val idx = currentList.indexOfFirst { it.id == fileId }
+        if (idx != -1) {
+            currentList[idx] = currentList[idx].copy(content = newContent)
+            _activeProjectFiles.value = currentList
+            _workspacePendingNewFileIds.value = _workspacePendingNewFileIds.value - fileId
+            storage.saveFilesForProject(project.id, persistedOnlyFiles(currentList)).onFailure { e ->
+                _workspacePersistenceError.value = e.message ?: "Failed to save updated file content."
+            }
+        }
+    }
+}
+
+fun ChatViewModel.deleteWorkspaceFile(fileId: String) {
+    val project = _activeProject.value ?: return
+    viewModelScope.launch(Dispatchers.IO) {
+        val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
+        val currentList = _activeProjectFiles.value.toMutableList()
+        currentList.removeAll { it.id == fileId }
+        _activeProjectFiles.value = currentList
+        _workspacePendingAgentDiffs.value = _workspacePendingAgentDiffs.value - fileId
+        _workspacePendingNewFileIds.value = _workspacePendingNewFileIds.value - fileId
+        if (_activeWorkspaceFileId.value == fileId) {
+            _activeWorkspaceFileId.value = currentList.firstOrNull()?.id
+        }
+        storage.saveFilesForProject(project.id, persistedOnlyFiles(currentList)).onFailure { e ->
+            _workspacePersistenceError.value = e.message ?: "Failed to persist file deletion."
+        }
+    }
+}
+
+/**
+ * Stages a review-first file creation or edit proposal without persisting to disk
+ * until the user explicitly confirms via [acceptAgentDiff].
+ */
+internal fun ChatViewModel.stageAgentFileProposal(fileName: String, proposedContent: String) {
+    val project = _activeProject.value ?: return
+    val existingFile = _activeProjectFiles.value.find {
+        it.path.equals(fileName, ignoreCase = true) || it.path.endsWith("/$fileName")
+    }
+    if (existingFile != null) {
+        _workspacePendingAgentDiffs.value = _workspacePendingAgentDiffs.value + (existingFile.id to proposedContent)
+        _activeWorkspaceFileId.value = existingFile.id
+    } else {
+        // Ephemeral draft file (content = "" baseline) so the user can review and accept/discard before disk write
+        val draftFile = WorkspaceFile(
+            projectId = project.id,
+            path = fileName,
+            content = "",
+            language = inferWorkspaceLanguage(fileName)
+        )
+        _workspacePendingNewFileIds.value = _workspacePendingNewFileIds.value + draftFile.id
+        _activeProjectFiles.value = _activeProjectFiles.value + draftFile
+        _workspacePendingAgentDiffs.value = _workspacePendingAgentDiffs.value + (draftFile.id to proposedContent)
+        _activeWorkspaceFileId.value = draftFile.id
+    }
+}
+
+/**
+ * Stages a review-first file deletion proposal without deleting from disk
+ * until the user explicitly confirms via [acceptAgentDiff].
+ */
+internal fun ChatViewModel.stageAgentDeleteProposal(path: String) {
+    val existingFile = _activeProjectFiles.value.find {
+        it.path.equals(path, ignoreCase = true) || it.path.endsWith("/$path")
+    } ?: return
+    _workspacePendingAgentDiffs.value = _workspacePendingAgentDiffs.value + (existingFile.id to AGENT_PROPOSED_DELETE_SENTINEL)
+    _activeWorkspaceFileId.value = existingFile.id
+}
+
+fun ChatViewModel.runWorkspaceAgentPrompt(userPrompt: String) {
+    val project = _activeProject.value ?: return
+    val allFiles = _activeProjectFiles.value
+    val activeFile = allFiles.find { it.id == _activeWorkspaceFileId.value } ?: allFiles.firstOrNull()
+
+    stopWorkspaceAgent()
+    _workspaceAgentPrompt.value = userPrompt
+    _workspaceAgentOutputText.value = ""
+    _isWorkspaceAgentGenerating.value = true
+
+    val orchestrator = agentOrchestrator
+
+    activeAgentJob = viewModelScope.launch(Dispatchers.Default) {
+        try {
+            orchestrator.executeTask(
+                project = project,
+                activeFile = activeFile,
+                allFiles = allFiles,
+                userTask = userPrompt,
+                onOutputToken = { token ->
+                    _workspaceAgentOutputText.value += token
+                },
+                onPendingDiff = { fileName, code ->
+                    stageAgentFileProposal(fileName, code)
+                },
+                onCreateFile = { fileName, code ->
+                    stageAgentFileProposal(fileName, code)
+                },
+                onDeleteFile = { path ->
+                    stageAgentDeleteProposal(path)
+                },
+                filesProvider = { _activeProjectFiles.value },
+                workspaceRagPipeline = GemmaContainer.getWorkspaceRagPipeline(getApplication()),
+                onMetrics = { ttft, speed ->
+                    _ttftMs.value = ttft
+                    _generationSpeed.value = speed
+                }
+            )
+        } finally {
+            _isWorkspaceAgentGenerating.value = false
+        }
+    }
+}
+
+fun ChatViewModel.acceptAgentDiff(fileId: String, newContent: String) {
+    if (newContent == AGENT_PROPOSED_DELETE_SENTINEL) {
+        deleteWorkspaceFile(fileId)
+    } else {
+        updateWorkspaceFileContent(fileId, newContent)
+        discardAgentDiff(fileId, removeDraftIfNew = false)
+    }
+}
+
+fun ChatViewModel.discardAgentDiff(fileId: String, removeDraftIfNew: Boolean = true) {
+    _workspacePendingAgentDiffs.value = _workspacePendingAgentDiffs.value - fileId
+    if (removeDraftIfNew && fileId in _workspacePendingNewFileIds.value) {
+        _workspacePendingNewFileIds.value = _workspacePendingNewFileIds.value - fileId
+        val updated = _activeProjectFiles.value.filterNot { it.id == fileId }
+        _activeProjectFiles.value = updated
+        if (_activeWorkspaceFileId.value == fileId) {
+            _activeWorkspaceFileId.value = updated.firstOrNull()?.id
+        }
+    }
+}
+
+fun ChatViewModel.stopWorkspaceAgent() {
+    activeAgentJob?.cancel()
+    activeAgentJob = null
+    _isWorkspaceAgentGenerating.value = false
+}
+
+fun ChatViewModel.closeWorkspace() {
+    stopWorkspaceAgent()
+    stopSpeaking()
+    gemmaInference.cleanupMediaCache()
+    viewModelScope.launch {
+        gemmaInference.resetConversation()
+    }
+}

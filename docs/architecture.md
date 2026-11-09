@@ -1,0 +1,55 @@
+# Architecture
+
+Renai uses Compose screens, a shared `ChatViewModel`, Room and DataStore persistence, local inference engines, and optional connected tools. Dependencies are assembled manually in `GemmaContainer`.
+
+## UI and orchestration
+
+`MainActivity` owns Navigation3 navigation and shares one `ChatViewModel` across chat, voice, workspace, session, and settings screens. ViewModel operations are grouped by responsibility:
+
+| File | Responsibility |
+| --- | --- |
+| `ChatViewModel.kt` | Shared state, configuration, model lifecycle, diagnostics |
+| `InferenceOperations.kt` | Prompt preparation, chat inference, web tool handling |
+| `MessageOperations.kt` | Message operations and memory consolidation |
+| `SessionOperations.kt` | Session lifecycle, persona, and memory edits |
+| `MediaOperations.kt` | Recording and pending attachments |
+| `VoiceCallOperations.kt` | Voice turns, streaming speech, interruption |
+| `WorkspaceOperations.kt` | Project selection, file operations, agent staging |
+
+Database messages and the active streaming response have separate flows. This keeps token updates independent from database-backed message collection updates.
+
+Message rendering is divided into focused components under `ui/chat/components/`: `MessageBubble` provides the message shell and actions; `RichMessageContent` coordinates the content; separate files parse Markdown and render prose, code, tables, and audio.
+
+## Inference and memory
+
+`GemmaInference` owns LiteRT model/conversation resources and routes GGUF models to `GgufInference` through the common `LlmInferenceEngine` interface. Native GGUF compilation uses a local `.local/llama.cpp` checkout; if absent from the workspace, CMake builds a stub JNI bridge and GGUF inference is unavailable. The app targets `arm64-v8a`. User inference and background memory work use separate executor dispatchers. Lock acquisition follows `loadMutex` then `engineMutex`.
+
+`PromptArchitect` preserves static system instructions across warm conversation turns. Dynamic facts, episodic recall, workspace snippets, and web observations are inserted into the active user turn. Context construction must respect the configured mobile token limits.
+
+`LtmConsolidator` extracts tagged atomic facts, deduplicates or supersedes related facts, and constructs episodic exchanges. `EmbeddingInference` combines verified MediaPipe embeddings with lexical retrieval and diversity selection. The tokenizer fallback explicitly reports itself as unverified (`isSemanticVerified = false`), and dense retrieval is gated on verified embeddings, falling back to enhanced lexical matching when unverified.
+
+## Voice and media
+
+`VoiceSttEngine` combines microphone capture, Silero voice activity detection, Android speech recognition, and raw-audio fallback. It prefers on-device recognition, but the standard Android recognizer may use a network service.
+
+`TtsManager` coordinates speech output and streaming clauses. The `ai/tts/` package handles downloadable neural voices, tokenization, pronunciation, and ONNX synthesis. Android system TTS is another available path. Speech interruption must stop generation and flush queued playback promptly.
+
+`MediaPersistenceManager` copies attachments into internal storage. Session and message deletion must account for those separate files as well as database records.
+
+## Workspace and web tools
+
+The workspace is an app-contained project editor backed by JSON metadata and Room retrieval indexes. `AgentLoopOrchestrator` runs a bounded ReAct loop; `WorkspaceToolExecutor` reads/searches project files and proposes mutations. All agent mutations (edits, creations, and deletions) are staged for review before persistence. Project switching cancels pending loads and guards against stale results via generational tracking.
+
+`WorkspaceStorageManager` writes workspace JSON atomically via temporary files and fsync replacement, surfacing errors, while load failures safely return an empty list.
+
+`WorkspaceRagPipeline` combines available SQLite full-text search, lexical and dense retrieval, rank fusion, diversity selection, and expanded parent context. FTS5 is detected at runtime; fallback paths remain necessary.
+
+Web browsing is optional. `WebBrowsingManager` accepts arbitrary HTTP/HTTPS URLs, follows redirects, and reads the full response body. `HtmlToMarkdownConverter` extracts budgeted text, and `MiniBrowserSheet` displays pages and can send page context to chat. Download and web features are connected paths even when model inference runs locally.
+
+## Persistence and compatibility
+
+- Room schema version 9 stores sessions, messages, workspace retrieval chunks, and discrete LTM facts. Explicit migrations cover versions 1 through 9; migration 8→9 backfills legacy session-memory text into fact rows. Stored chat data in Room SQLite is not encrypted.
+- DataStore stores settings, including salted PBKDF2 app-lock credentials. The app lock does not encrypt stored conversation data.
+- `WorkspaceStorageManager` stores project/file JSON with a mutex, temporary files, replacement writes, and error reporting.
+- Android backup is disabled and the backup/extraction rules exclude internal data.
+- The current build targets Android 15+ and `arm64-v8a`; inspect `app/build.gradle.kts` for authoritative configuration.

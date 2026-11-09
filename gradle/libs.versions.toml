@@ -34,12 +34,16 @@ accompanistPermissions = "0.37.3"
 datastorePreferences = "1.2.1"
 material = "1.4.0"
 material3 = "1.5.0-alpha19"
-mediapipeTasksText = "0.10.14"
-litertlm = "0.13.1"
+mediapipeTasksText = "1.1.0"
+litertlm = "0.18.0"
 litert = "1.4.2"
 tensorflowLite = "2.17.0"
+jsoup = "1.18.3"
+onnxruntimeAndroid = "1.31.0"
 
 [libraries]
+onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntimeAndroid" }
+jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }

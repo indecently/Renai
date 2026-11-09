@@ -1,0 +1,194 @@
+package com.birkneo.Renai.ui.chat
+
+import androidx.lifecycle.viewModelScope
+import com.birkneo.Renai.ai.ModelPersistenceService
+import com.birkneo.Renai.ai.ModelStatus
+import com.birkneo.Renai.data.ChatMessage
+import com.birkneo.Renai.data.MessageRole
+import com.birkneo.Renai.util.MediaPersistenceManager
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
+
+fun ChatViewModel.sendMessage(text: String) {
+    val sessionId = currentSessionId ?: return
+    if (text.isBlank() && pendingImageUri.value == null && pendingAudioUri.value == null) return
+    if (isGenerating.value) return
+
+    val imageUri = pendingImageUri.value
+    val audioUri = pendingAudioUri.value
+    
+    _pendingImageUri.value = null
+    _pendingAudioUri.value = null
+
+    viewModelScope.launch {
+        val session = repository.getSessionById(sessionId)
+        val msgId = UUID.randomUUID().toString()
+        
+        // PERSIST MEDIA: Move files from temp cache/content URIs to permanent internal storage
+        val persistedImage = MediaPersistenceManager.persistMedia(getApplication(), imageUri)
+        val persistedAudio = MediaPersistenceManager.persistMedia(getApplication(), audioUri)
+
+        repository.insertMessage(sessionId, ChatMessage(
+            id = msgId,
+            role = MessageRole.USER,
+            text = text,
+            imageUri = persistedImage,
+            audioUri = persistedAudio
+        ))
+        
+        if (session?.title == "New Chat") {
+            val newTitle = if (text.length > 20) text.take(17) + "..." else if (text.isBlank()) "Media Message" else text
+            repository.updateSessionTitle(sessionId, newTitle)
+        }
+        
+        // Use the persisted URIs for inference as well for consistency
+        retriggerInference(text, persistedImage, persistedAudio, msgId)
+    }
+}
+
+fun ChatViewModel.deleteMessageById(messageId: String) {
+    val sessionId = currentSessionId ?: return
+    viewModelScope.launch {
+        // Optional: Cleanup disk space on message deletion
+        val recent = repository.getRecentMessages(sessionId, 1000)
+        val target = recent.find { it.id == messageId }
+        MediaPersistenceManager.deleteMedia(target?.imageUri)
+        MediaPersistenceManager.deleteMedia(target?.audioUri)
+        
+        repository.deleteMessageById(sessionId, messageId)
+        inferenceSessionId = null
+    }
+}
+
+fun ChatViewModel.editMessage(messageId: String, newText: String) {
+    if (isGenerating.value) return
+    viewModelScope.launch {
+        try {
+            repository.updateMessageText(messageId, newText)
+            inferenceSessionId = null
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+}
+
+fun ChatViewModel.undoLastExchange() {
+    val sessionId = currentSessionId ?: return
+    if (isGenerating.value) return
+    
+    viewModelScope.launch {
+        stopGeneration()
+        val lastMsg = repository.getLastMessage(sessionId)
+        if (lastMsg != null) {
+            repository.deleteMessageById(sessionId, lastMsg.id)
+            val precedingMsg = repository.getLastMessage(sessionId)
+            if (precedingMsg?.role == MessageRole.USER) {
+                repository.deleteMessageById(sessionId, precedingMsg.id)
+            }
+        }
+        inferenceSessionId = null
+    }
+}
+
+fun ChatViewModel.regenerateResponse() {
+    val sessionId = currentSessionId ?: return
+    stopGeneration()
+    
+    viewModelScope.launch {
+        try {
+            val lastMsg = repository.getLastMessage(sessionId)
+            if (lastMsg?.role == MessageRole.ASSISTANT) {
+                repository.deleteMessageById(sessionId, lastMsg.id)
+                inferenceSessionId = null
+                val userMsg = repository.getLastMessage(sessionId)
+                if (userMsg?.role == MessageRole.USER) {
+                    retriggerInference(userMsg.text, userMsg.imageUri, userMsg.audioUri, userMsg.id)
+                }
+            }
+        } catch (e: Exception) {
+            _isGenerating.value = false
+            ModelPersistenceService.updateStatus(getApplication(), false)
+        }
+    }
+}
+
+fun ChatViewModel.clearChat() {
+    val sessionId = currentSessionId ?: return
+    viewModelScope.launch {
+        stopGeneration()
+        repository.clearMessagesForSession(sessionId)
+        repository.updateSessionMemory(sessionId, null)
+        inferenceSessionId = null
+    }
+}
+
+fun ChatViewModel.clearChatMemory(sessionId: String) {
+    viewModelScope.launch {
+        repository.updateSessionMemory(sessionId, null)
+    }
+}
+
+fun ChatViewModel.generateLongTermMemory(sessionId: String, allowAfterTurn: Boolean = false) {
+    // PROACTIVE: Avoid starting summarization if the user is actively recording or already compressing
+    if (isRecording.value || isCompressingContext.value || (!allowAfterTurn && isGenerating.value)) {
+        android.util.Log.d("ChatViewModel", "Deferring LTM generation: User is active.")
+        return
+    }
+
+    viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+        // Wait briefly if called right at the end of a turn so _isGenerating settles to false
+        if (allowAfterTurn && isGenerating.value) {
+            kotlinx.coroutines.delay(120)
+        }
+        if (isGenerating.value || isRecording.value || isCompressingContext.value) return@launch
+
+        // CRITICAL: Strict mutex ordering (loadMutex -> engineMutex) to match retriggerInference
+        gemmaInference.loadMutex.withLock {
+            engineMutex.withLock {
+                if (isGenerating.value || isRecording.value) return@withLock
+                val session = repository.getSessionById(sessionId)
+                val msgList = repository.getRecentMessages(sessionId, 12)
+                
+                if (msgList.size < 2) return@withLock 
+                
+                _isCompressingContext.value = true
+                try {
+                    val textToSummarize = msgList.filter { it.text.isNotBlank() }
+                        .joinToString("\n") { "${it.role}: ${it.text.take(400)}" }
+
+                    if (textToSummarize.isBlank()) return@withLock
+
+                    val existingFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
+                    val currentMemory = if (existingFacts.isNotEmpty()) {
+                        existingFacts.joinToString("\n") { it.toTaggedLine() }
+                    } else {
+                        session?.longTermMemory ?: ""
+                    }
+                    
+                    android.util.Log.d("ChatViewModel", "Starting structured LTM reconciliation (ADD/UPDATE/DELETE)...")
+                    val rawModelOps = kotlinx.coroutines.withContext(gemmaInference.backgroundTaskDispatcher) {
+                        gemmaInference.generateRawLtmOperationsInternal(currentMemory, textToSummarize)
+                    }
+                    
+                    if (!rawModelOps.isNullOrBlank()) {
+                        embeddingInference.ensureLoaded()
+                        val reconciled = repository.reconcileAndSaveSessionLtm(
+                            sessionId = sessionId,
+                            rawModelOutput = rawModelOps,
+                            embedder = embeddingInference::embedDocumentForLtm
+                        )
+                        android.util.Log.d(
+                            "ChatViewModel",
+                            "LTM reconciled: ${reconciled.activeFacts.size} active, ${reconciled.invalidatedFacts.size} invalidated (KV cache preserved)."
+                        )
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("ChatViewModel", "LTM generation failed", e)
+                } finally {
+                    _isCompressingContext.value = false
+                }
+            }
+        }
+    }
+}

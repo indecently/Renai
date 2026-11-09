@@ -1,0 +1,49 @@
+# Repository layout
+
+## Root files
+
+Keep the root focused on app entry documentation, licensing, and Android build configuration.
+
+| Path | Purpose |
+| --- | --- |
+| `README.md` | Product overview, requirements, and quick start |
+| `DEVELOPERS.md` | Development workflow and engineering conventions |
+| `CHANGELOG.md` | Release and development history |
+| `docs/` | Architecture and repository documentation |
+| `app/` | Android source, resources, assets, and tests |
+| `gradle/`, `gradlew`, `gradlew.bat` | Gradle wrapper and dependency catalog |
+| `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties` | Shared build configuration |
+| `LICENSE`, `THIRD_PARTY_NOTICES` | License and attribution |
+
+## Application code
+
+All Kotlin packages are rooted at `app/src/main/java/com/birkneo/Renai/`.
+
+| Package | Contents |
+| --- | --- |
+| `ai/` | LiteRT/GGUF inference, engine routing, prompts, memory, embeddings, persistence service |
+| `ai/agent/` | Agent actions, parsing, execution loop, and tools |
+| `ai/engine/` | Shared inference interface, LiteRT adapter, GGUF engine, and JNI bridge |
+| `ai/tts/`, `ai/voice/`, `ai/assistant/` | Neural synthesis, speech/VAD, and digital-assistant inference/overlay state |
+| `data/` | Room entities/DAOs, repositories, workspace storage, web access |
+| `ui/chat/` | Chat screen, shared ViewModel, operation files |
+| `ui/chat/components/` | Message shell, Markdown parser/renderers, input, mini-browser |
+| `ui/workspace/`, `ui/voice/`, `ui/assistant/` | Workspace, voice-call, and assistant overlay screens |
+| `ui/isolates/`, `ui/settings/`, `ui/onboarding/` | Session list, settings, onboarding |
+| `ui/mascot/`, `ui/personalization/`, `ui/theme/` | Mascot rendering, backgrounds, visual theme |
+| `settings/`, `service/`, `di/`, `util/` | Preferences, Android services, dependency assembly, media helpers |
+
+JVM tests live under `app/src/test/`; Android device tests live under `app/src/androidTest/`. Runtime resources and shipped model/mascot assets belong under `app/src/main/res/` and `app/src/main/assets/`.
+
+## Generated and local files
+
+These paths are ignored and should not be committed:
+
+- Any `build/` directory: APKs, generated sources, and reports.
+- `.gradle/`, `.kotlin/`, `.idea/`: tool caches and local IDE state.
+- `local.properties`: the developer's Android SDK path.
+- `.artifacts/`, `.agent/`: local agent plans and investigation history; an existing tracked `.agent/.aiexclude` remains part of repository configuration.
+- `.local/`: local scratch files, recoverable cleanup archives, and the optional local `.local/llama.cpp` checkout used for native GGUF engine builds (CMake falls back to a stub bridge if absent).
+- `input_images/`: local reference input, separate from shipped application assets.
+
+The cleanup archive under `.local/cleanup-archive/` contains the former root `temp.txt` source snapshot and pre-cleanup copies of edited files. Keep new scratch output in `.local/` instead of adding loose files to the root.

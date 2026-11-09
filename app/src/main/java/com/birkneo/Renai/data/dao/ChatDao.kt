@@ -1,0 +1,114 @@
+package com.birkneo.Renai.data.dao
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.birkneo.Renai.data.entity.ChatMessageEntity
+import com.birkneo.Renai.data.entity.ChatSession
+import com.birkneo.Renai.data.entity.LtmFactEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ChatDao {
+    @Query("SELECT * FROM chat_sessions ORDER BY timestamp DESC")
+    fun getAllSessions(): Flow<List<ChatSession>>
+
+    @Query("SELECT * FROM chat_sessions WHERE id = :sessionId")
+    fun getSessionFlowById(sessionId: String): Flow<ChatSession?>
+
+    @Query("SELECT * FROM chat_sessions WHERE id = :sessionId")
+    suspend fun getSessionById(sessionId: String): ChatSession?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSession(session: ChatSession)
+
+    @Delete
+    suspend fun deleteSession(session: ChatSession)
+
+    @Query("DELETE FROM chat_messages WHERE sessionId = :sessionId")
+    suspend fun deleteMessagesForSession(sessionId: String)
+
+    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestamp ASC")
+    fun getMessagesForSession(sessionId: String): Flow<List<ChatMessageEntity>>
+
+    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestamp DESC LIMIT :limit")
+    suspend fun getRecentMessagesForSession(sessionId: String, limit: Int): List<ChatMessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessage(message: ChatMessageEntity)
+
+    @Query("UPDATE chat_sessions SET title = :newTitle WHERE id = :sessionId")
+    suspend fun updateSessionTitle(sessionId: String, newTitle: String)
+
+    @Query("UPDATE chat_sessions SET longTermMemory = :memory WHERE id = :sessionId")
+    suspend fun updateSessionMemory(sessionId: String, memory: String?)
+
+    @Query("UPDATE chat_sessions SET persona = :persona WHERE id = :sessionId")
+    suspend fun updateSessionPersona(sessionId: String, persona: String?)
+
+    @Query("UPDATE chat_sessions SET imageUri = :imageUri WHERE id = :sessionId")
+    suspend fun updateSessionImage(sessionId: String, imageUri: String?)
+
+    @Query("UPDATE chat_sessions SET backgroundUri = :backgroundUri WHERE id = :sessionId")
+    suspend fun updateSessionBackground(sessionId: String, backgroundUri: String?)
+
+    @Query("UPDATE chat_sessions SET isFavorite = :isFavorite WHERE id = :sessionId")
+    suspend fun updateSessionFavorite(sessionId: String, isFavorite: Boolean)
+
+    @Query("UPDATE chat_sessions SET isIncognito = :isIncognito WHERE id = :sessionId")
+    suspend fun updateSessionIncognito(sessionId: String, isIncognito: Boolean)
+
+    @Query("UPDATE chat_sessions SET isReasoningMode = :enabled WHERE id = :sessionId")
+    suspend fun updateSessionReasoning(sessionId: String, enabled: Boolean)
+
+    @Query("DELETE FROM chat_messages WHERE id = :messageId")
+    suspend fun deleteMessageById(messageId: String)
+
+    @Query("UPDATE chat_messages SET text = :text WHERE id = :messageId")
+    suspend fun updateMessageText(messageId: String, text: String)
+
+    @Query("DELETE FROM chat_messages WHERE sessionId = :sessionId AND timestamp > :timestamp")
+    suspend fun deleteMessagesAfter(sessionId: String, timestamp: Long)
+
+    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestamp DESC LIMIT 1")
+    suspend fun getLastMessageForSession(sessionId: String): ChatMessageEntity?
+
+    @Query("DELETE FROM chat_sessions WHERE isIncognito = 1")
+    suspend fun deleteIncognitoSessions()
+
+    // =========================================================================
+    // Discrete Relational LTM Fact Operations (`session_ltm_facts`)
+    // =========================================================================
+
+    @Query("SELECT * FROM session_ltm_facts WHERE sessionId = :sessionId AND invalidAt IS NULL ORDER BY validAt ASC, createdAt ASC")
+    fun getActiveLtmFactsFlow(sessionId: String): Flow<List<LtmFactEntity>>
+
+    @Query("SELECT * FROM session_ltm_facts WHERE sessionId = :sessionId AND invalidAt IS NULL ORDER BY validAt ASC, createdAt ASC")
+    suspend fun getActiveLtmFacts(sessionId: String): List<LtmFactEntity>
+
+    @Query("SELECT * FROM session_ltm_facts WHERE sessionId = :sessionId ORDER BY createdAt ASC")
+    suspend fun getAllLtmFactsForSession(sessionId: String): List<LtmFactEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertLtmFact(fact: LtmFactEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertLtmFacts(facts: List<LtmFactEntity>)
+
+    @Query("UPDATE session_ltm_facts SET invalidAt = :invalidAt, supersededById = :supersededById WHERE id = :factId")
+    suspend fun invalidateLtmFact(factId: String, invalidAt: Long, supersededById: String? = null)
+
+    @Query("UPDATE session_ltm_facts SET accessCount = accessCount + 1, lastAccessedAt = :accessedAt WHERE id IN (:factIds)")
+    suspend fun recordLtmFactAccess(factIds: List<String>, accessedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM session_ltm_facts WHERE id = :factId")
+    suspend fun deleteLtmFactById(factId: String)
+
+    @Query("DELETE FROM session_ltm_facts WHERE sessionId = :sessionId")
+    suspend fun deleteLtmFactsForSession(sessionId: String)
+
+    @Query("DELETE FROM session_ltm_facts WHERE sessionId IN (SELECT id FROM chat_sessions WHERE isIncognito = 1)")
+    suspend fun deleteIncognitoLtmFacts()
+}

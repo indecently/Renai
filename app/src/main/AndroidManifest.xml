@@ -8,11 +8,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -25,10 +26,10 @@
         <uses-native-library android:name="libOpenCL-pixel.so" android:required="false" />
         <uses-native-library android:name="libOpenCL-car.so" android:required="false" />
 
-        <!-- Digital Assistant Support -->
+        <!-- Digital Assistant Overlay Support -->
         <service
             android:name=".service.GemmaAssistantService"
-            android:label="Aiworks"
+            android:label="Renai"
             android:permission="android.permission.BIND_VOICE_INTERACTION"
             android:exported="true">
             <meta-data
@@ -44,6 +45,28 @@
             android:permission="android.permission.BIND_VOICE_INTERACTION"
             android:exported="true" />
 
+        <!-- Quick Settings Tile for 1-Tap Assistant Overlay Invocation -->
+        <service
+            android:name=".service.RenaiAssistantTileService"
+            android:icon="@android:drawable/ic_btn_speak_now"
+            android:label="Renai Assistant"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Debug / External Assistant Trigger Receiver -->
+        <receiver
+            android:name=".service.AssistantTriggerReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.birkneo.Renai.TRIGGER_ASSISTANT_OVERLAY" />
+                <action android:name="com.birkneo.Renai.SUBMIT_TEST_PROMPT" />
+            </intent-filter>
+        </receiver>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -55,9 +78,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Also keep the simple Assistant action for direct intent triggers -->
+            <!-- Direct Assistant / Voice Command intent triggers -->
             <intent-filter>
-                <action android:name="android.intent.action.ASSISTANT" />
+                <action android:name="android.intent.action.ASSIST" />
+                <action android:name="android.intent.action.VOICE_COMMAND" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

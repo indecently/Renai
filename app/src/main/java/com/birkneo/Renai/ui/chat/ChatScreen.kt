@@ -1,0 +1,1019 @@
+package com.birkneo.Renai.ui.chat
+
+import android.Manifest
+import android.content.Context
+import android.net.Uri
+import android.view.HapticFeedbackConstants
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.birkneo.Renai.ai.ModelStatus
+import com.birkneo.Renai.data.ChatMessage
+import com.birkneo.Renai.data.MessageRole
+import com.birkneo.Renai.di.GemmaContainer
+import com.birkneo.Renai.ui.chat.components.*
+import com.birkneo.Renai.ui.mascot.DreadmireAnimationState
+import com.birkneo.Renai.ui.mascot.DreadmireSprite
+import com.birkneo.Renai.ui.personalization.components.PersonalizationBackground
+import com.birkneo.Renai.ui.personalization.model.PersonalizationConfig
+import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.ui.theme.RenaiMotion
+import com.birkneo.Renai.ui.theme.RenaiSharedKeys
+import com.birkneo.Renai.ui.theme.renaiElasticPress
+import com.birkneo.Renai.ui.theme.renaiSharedCapsuleBounds
+import com.birkneo.Renai.ui.theme.renaiSharedElement
+import com.birkneo.Renai.ui.theme.renaiSkipToLookaheadSize
+import com.birkneo.Renai.ui.theme.renaiStaggeredCapsuleEntrance
+import com.google.accompanist.permissions.ExperimentalPermissionsApi
+import com.google.accompanist.permissions.isGranted
+import com.google.accompanist.permissions.rememberPermissionState
+import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
+@Composable
+fun ChatScreen(
+    sessionId: String,
+    viewModel: ChatViewModel,
+    onNavigateToSettings: () -> Unit,
+    onNavigateToVoiceCall: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val settingsManager = remember { GemmaContainer.getSettingsManager(context) }
+    val personalizationConfig by settingsManager.personalizationConfig.collectAsStateWithLifecycle(initialValue = PersonalizationConfig())
+    val dbMessages by viewModel.dbMessages.collectAsStateWithLifecycle()
+    val streamingMessage by viewModel.streamingMessage.collectAsStateWithLifecycle()
+    val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
+    val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
+    val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
+    val recordingAmplitude by viewModel.recordingAmplitude.collectAsStateWithLifecycle()
+    val isCompressing by viewModel.isCompressingContext.collectAsStateWithLifecycle()
+    val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
+    val speakingMessageId by viewModel.speakingMessageId.collectAsStateWithLifecycle()
+    val pendingImage by viewModel.pendingImageUri.collectAsStateWithLifecycle()
+    val pendingAudio by viewModel.pendingAudioUri.collectAsStateWithLifecycle()
+    val webBrowsingEnabled by viewModel.webBrowsingEnabled.collectAsStateWithLifecycle()
+    val isMiniBrowserOpen by viewModel.isMiniBrowserOpen.collectAsStateWithLifecycle()
+    val miniBrowserUrl by viewModel.miniBrowserUrl.collectAsStateWithLifecycle()
+
+    val view = LocalView.current
+    val clipboardManager = LocalClipboardManager.current
+
+    var backgroundUri by remember { mutableStateOf<String?>(null) }
+    val chatDao = remember { com.birkneo.Renai.data.database.ChatDatabase.getDatabase(context).chatDao() }
+
+    LaunchedEffect(sessionId) {
+        viewModel.selectSession(sessionId)
+        val session = chatDao.getSessionById(sessionId)
+        backgroundUri = session?.backgroundUri
+    }
+
+    DisposableEffect(sessionId) {
+        onDispose {
+            viewModel.stopSpeaking()
+        }
+    }
+
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val isScrolledUp by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120
+        }
+    }
+
+    // Inertial Floating Header Bobbing Physics
+    var rawScrollImpulse by remember { mutableFloatStateOf(0f) }
+    val headerBobOffsetPx by animateFloatAsState(
+        targetValue = rawScrollImpulse,
+        animationSpec = spring(dampingRatio = 0.54f, stiffness = 280f),
+        label = "HeaderBobOffset"
+    )
+    val headerNestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (consumed.y != 0f) {
+                    rawScrollImpulse = (rawScrollImpulse + consumed.y * 0.14f).coerceIn(-18f, 18f)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                rawScrollImpulse = 0f
+                return Velocity.Zero
+            }
+        }
+    }
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (!listState.isScrollInProgress) {
+            rawScrollImpulse = 0f
+        }
+    }
+
+    var inputText by remember { mutableStateOf("") }
+    var awaitingSproutForNextUserMessage by remember { mutableStateOf(false) }
+    var sproutedUserMessageId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(dbMessages.firstOrNull()?.id) {
+        val newest = dbMessages.firstOrNull()
+        if (awaitingSproutForNextUserMessage && newest?.role == MessageRole.USER) {
+            sproutedUserMessageId = newest.id
+            awaitingSproutForNextUserMessage = false
+        }
+    }
+    var showClearConfirmation by remember { mutableStateOf(false) }
+    var showUndoConfirmation by remember { mutableStateOf(false) }
+    var messageToDelete by remember { mutableStateOf<ChatMessage?>(null) }
+
+    var showReasoningToast by remember { mutableStateOf(false) }
+    val session by viewModel.getSessionFlow(sessionId).collectAsStateWithLifecycle(initialValue = null)
+    val isReasoningMode = session?.isReasoningMode == true
+    val isIncognitoSession = session?.isIncognito == true
+
+    // Detect active Web Tool states from the streaming message
+    val isSearchingWeb = streamingMessage?.isThinking == true &&
+        streamingMessage?.text?.startsWith("Searching web", ignoreCase = true) == true
+    val isReadingWebPage = streamingMessage?.isThinking == true &&
+        streamingMessage?.text?.startsWith("Reading web page", ignoreCase = true) == true
+
+    // Inertia Settings Spin State (spins while morphing without blocking navigation!)
+    var settingsSpinCount by remember { mutableIntStateOf(0) }
+    val settingsRotation by animateFloatAsState(
+        targetValue = settingsSpinCount * 180f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 300f),
+        label = "SettingsSpin"
+    )
+
+    // Breathing Scrim Alpha during generation / activity
+    val customScrimAlpha by animateFloatAsState(
+        targetValue = if (isGenerating || isRecording) 0.48f else 0.40f,
+        animationSpec = tween(420),
+        label = "BreathingScrimAlpha"
+    )
+
+    val cameraPermission = rememberPermissionState(Manifest.permission.CAMERA)
+    val micPermission = rememberPermissionState(Manifest.permission.RECORD_AUDIO)
+
+    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let { viewModel.setPendingImage(it.toString()) }
+    }
+
+    var cameraImageUri by remember { mutableStateOf<Uri?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success) {
+            cameraImageUri?.let { viewModel.setPendingImage(it.toString()) }
+        }
+    }
+
+    // Reverse Layout Optimization: Scroll to bottom (index 0) on new messages unless user scrolled up
+    LaunchedEffect(dbMessages.size) {
+        if (dbMessages.isNotEmpty() && !isScrolledUp) {
+            listState.animateScrollToItem(0)
+        }
+    }
+
+    val isKeyboardVisible = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
+    LaunchedEffect(isKeyboardVisible) {
+        if (isKeyboardVisible && dbMessages.isNotEmpty()) {
+            listState.animateScrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(isGenerating) {
+        if (isGenerating) {
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+    }
+
+    PersonalizationBackground(
+        config = personalizationConfig,
+        modifier = Modifier
+            .fillMaxSize()
+            .renaiSharedCapsuleBounds(
+                key = RenaiSharedKeys.sessionContainer(sessionId),
+                clipCornerRadius = 32.dp,
+                zIndexInOverlay = 1f
+            ),
+        legibilityShield = true
+    ) {
+        if (backgroundUri != null) {
+            AsyncImage(
+                model = backgroundUri,
+                contentDescription = null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(radius = 16.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
+                contentScale = ContentScale.Crop
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = customScrimAlpha))
+            )
+        }
+
+        Scaffold(
+            bottomBar = {
+                Column(
+                    modifier = Modifier
+                        .background(Color.Transparent)
+                        .navigationBarsPadding()
+                        .imePadding()
+                ) {
+                    AnimatedVisibility(
+                        visible = pendingImage != null || pendingAudio != null,
+                        enter = fadeIn(tween(200)) + expandVertically(spring(dampingRatio = 0.72f, stiffness = 380f)) +
+                            scaleIn(initialScale = 0.88f, animationSpec = spring(dampingRatio = 0.70f, stiffness = 400f)),
+                        exit = fadeOut(tween(150)) + shrinkVertically() + scaleOut(targetScale = 0.88f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            pendingImage?.let { uri ->
+                                MediaPreviewItem(
+                                    uri = uri,
+                                    type = "image",
+                                    onRemove = { viewModel.setPendingImage(null) }
+                                )
+                            }
+                            pendingAudio?.let { uri ->
+                                MediaPreviewItem(
+                                    uri = uri,
+                                    type = "audio",
+                                    onRemove = { viewModel.setPendingAudio(null) }
+                                )
+                            }
+                        }
+                    }
+
+                    ChatInput(
+                        text = inputText,
+                        onTextChange = { inputText = it },
+                        onSend = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            awaitingSproutForNextUserMessage = true
+                            viewModel.sendMessage(inputText)
+                            inputText = ""
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(0)
+                            }
+                        },
+                        onStop = { viewModel.stopGeneration() },
+                        onCameraClick = {
+                            if (cameraPermission.status.isGranted) {
+                                val uri = createTempImageUri(context)
+                                cameraImageUri = uri
+                                cameraLauncher.launch(uri)
+                            } else {
+                                cameraPermission.launchPermissionRequest()
+                            }
+                        },
+                        onGalleryClick = { galleryLauncher.launch("image/*") },
+                        onRecordToggle = { recording ->
+                            if (micPermission.status.isGranted) {
+                                if (recording) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                    viewModel.startRecording()
+                                } else {
+                                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                    viewModel.stopRecording()
+                                }
+                            } else {
+                                micPermission.launchPermissionRequest()
+                            }
+                        },
+                        isReasoningMode = isReasoningMode,
+                        onReasoningToggle = { enabled ->
+                            viewModel.updateSessionReasoning(sessionId, enabled)
+                            if (enabled) {
+                                showReasoningToast = true
+                            }
+                        },
+                        isGenerating = isGenerating,
+                        isRecording = isRecording,
+                        amplitude = recordingAmplitude,
+                        enabled = modelStatus is ModelStatus.Ready,
+                        onVoiceCallClick = onNavigateToVoiceCall,
+                        sessionId = sessionId
+                    )
+                }
+            },
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = padding.calculateBottomPadding())
+                    .nestedScroll(headerNestedScrollConnection)
+            ) {
+                if (dbMessages.isEmpty() && streamingMessage == null && !isGenerating) {
+                    EmptyChatWelcomeIsland(
+                        webBrowsingEnabled = webBrowsingEnabled,
+                        isIncognito = isIncognitoSession,
+                        modelStatus = modelStatus,
+                        isRecording = isRecording,
+                        inputText = inputText,
+                        hasAttachment = pendingImage != null || pendingAudio != null,
+                        onSuggestionClick = { prompt ->
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            if (modelStatus is ModelStatus.Ready) {
+                                viewModel.sendMessage(prompt)
+                                coroutineScope.launch {
+                                    listState.animateScrollToItem(0)
+                                }
+                            } else {
+                                inputText = prompt
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                } else {
+                    val latestAssistantMessageId = remember(dbMessages) {
+                        dbMessages.firstOrNull { it.role != MessageRole.USER }?.id
+                    }
+                    val activeAssistantGazeAngle = remember(
+                        isGenerating,
+                        isRecording,
+                        isSpeaking,
+                        inputText,
+                        pendingImage,
+                        pendingAudio
+                    ) {
+                        when {
+                            isGenerating || isRecording || isSpeaking -> null
+                            pendingImage != null || pendingAudio != null -> 90f
+                            inputText.isBlank() -> null
+                            inputText.length < 12 -> 112.5f
+                            inputText.length < 28 -> 90f
+                            inputText.length < 52 -> 67.5f
+                            else -> 45f
+                        }
+                    }
+
+                    val topBarsPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        reverseLayout = true,
+                        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Bottom),
+                        contentPadding = PaddingValues(
+                            start = 8.dp,
+                            end = 8.dp,
+                            top = topBarsPadding + 80.dp,
+                            bottom = 12.dp
+                        )
+                    ) {
+                        if (isGenerating && streamingMessage == null) {
+                            item(key = "placeholder") {
+                                Box(
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = RenaiMotion.ItemFadeInSpec,
+                                        placementSpec = RenaiMotion.ItemPlacementSpring,
+                                        fadeOutSpec = RenaiMotion.ItemFadeOutSpec
+                                    )
+                                ) {
+                                    StreamingPlaceholder()
+                                }
+                            }
+                        }
+
+                        streamingMessage?.let { msg ->
+                            item(key = "streaming_active") {
+                                MessageBubble(
+                                    message = msg,
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = RenaiMotion.ItemFadeInSpec,
+                                        placementSpec = RenaiMotion.ItemPlacementSpring,
+                                        fadeOutSpec = RenaiMotion.ItemFadeOutSpec
+                                    ),
+                                    onLongClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                        clipboardManager.setText(AnnotatedString(msg.text))
+                                    },
+                                    onSpeak = { viewModel.speak(it, msg.id) },
+                                    isSpeakingThisMessage = isSpeaking && speakingMessageId == msg.id,
+                                    showAnimatedMascot = true,
+                                    lookAngleDegrees = activeAssistantGazeAngle,
+                                    canRegenerate = false,
+                                    onCopy = { clipboardManager.setText(AnnotatedString(msg.text)) },
+                                    onUrlClick = if (webBrowsingEnabled) { { url -> viewModel.openMiniBrowser(url) } } else null
+                                )
+                            }
+                        }
+
+                        items(
+                            items = dbMessages,
+                            key = { it.id }
+                        ) { message ->
+                            val isSpeakingThis = isSpeaking && speakingMessageId == message.id
+                            val canRegenerateThis = !isGenerating &&
+                                message.role != MessageRole.USER &&
+                                message.id == latestAssistantMessageId
+                            val shouldShowMascot = message.role != MessageRole.USER &&
+                                ((streamingMessage == null && !isGenerating && message.id == latestAssistantMessageId) || isSpeakingThis)
+
+                            MessageBubble(
+                                message = message,
+                                isFreshUserPrompt = message.id == sproutedUserMessageId,
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = RenaiMotion.ItemFadeInSpec,
+                                    placementSpec = RenaiMotion.ItemPlacementSpring,
+                                    fadeOutSpec = RenaiMotion.ItemFadeOutSpec
+                                ),
+                                onLongClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                    clipboardManager.setText(AnnotatedString(message.text))
+                                },
+                                onSpeak = { viewModel.speak(it, message.id) },
+                                isSpeakingThisMessage = isSpeakingThis,
+                                showAnimatedMascot = shouldShowMascot,
+                                lookAngleDegrees = if (shouldShowMascot) activeAssistantGazeAngle else null,
+                                canRegenerate = canRegenerateThis,
+                                onEdit = { viewModel.editMessage(message.id, it) },
+                                onCopy = { clipboardManager.setText(AnnotatedString(message.text)) },
+                                onDelete = { messageToDelete = message },
+                                onRegenerate = { viewModel.regenerateResponse() },
+                                onUrlClick = if (webBrowsingEnabled) { { url -> viewModel.openMiniBrowser(url) } } else null
+                            )
+                        }
+                    }
+                }
+
+                // Floating Header Overlay (Translucent see-through pills with scroll inertia bobbing)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .graphicsLayer {
+                            translationY = headerBobOffsetPx
+                        }
+                ) {
+                    AnimatedVisibility(visible = isCompressing) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .padding(horizontal = 32.dp),
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        // 1. Left Bubble (Status Island - 56.dp height matching Right Bubble)
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            shadowElevation = 4.dp,
+                            tonalElevation = 2.dp,
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f)
+                            ),
+                            modifier = Modifier
+                                .height(56.dp)
+                                .weight(1f, fill = false)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = session?.title?.takeIf { it.isNotBlank() } ?: "Chat",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f, fill = false)
+                                                .renaiSharedElement(
+                                                    key = RenaiSharedKeys.sessionTitle(sessionId),
+                                                    zIndexInOverlay = 2f
+                                                )
+                                        )
+                                        if (isIncognitoSession) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
+                                                border = androidx.compose.foundation.BorderStroke(
+                                                    width = 0.8.dp,
+                                                    color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+                                                ),
+                                                modifier = Modifier.wrapContentWidth(unbounded = false)
+                                            ) {
+                                                Text(
+                                                    text = "INCOGNITO",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.tertiary,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    ModelStatusIndicator(
+                                        status = modelStatus,
+                                        isGenerating = isGenerating,
+                                        isThinking = streamingMessage?.isThinking == true,
+                                        isRecording = isRecording,
+                                        isCompressing = isCompressing,
+                                        isSpeaking = isSpeaking,
+                                        isSearchingWeb = isSearchingWeb,
+                                        isReadingWebPage = isReadingWebPage
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        // 2. Right Bubble (Control Island - 56.dp height morphing into ChatSettingsScreen)
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            shadowElevation = 4.dp,
+                            tonalElevation = 2.dp,
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f)
+                            ),
+                            modifier = Modifier
+                                .height(56.dp)
+                                .renaiSharedCapsuleBounds(
+                                    key = RenaiSharedKeys.chatSettingsIsland(sessionId),
+                                    clipCornerRadius = 28.dp,
+                                    zIndexInOverlay = 3f
+                                )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .renaiSkipToLookaheadSize()
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        if (!isGenerating) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                            showUndoConfirmation = true
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .renaiElasticPress(0.88f, enabled = !isGenerating)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Reset,
+                                        contentDescription = "Undo Last",
+                                        tint = if (isGenerating) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (!isGenerating) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                            showClearConfirmation = true
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .renaiElasticPress(0.88f, enabled = !isGenerating)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Delete,
+                                        contentDescription = "Clear Chat",
+                                        tint = if (isGenerating) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (!isGenerating) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                            settingsSpinCount++
+                                            onNavigateToSettings()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .renaiElasticPress(0.88f, enabled = !isGenerating)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Settings,
+                                        contentDescription = "Settings",
+                                        tint = if (isGenerating) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .rotate(settingsRotation)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Floating Scroll-to-Bottom Pill Island
+                AnimatedVisibility(
+                    visible = isScrolledUp && dbMessages.isNotEmpty(),
+                    enter = fadeIn(tween(180)) +
+                        scaleIn(initialScale = 0.78f, animationSpec = spring(dampingRatio = 0.60f, stiffness = 420f)) +
+                        expandVertically(spring(dampingRatio = 0.68f, stiffness = 380f)),
+                    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.82f) + shrinkVertically(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp)
+                ) {
+                    Surface(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(0)
+                            }
+                        },
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+                        shadowElevation = 6.dp,
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+                        ),
+                        modifier = Modifier.renaiElasticPress(0.92f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (isGenerating) "↓ Streaming..." else "↓ Latest",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Reasoning Toast
+            Box(modifier = Modifier.fillMaxSize().padding(bottom = 140.dp), contentAlignment = Alignment.BottomCenter) {
+                AnimatedVisibility(
+                    visible = showReasoningToast,
+                    enter = fadeIn(tween(180)) +
+                        scaleIn(initialScale = 0.84f, animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f)) +
+                        expandVertically(),
+                    exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.88f) + shrinkVertically()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        tonalElevation = 6.dp,
+                        shadowElevation = 4.dp,
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Psychology,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                "Deep reasoning enabled",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+
+                    LaunchedEffect(Unit) {
+                        delay(2000)
+                        showReasoningToast = false
+                    }
+                }
+            }
+
+            if (showClearConfirmation) {
+                AlertDialog(
+                    onDismissRequest = { showClearConfirmation = false },
+                    icon = { Icon(AppIcons.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                    title = { Text("Clear Chat History?") },
+                    text = { Text("This will permanently delete all messages in this session. This action cannot be undone.") },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.clearChat()
+                                showClearConfirmation = false
+                            },
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Text("Clear All")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showClearConfirmation = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+
+            if (showUndoConfirmation) {
+                AlertDialog(
+                    onDismissRequest = { showUndoConfirmation = false },
+                    icon = { Icon(AppIcons.Reset, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    title = { Text("Undo Last Exchange?") },
+                    text = { Text("This will remove the last AI response and your last prompt. This action cannot be undone.") },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.undoLastExchange()
+                                showUndoConfirmation = false
+                            }
+                        ) {
+                            Text("Undo")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showUndoConfirmation = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+
+            messageToDelete?.let { message ->
+                AlertDialog(
+                    onDismissRequest = { messageToDelete = null },
+                    icon = { Icon(AppIcons.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                    title = { Text("Delete Message?") },
+                    text = { Text("This will permanently remove this message from your history.") },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.deleteMessageById(message.id)
+                                messageToDelete = null
+                            },
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Text("Delete")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { messageToDelete = null }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+
+            if (isMiniBrowserOpen && miniBrowserUrl != null) {
+                MiniBrowserSheet(
+                    initialUrl = miniBrowserUrl!!,
+                    onDismiss = { viewModel.closeMiniBrowser() },
+                    onSendPageToChat = { pagePrompt ->
+                        if (modelStatus is ModelStatus.Ready && !isGenerating) {
+                            viewModel.sendMessage(pagePrompt)
+                        } else {
+                            inputText = pagePrompt
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyChatWelcomeIsland(
+    webBrowsingEnabled: Boolean,
+    isIncognito: Boolean = false,
+    modelStatus: ModelStatus = ModelStatus.Ready,
+    isRecording: Boolean = false,
+    inputText: String = "",
+    hasAttachment: Boolean = false,
+    onSuggestionClick: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val suggestions = remember(webBrowsingEnabled) {
+        if (webBrowsingEnabled) {
+            listOf(
+                "Search the web for today's top tech news",
+                "Explain quantum computing in simple terms",
+                "Write a clean Kotlin coroutine example",
+                "Summarize key tips for deep focus"
+            )
+        } else {
+            listOf(
+                "Explain quantum computing in simple terms",
+                "Write a clean Kotlin coroutine example",
+                "Brainstorm 5 creative project ideas",
+                "Summarize key tips for deep focus"
+            )
+        }
+    }
+
+    val heroState = remember(modelStatus, isIncognito, isRecording, inputText, hasAttachment) {
+        when {
+            modelStatus is ModelStatus.Error -> DreadmireAnimationState.FAILED
+            modelStatus is ModelStatus.Loading -> DreadmireAnimationState.THINKING
+            isRecording -> DreadmireAnimationState.WAITING
+            inputText.isNotBlank() || hasAttachment -> DreadmireAnimationState.WAITING
+            isIncognito -> DreadmireAnimationState.WAITING
+            else -> DreadmireAnimationState.WAVING
+        }
+    }
+
+    val heroGazeAngle = remember(isRecording, inputText, hasAttachment) {
+        when {
+            isRecording -> null
+            hasAttachment -> 90f
+            inputText.isBlank() -> null
+            inputText.length < 12 -> 112.5f
+            inputText.length < 28 -> 90f
+            inputText.length < 52 -> 67.5f
+            else -> 45f
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Surface(
+            modifier = Modifier.renaiStaggeredCapsuleEntrance(
+                index = 0,
+                baseDelayMs = 30,
+                initialOffsetYDp = 28.dp,
+                initialScale = 0.90f
+            ),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            border = androidx.compose.foundation.BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+            )
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DreadmireSprite(
+                    state = heroState,
+                    lookAngleDegrees = heroGazeAngle,
+                    interactiveTap = true,
+                    cropFocusUpperBody = false,
+                    modifier = Modifier.size(104.dp)
+                )
+                Text(
+                    text = if (isIncognito) "Incognito Mode Active" else "How can I help today?",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = when {
+                        isIncognito -> "Messages in this session are wiped automatically when closed"
+                        webBrowsingEnabled -> "On-device Gemma intelligence with live web search enabled"
+                        else -> "Hardware-accelerated on-device Gemma intelligence"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            suggestions.forEachIndexed { index, prompt ->
+                Surface(
+                    onClick = { onSuggestionClick(prompt) },
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+                    ),
+                    modifier = Modifier
+                        .renaiStaggeredCapsuleEntrance(
+                            index = index + 1,
+                            baseDelayMs = 36,
+                            initialOffsetYDp = 24.dp,
+                            initialScale = 0.92f
+                        )
+                        .renaiElasticPress(0.95f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Lightbulb,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = prompt,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun createTempImageUri(context: Context): Uri {
+    val file = File(context.cacheDir, "camera_capture_${System.currentTimeMillis()}.jpg")
+    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+}

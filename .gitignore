@@ -1,6 +1,7 @@
 # Gradle
 .gradle/
-/build/
+.kotlin/
+build/
 
 # IDE - IntelliJ / Android Studio
 .idea/
@@ -22,10 +23,12 @@ Thumbs.db
 temp.txt
 *.log
 *.tmp
+*.hprof
 
 # AI Agent Artifacts
 .artifacts/
 .agent/
+.local/
 AGENTS.md
 
 # Hardware / Specific

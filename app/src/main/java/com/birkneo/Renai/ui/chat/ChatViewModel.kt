@@ -1,0 +1,842 @@
+package com.birkneo.Renai.ui.chat
+
+import android.app.ActivityManager
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.birkneo.Renai.ai.HFModel
+import com.birkneo.Renai.ai.HFModelUIState
+import com.birkneo.Renai.ai.ModelStatus
+import com.birkneo.Renai.ai.ModelPersistenceService
+import com.birkneo.Renai.data.ChatMessage
+import com.birkneo.Renai.data.MessageRole
+import com.birkneo.Renai.data.entity.ChatSession
+import com.birkneo.Renai.di.GemmaContainer
+import com.birkneo.Renai.ui.isolates.SessionSortOrder
+import com.birkneo.Renai.util.HuggingFaceClient
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.ConcurrentHashMap
+
+class ChatViewModel(application: Application) : AndroidViewModel(application) {
+
+    internal val gemmaInference = GemmaContainer.getGemmaInference(application)
+    internal val embeddingInference = GemmaContainer.getEmbeddingInference(application)
+    internal val settingsManager = GemmaContainer.getSettingsManager(application)
+    internal val repository = GemmaContainer.getChatRepository(application)
+    internal val audioRecorder = GemmaContainer.getAudioRecorder(application)
+    internal val ttsManager = GemmaContainer.getTtsManager(application)
+    internal val voiceSttEngine = GemmaContainer.getVoiceSttEngine(application)
+
+    internal val _currentSessionIdFlow = MutableStateFlow<String?>(null)
+    internal val _streamingMessage = MutableStateFlow<ChatMessage?>(null)
+    val streamingMessage: StateFlow<ChatMessage?> = _streamingMessage.asStateFlow()
+
+    // OPTIMIZATION: Separate DB messages from the transient streaming message.
+    // This prevents the entire message list from re-calculating on every incoming token.
+    // We also reverse the list here once to avoid .asReversed() churn in the UI.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val dbMessages: StateFlow<List<ChatMessage>> = _currentSessionIdFlow
+        .flatMapLatest { sessionId ->
+            if (sessionId == null) flowOf(emptyList())
+            else repository.getMessagesForSession(sessionId)
+        }
+        .map { it.asReversed() }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    internal val _modelStatus = MutableStateFlow<ModelStatus>(ModelStatus.NotLoaded)
+    val modelStatus: StateFlow<ModelStatus> = _modelStatus.asStateFlow()
+
+    internal val _isGenerating = MutableStateFlow(false)
+    val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
+
+    internal val _isRecording = MutableStateFlow(false)
+    val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
+
+    internal val _isUnlocked = MutableStateFlow(false)
+    val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
+
+    val isNpuSupported: Boolean = gemmaInference.isNpuSupported()
+
+    internal val _isTransientUnlock = MutableStateFlow(false)
+    val isTransientUnlock: StateFlow<Boolean> = _isTransientUnlock.asStateFlow()
+
+    internal val _pendingIncognitoChat = MutableStateFlow(false)
+    val pendingIncognitoChat: StateFlow<Boolean> = _pendingIncognitoChat.asStateFlow()
+
+    val recordingAmplitude: StateFlow<Float> = audioRecorder.amplitude
+        .stateIn(viewModelScope, SharingStarted.Lazily, 0f)
+
+    val isSpeaking: StateFlow<Boolean> = ttsManager.isSpeaking
+        .stateIn(viewModelScope, SharingStarted.Lazily, false)
+
+    val isTtsSynthesizing: StateFlow<Boolean> = ttsManager.isSynthesizing
+        .stateIn(viewModelScope, SharingStarted.Lazily, false)
+
+    val ttsAmplitude: StateFlow<Float> = ttsManager.speechAmplitude
+        .stateIn(viewModelScope, SharingStarted.Lazily, 0f)
+
+    val ttsModelStatus: StateFlow<com.birkneo.Renai.ai.tts.NeuralTtsModelStatus> = ttsManager.modelStatus
+        .stateIn(viewModelScope, SharingStarted.Lazily, com.birkneo.Renai.ai.tts.NeuralTtsModelStatus.NotDownloaded)
+
+    val ttsEngineLabel: StateFlow<String> = ttsManager.activeEngineLabel
+        .stateIn(viewModelScope, SharingStarted.Lazily, "Kokoro-82M Neural")
+
+    internal val _speakingMessageId = MutableStateFlow<String?>(null)
+    val speakingMessageId: StateFlow<String?> = _speakingMessageId.asStateFlow()
+
+    // Conversational Voice Mode (Voice-to-Voice Call) StateFlows
+    internal val _isVoiceCallActive = MutableStateFlow(false)
+    val isVoiceCallActive: StateFlow<Boolean> = _isVoiceCallActive.asStateFlow()
+
+    internal val _voiceCallState = MutableStateFlow(VoiceCallState.IDLE)
+    val voiceCallState: StateFlow<VoiceCallState> = _voiceCallState.asStateFlow()
+
+    internal val _voiceCallSeconds = MutableStateFlow(0L)
+    val voiceCallSeconds: StateFlow<Long> = _voiceCallSeconds.asStateFlow()
+
+    internal val _voiceCallUserSubtitle = MutableStateFlow("")
+    val voiceCallUserSubtitle: StateFlow<String> = _voiceCallUserSubtitle.asStateFlow()
+
+    internal val _voiceCallAiSubtitle = MutableStateFlow("")
+    val voiceCallAiSubtitle: StateFlow<String> = _voiceCallAiSubtitle.asStateFlow()
+
+    internal val _isVoiceCallMuted = MutableStateFlow(false)
+    val isVoiceCallMuted: StateFlow<Boolean> = _isVoiceCallMuted.asStateFlow()
+
+    internal val _voiceCallMemoryTelemetry = MutableStateFlow(VoiceCallMemoryTelemetry())
+    val voiceCallMemoryTelemetry: StateFlow<VoiceCallMemoryTelemetry> = _voiceCallMemoryTelemetry.asStateFlow()
+
+    val voiceSttPartialTranscript: StateFlow<String> = voiceSttEngine.partialTranscript
+        .stateIn(viewModelScope, SharingStarted.Lazily, "")
+
+    val voiceSttMicAmplitude: StateFlow<Float> = voiceSttEngine.micAmplitude
+        .stateIn(viewModelScope, SharingStarted.Lazily, 0f)
+
+    internal var voiceCallTimerJob: Job? = null
+    internal var voiceCallTurnJob: Job? = null
+
+    val sessions: StateFlow<List<ChatSession>> = repository.getAllSessionsFlow()
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _sortOrder = MutableStateFlow(SessionSortOrder.DATE_NEWEST)
+    val sortOrder: StateFlow<SessionSortOrder> = _sortOrder.asStateFlow()
+
+    /**
+     * OPTIMIZATION: Filtering and Sorting moved to ViewModel to ensure the UI 
+     * receives a pre-processed list, preventing jank on the main thread during 
+     * rapid search or scroll.
+     */
+    val filteredSessions: StateFlow<List<ChatSession>> = combine(
+        sessions, _searchQuery, _sortOrder
+    ) { sessionsList, query, order ->
+        if (query.isEmpty()) {
+            sortSessions(sessionsList, order)
+        } else {
+            val filtered = sessionsList.filter { it.title.contains(query, ignoreCase = true) }
+            sortSessions(filtered, order)
+        }
+    }
+    .flowOn(Dispatchers.Default)
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private fun sortSessions(list: List<ChatSession>, order: SessionSortOrder): List<ChatSession> {
+        return when (order) {
+            SessionSortOrder.DATE_NEWEST -> list.sortedByDescending { it.timestamp }
+            SessionSortOrder.DATE_OLDEST -> list.sortedBy { it.timestamp }
+            SessionSortOrder.NAME -> list.sortedBy { it.title }
+            SessionSortOrder.FAVORITES -> list.sortedByDescending { it.isFavorite }
+        }
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun setSortOrder(order: SessionSortOrder) {
+        _sortOrder.value = order
+    }
+
+    internal var currentSessionId: String? = null
+    internal var inferenceSessionId: String? = null
+    internal var inferenceJob: Job? = null
+    internal var messageCollectionJob: Job? = null
+    internal var currentAudioFile: File? = null
+    
+    internal val engineMutex = Mutex()
+
+    internal var cachedSystemPrompt: String? = null
+    internal var cachedTemperature: Double? = null
+    internal var cachedTopK: Int? = null
+    internal var cachedTopP: Double? = null
+    internal var cachedMaxTokens: Int? = null
+    internal val sessionMessageCounters = mutableMapOf<String, Int>()
+    internal val sessionWarmTokens = mutableMapOf<String, Int>()
+
+    internal val _pendingImageUri = MutableStateFlow<String?>(null)
+    val pendingImageUri: StateFlow<String?> = _pendingImageUri.asStateFlow()
+
+    internal val _pendingAudioUri = MutableStateFlow<String?>(null)
+    val pendingAudioUri: StateFlow<String?> = _pendingAudioUri.asStateFlow()
+
+    internal val _isCompressingContext = MutableStateFlow(false)
+    val isCompressingContext: StateFlow<Boolean> = _isCompressingContext.asStateFlow()
+
+    // Developer Inspection States
+    private val _lastRawPrompt = MutableStateFlow("")
+    val lastRawPrompt: StateFlow<String> = _lastRawPrompt.asStateFlow()
+
+    private val _lastContextSummary = MutableStateFlow("")
+    val lastContextSummary: StateFlow<String> = _lastContextSummary.asStateFlow()
+
+    internal val _ttftMs = MutableStateFlow(0L)
+    val ttftMs: StateFlow<Long> = _ttftMs.asStateFlow()
+
+    internal val _generationSpeed = MutableStateFlow(0f)
+    val generationSpeed: StateFlow<Float> = _generationSpeed.asStateFlow()
+
+    // Hugging Face Integration
+    private val hfClient = HuggingFaceClient()
+    private val _hfModels = MutableStateFlow<List<HFModel>>(emptyList())
+    private val _hfSearchQuery = MutableStateFlow("qwen gguf")
+    val hfSearchQuery: StateFlow<String> = _hfSearchQuery.asStateFlow()
+    private val _hfFormatFilter = MutableStateFlow(com.birkneo.Renai.ai.HFModelFormatFilter.ALL)
+    val hfFormatFilter: StateFlow<com.birkneo.Renai.ai.HFModelFormatFilter> = _hfFormatFilter.asStateFlow()
+    private val _downloadProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
+    private val _selectedVariants = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val _isFetchingHF = MutableStateFlow(false)
+    val isFetchingHF: StateFlow<Boolean> = _isFetchingHF.asStateFlow()
+
+    private val _downloadedModels = MutableStateFlow<List<File>>(emptyList())
+    val downloadedModels: StateFlow<List<File>> = _downloadedModels.asStateFlow()
+
+    val hfAccessEnabled: StateFlow<Boolean> = settingsManager.hfAccessEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val workspaceEnabled: StateFlow<Boolean> = settingsManager.workspaceEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val webBrowsingEnabled: StateFlow<Boolean> = settingsManager.webBrowsingEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    internal val _miniBrowserUrl = MutableStateFlow<String?>(null)
+    val miniBrowserUrl: StateFlow<String?> = _miniBrowserUrl.asStateFlow()
+
+    internal val _isMiniBrowserOpen = MutableStateFlow(false)
+    val isMiniBrowserOpen: StateFlow<Boolean> = _isMiniBrowserOpen.asStateFlow()
+
+    val hfModelsUIState: StateFlow<List<HFModelUIState>> = combine(
+        _hfModels, _downloadProgress, _hfFormatFilter, _selectedVariants, _downloadedModels
+    ) { models, progressMap, formatFilter, selectedVariantMap, _ ->
+        val totalRam = getTotalRam()
+        val modelsDir = File(getApplication<Application>().filesDir, "models")
+        models.map { model ->
+            val sanitizedId = model.id.replace("/", "_")
+            val compatibleSiblings = HuggingFaceClient.extractCompatibleSiblings(model.siblings, formatFilter)
+            val variants = compatibleSiblings.map { sibling ->
+                val isGgufFile = sibling.rfilename.endsWith(".gguf", ignoreCase = true)
+                val qTag = HuggingFaceClient.extractQuantizationTag(sibling.rfilename)
+                    ?: HuggingFaceClient.extractQuantizationTag(model.id)
+                val shards = if (isGgufFile) {
+                    HuggingFaceClient.resolveAllShardsForFile(model.siblings, sibling.rfilename)
+                } else {
+                    listOf(sibling.rfilename)
+                }
+                val totalVariantBytes = if (shards.size > 1) {
+                    model.siblings
+                        ?.filter { it.rfilename in shards }
+                        ?.sumOf { it.size ?: it.lfs?.size ?: 0L } ?: 0L
+                } else {
+                    sibling.size ?: sibling.lfs?.size ?: 0L
+                }
+                val localFile = if (isGgufFile) {
+                    File(modelsDir, "${sanitizedId}__${sibling.rfilename.substringAfterLast('/')}")
+                } else {
+                    File(modelsDir, "$sanitizedId.litertlm")
+                }
+                val isRec = qTag?.equals("Q4_K_M", ignoreCase = true) == true
+                val isLight = qTag != null && (
+                    qTag.equals("Q4_0", ignoreCase = true) ||
+                        qTag.equals("IQ4_XS", ignoreCase = true) ||
+                        qTag.startsWith("Q3_", ignoreCase = true) ||
+                        qTag.startsWith("IQ3_", ignoreCase = true)
+                    )
+                com.birkneo.Renai.ai.HFModelVariant(
+                    rfilename = sibling.rfilename,
+                    displayName = sibling.rfilename.substringAfterLast('/'),
+                    quantTag = qTag,
+                    sizeBytes = totalVariantBytes,
+                    formattedSize = if (totalVariantBytes > 0) formatFileSize(totalVariantBytes) else null,
+                    isGguf = isGgufFile,
+                    isRecommended = isRec,
+                    isLightweight = isLight,
+                    isSplitPrimary = shards.size > 1,
+                    shardCount = shards.size,
+                    isDownloaded = localFile.exists(),
+                    localPath = if (localFile.exists()) localFile.absolutePath else null
+                )
+            }
+
+            val userSelectedFilename = selectedVariantMap[model.id]
+            val defaultSibling = HuggingFaceClient.selectBestSibling(model.siblings, formatFilter)
+            val activeVariant = variants.firstOrNull { it.rfilename == userSelectedFilename }
+                ?: variants.firstOrNull { it.rfilename == defaultSibling?.rfilename }
+                ?: variants.firstOrNull()
+
+            val targetSibling = model.siblings?.firstOrNull { it.rfilename == activeVariant?.rfilename }
+                ?: defaultSibling
+
+            val isGguf = activeVariant?.isGguf == true ||
+                targetSibling?.rfilename?.endsWith(".gguf", ignoreCase = true) == true ||
+                model.tags?.any { it.equals("gguf", ignoreCase = true) } == true ||
+                model.id.contains("gguf", ignoreCase = true)
+
+            val ext = if (isGguf) "gguf" else "litertlm"
+            val primaryLocalFile = if (isGguf && targetSibling != null) {
+                File(modelsDir, "${sanitizedId}__${targetSibling.rfilename.substringAfterLast('/')}")
+            } else {
+                File(modelsDir, "$sanitizedId.$ext")
+            }
+            val legacyLocalFile = File(modelsDir, "$sanitizedId.litertlm")
+            val resolvedLocalFile = when {
+                primaryLocalFile.exists() -> primaryLocalFile
+                legacyLocalFile.exists() -> legacyLocalFile
+                else -> primaryLocalFile
+            }
+
+            // Priority: activeVariant.sizeBytes -> sibling.size -> sibling.lfs.size -> localFile.length() -> 0L
+            val fileSize = activeVariant?.sizeBytes?.takeIf { it > 0L }
+                ?: targetSibling?.size
+                ?: targetSibling?.lfs?.size
+                ?: (if (resolvedLocalFile.exists()) resolvedLocalFile.length() else 0L)
+
+            // Extract quantization from sibling filename, tags, or repository ID
+            val qTags = mutableListOf<String>()
+            val quantMatch = activeVariant?.quantTag
+                ?: targetSibling?.rfilename?.let { HuggingFaceClient.extractQuantizationTag(it) }
+                ?: HuggingFaceClient.extractQuantizationTag(model.id)
+
+            if (quantMatch != null) {
+                qTags.add(quantMatch)
+            } else {
+                val searchPool = (model.tags ?: emptyList()) + model.id
+                val is4bit = searchPool.any { it.contains("int4", true) || it.contains("4bit", true) || it.contains("q4", true) }
+                val is8bit = searchPool.any { it.contains("int8", true) || it.contains("8bit", true) || it.contains("q8", true) }
+                val isFp16 = searchPool.any { it.contains("fp16", true) || it.contains("f16", true) }
+                if (is4bit) qTags.add("INT4")
+                if (is8bit) qTags.add("INT8")
+                if (isFp16) qTags.add("FP16")
+            }
+
+            val isRecommended = quantMatch?.equals("Q4_K_M", ignoreCase = true) == true
+            val isLightweight = quantMatch != null && (
+                quantMatch.equals("Q4_0", ignoreCase = true) ||
+                    quantMatch.equals("IQ4_XS", ignoreCase = true) ||
+                    quantMatch.startsWith("Q3_", ignoreCase = true) ||
+                    quantMatch.startsWith("IQ3_", ignoreCase = true)
+                )
+
+            // RAM Guard: Estimated runtime footprint (model file + ~512MB KV/runtime overhead) vs 75% of total RAM
+            val estimatedRuntimeBytes = fileSize + (512L * 1024L * 1024L)
+            val hasWarning = when {
+                fileSize > 0 && totalRam > 0 && estimatedRuntimeBytes > (totalRam * 0.75) -> true
+                fileSize > (totalRam * 0.35) && totalRam > 0 -> true
+                model.id.contains("7b", true) && totalRam < 8L * 1024 * 1024 * 1024 -> true
+                model.id.contains("4b", true) && totalRam < 6L * 1024 * 1024 * 1024 -> true
+                else -> false
+            }
+
+            HFModelUIState(
+                model = model,
+                isDownloaded = resolvedLocalFile.exists(),
+                localPath = if (resolvedLocalFile.exists()) resolvedLocalFile.absolutePath else null,
+                downloadProgress = progressMap[model.id],
+                isDownloading = progressMap.containsKey(model.id),
+                formattedSize = if (fileSize > 0) formatFileSize(fileSize) else null,
+                hasRamWarning = hasWarning,
+                quantizationTags = qTags,
+                isGguf = isGguf,
+                primaryQuantization = quantMatch,
+                isRecommendedQuant = isRecommended,
+                isLightweightQuant = isLightweight,
+                selectedVariant = activeVariant,
+                availableVariants = variants,
+                formattedDownloads = HuggingFaceClient.formatMetricCount(model.downloads),
+                formattedLikes = HuggingFaceClient.formatMetricCount(model.likes)
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun formatFileSize(size: Long): String {
+        if (size <= 0) return "0 B"
+        val units = arrayOf("B", "KB", "MB", "GB", "TB")
+        val digitGroups = (Math.log10(size.toDouble()) / Math.log10(1024.0)).toInt()
+        return String.format("%.1f %s", size / Math.pow(1024.0, digitGroups.toDouble()), units[digitGroups])
+    }
+
+    fun getTotalDeviceRamGb(): Float {
+        return getTotalRam().toFloat() / (1024f * 1024f * 1024f)
+    }
+
+    private fun getTotalRam(): Long {
+        val activityManager = getApplication<Application>().getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memoryInfo = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(memoryInfo)
+        return memoryInfo.totalMem
+    }
+
+    fun selectHFModelVariant(modelId: String, rfilename: String) {
+        _selectedVariants.update { it + (modelId to rfilename) }
+    }
+
+    fun enrichModelTreeSizes(modelId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentModel = _hfModels.value.firstOrNull { it.id == modelId } ?: return@launch
+            val alreadyHasSizes = currentModel.siblings?.any { (it.size ?: it.lfs?.size ?: 0L) > 0L } == true
+            if (alreadyHasSizes) return@launch
+            val treeSiblings = hfClient.fetchModelTree(modelId)
+            if (treeSiblings.isNotEmpty()) {
+                _hfModels.update { list ->
+                    list.map { item ->
+                        if (item.id == modelId) item.copy(siblings = treeSiblings) else item
+                    }
+                }
+            }
+        }
+    }
+
+    fun setHFFormatFilter(filter: com.birkneo.Renai.ai.HFModelFormatFilter) {
+        _hfFormatFilter.value = filter
+        if (hfAccessEnabled.value) {
+            fetchHuggingFaceModels()
+        }
+    }
+
+    fun fetchHuggingFaceModels(query: String? = null) {
+        if (_isFetchingHF.value || !hfAccessEnabled.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isFetchingHF.value = true
+            if (query != null) {
+                _hfSearchQuery.value = query
+            }
+            val searchQuery = query ?: _hfSearchQuery.value
+            val models = hfClient.fetchModels(searchQuery, _hfFormatFilter.value)
+            _hfModels.value = models
+            _isFetchingHF.value = false
+
+            // Asynchronously enrich the top 8 results with exact tree file sizes if missing
+            models.take(8).forEach { model ->
+                val hasSize = model.siblings?.any { (it.size ?: it.lfs?.size ?: 0L) > 0L } == true
+                if (!hasSize) {
+                    launch(Dispatchers.IO) {
+                        val tree = hfClient.fetchModelTree(model.id)
+                        if (tree.isNotEmpty()) {
+                            _hfModels.update { currentList ->
+                                currentList.map { m ->
+                                    if (m.id == model.id) m.copy(siblings = tree) else m
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun setHfAccessEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsManager.setHfAccessEnabled(enabled)
+            if (enabled) {
+                fetchHuggingFaceModels()
+            } else {
+                _hfModels.value = emptyList()
+            }
+        }
+    }
+
+    fun onHFSearchQueryChanged(query: String) {
+        _hfSearchQuery.value = query
+    }
+
+    fun refreshDownloadedModels() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val modelsDir = File(getApplication<Application>().filesDir, "models")
+            if (modelsDir.exists()) {
+                val files = modelsDir.listFiles { file -> 
+                    file.isFile && (
+                        file.name.endsWith(".litertlm", ignoreCase = true) ||
+                            file.name.endsWith(".gguf", ignoreCase = true) ||
+                            file.name.endsWith(".bin", ignoreCase = true) ||
+                            file.name.endsWith(".tflite", ignoreCase = true)
+                        )
+                }?.sortedByDescending { it.lastModified() } ?: emptyList()
+                _downloadedModels.value = files
+            } else {
+                _downloadedModels.value = emptyList()
+            }
+        }
+    }
+
+    fun downloadHFModel(model: HFModel, explicitFileName: String? = null) {
+        val selectedFile = explicitFileName ?: _selectedVariants.value[model.id]
+        val targetSibling = model.siblings?.firstOrNull { it.rfilename == selectedFile }
+            ?: HuggingFaceClient.selectBestSibling(model.siblings, _hfFormatFilter.value)
+            ?: return
+        val fileName = targetSibling.rfilename
+        val isGguf = fileName.endsWith(".gguf", ignoreCase = true)
+        val modelsDir = File(getApplication<Application>().filesDir, "models")
+        val sanitizedId = model.id.replace("/", "_")
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _downloadProgress.update { it + (model.id to 0f) }
+
+            val shardsToDownload = if (isGguf) {
+                HuggingFaceClient.resolveAllShardsForFile(model.siblings, fileName)
+            } else {
+                listOf(fileName)
+            }
+
+            var allSucceeded = true
+            for ((index, shardPath) in shardsToDownload.withIndex()) {
+                val destFile = if (isGguf) {
+                    File(modelsDir, "${sanitizedId}__${shardPath.substringAfterLast('/')}")
+                } else {
+                    File(modelsDir, "$sanitizedId.litertlm")
+                }
+                val success = hfClient.downloadModel(model.id, shardPath, destFile) { shardProgress ->
+                    val overall = (index.toFloat() + shardProgress) / shardsToDownload.size.toFloat()
+                    _downloadProgress.update { it + (model.id to overall) }
+                }
+                if (!success) {
+                    allSucceeded = false
+                    break
+                }
+            }
+
+            _downloadProgress.update { it - model.id }
+            if (allSucceeded) {
+                refreshDownloadedModels()
+            }
+        }
+    }
+
+    fun deleteHFModel(modelId: String) {
+        val modelsDir = File(getApplication<Application>().filesDir, "models")
+        val sanitizedId = modelId.replace("/", "_")
+        if (modelsDir.exists()) {
+            modelsDir.listFiles()?.filter {
+                it.name == "$sanitizedId.litertlm" ||
+                    it.name == "$sanitizedId.gguf" ||
+                    it.name.startsWith("${sanitizedId}__")
+            }?.forEach { it.delete() }
+            _downloadProgress.update { it }
+            refreshDownloadedModels()
+        }
+    }
+
+    fun deleteLocalModelFile(file: File) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (file.exists()) {
+                val activePath = gemmaInference.getLoadedModelPath()
+                if (activePath == file.absolutePath) {
+                    unloadModel()
+                }
+                file.delete()
+                refreshDownloadedModels()
+            }
+        }
+    }
+
+    fun updateInspectionData(prompt: String, summary: String) {
+        viewModelScope.launch {
+            if (settingsManager.livePromptLogging.first()) {
+                _lastRawPrompt.value = prompt
+                _lastContextSummary.value = summary
+            } else {
+                _lastRawPrompt.value = ""
+                _lastContextSummary.value = ""
+            }
+        }
+    }
+
+    fun updateVitals(ttft: Long, speed: Float) {
+        _ttftMs.value = ttft
+        _generationSpeed.value = speed
+    }
+
+    init {
+        gemmaInference.cleanupMediaCache()
+        refreshDownloadedModels()
+        val internalModelFile = File(getApplication<Application>().filesDir, "model.litertlm")
+        val hasLocalModel = internalModelFile.exists()
+
+        viewModelScope.launch {
+            // OPTIMIZATION: Move blocking DB/IO operations to background dispatcher
+            withContext(Dispatchers.IO) {
+                repository.deleteIncognitoSessions()
+            }
+
+            val lockEnabled = settingsManager.appLockEnabled.first()
+            if (lockEnabled) {
+                combine(_isUnlocked, _isTransientUnlock) { unlocked, transient ->
+                    unlocked || transient
+                }.first { it }
+            }
+
+            if (_isTransientUnlock.value) {
+                delay(500)
+            }
+
+            var path = settingsManager.modelPath.first()
+            if (path.isNullOrEmpty() && hasLocalModel) {
+                path = internalModelFile.absolutePath
+            }
+
+            if (!path.isNullOrEmpty() && _modelStatus.value !is ModelStatus.Ready) {
+                loadModel(path)
+            }
+
+            // AUTO-RELOAD on hardware settings change
+            combine(
+                settingsManager.computeAccelerator,
+                settingsManager.ggufAccelerator,
+                settingsManager.cpuThreadCount,
+                settingsManager.ggufContextLength
+            ) { acc, ggufAcc, threads, ctxLen ->
+                "$acc|$ggufAcc|$threads|$ctxLen"
+            }
+                .drop(1) // Skip initial value
+                .distinctUntilChanged()
+                .collect {
+                    val currentPath = settingsManager.modelPath.first()
+                    if (!currentPath.isNullOrEmpty()) {
+                        loadModel(currentPath)
+                    }
+                }
+        }
+    }
+
+    fun loadModel(path: String) {
+        viewModelScope.launch {
+            _modelStatus.value = ModelStatus.Loading(0f)
+            val temperature = settingsManager.temperature.first()
+            val maxTokens = settingsManager.maxTokens.first()
+            val topK = settingsManager.topK.first()
+            val topP = settingsManager.topP.first()
+            val minP = settingsManager.minP.first()
+            val repeatPenalty = settingsManager.repeatPenalty.first()
+            val contextLength = settingsManager.ggufContextLength.first()
+            val cpuThreads = settingsManager.cpuThreadCount.first()
+
+            val detectedEngine = com.birkneo.Renai.ai.engine.EngineType.detectFromPath(path)
+            val accelerator = if (detectedEngine == com.birkneo.Renai.ai.engine.EngineType.GGUF) {
+                settingsManager.ggufAccelerator.first()
+            } else {
+                settingsManager.computeAccelerator.first()
+            }
+
+            val status = gemmaInference.loadModel(
+                modelPathOrUri = path,
+                temperature = temperature,
+                maxTokens = maxTokens,
+                topK = topK,
+                topP = topP,
+                minP = minP,
+                repeatPenalty = repeatPenalty,
+                contextLength = contextLength,
+                cpuThreads = cpuThreads,
+                accelerator = accelerator
+            ) { progress ->
+                _modelStatus.value = ModelStatus.Loading(progress)
+            }
+            _modelStatus.value = status
+            if (status is ModelStatus.Ready) {
+                ModelPersistenceService.start(getApplication())
+                inferenceSessionId = null
+                settingsManager.setInferenceEngineType(detectedEngine.name)
+                gemmaInference.getLoadedModelPath()?.let { loadedPath ->
+                    settingsManager.setModelPath(loadedPath)
+                }
+            } else if (status is ModelStatus.Error) {
+                settingsManager.setModelPath("")
+            }
+        }
+    }
+
+    fun unloadModel() {
+        stopGeneration()
+        stopSpeaking()
+        viewModelScope.launch {
+            gemmaInference.close()
+            _modelStatus.value = ModelStatus.NotLoaded
+            settingsManager.setModelPath("")
+        }
+        ModelPersistenceService.stop(getApplication())
+    }
+
+    fun stopGeneration() {
+        inferenceJob?.cancel()
+        _isGenerating.value = false
+        _streamingMessage.value = null
+    }
+
+    fun speak(text: String, messageId: String? = null) {
+        if (_speakingMessageId.value != null && _speakingMessageId.value == messageId && isSpeaking.value) {
+            stopSpeaking()
+        } else {
+            _speakingMessageId.value = messageId
+            ttsManager.speak(text)
+        }
+    }
+
+    fun stopSpeaking() {
+        _speakingMessageId.value = null
+        ttsManager.stop()
+    }
+
+    fun downloadNeuralTtsModel(
+        tier: com.birkneo.Renai.ai.tts.TtsEngineTier,
+        primaryVoice: com.birkneo.Renai.ai.tts.KokoroVoice
+    ) {
+        viewModelScope.launch {
+            ttsManager.downloadNeuralModel(tier, primaryVoice)
+        }
+    }
+
+    fun deleteNeuralTtsModel(tier: com.birkneo.Renai.ai.tts.TtsEngineTier) {
+        viewModelScope.launch {
+            ttsManager.deleteNeuralModel(tier)
+        }
+    }
+
+    fun refreshNeuralTtsStatus(tier: com.birkneo.Renai.ai.tts.TtsEngineTier) {
+        ttsManager.modelManager.refreshStatus(tier)
+        ttsManager.updateEngineLabel(tier)
+    }
+
+    fun previewTtsVoice(sampleText: String = "Hello! I am Dreadmire, speaking with on-device neural synthesis.") {
+        _speakingMessageId.value = "tts_preview"
+        ttsManager.speak(sampleText)
+    }
+
+    fun setUnlocked(unlocked: Boolean) {
+        _isUnlocked.value = unlocked
+        if (unlocked) _isTransientUnlock.value = false
+    }
+
+    fun setTransientUnlock(unlocked: Boolean) {
+        _isTransientUnlock.value = unlocked
+    }
+
+    fun triggerIncognitoChat() {
+        _pendingIncognitoChat.value = true
+        _isTransientUnlock.value = true
+    }
+
+    fun consumeIncognitoChat() {
+        _pendingIncognitoChat.value = false
+    }
+
+    fun nukeDatabase() {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.birkneo.Renai.data.database.ChatDatabase.getDatabase(getApplication()).clearAllTables()
+            repository.nukeVolatileMessages()
+            _currentSessionIdFlow.value = null
+        }
+    }
+
+    fun setVerboseLogging(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsManager.setVerboseLogging(enabled)
+        }
+    }
+
+    fun setLivePromptLogging(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsManager.setLivePromptLogging(enabled)
+            if (!enabled) {
+                _lastRawPrompt.value = ""
+                _lastContextSummary.value = ""
+            }
+        }
+    }
+
+    fun setWorkspaceEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsManager.setWorkspaceEnabled(enabled)
+        }
+    }
+
+    fun openMiniBrowser(url: String) {
+        _miniBrowserUrl.value = url
+        _isMiniBrowserOpen.value = true
+    }
+
+    fun closeMiniBrowser() {
+        _isMiniBrowserOpen.value = false
+    }
+
+    fun setWebBrowsingEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsManager.setWebBrowsingEnabled(enabled)
+            cachedSystemPrompt = null
+        }
+    }
+
+    fun updateInferenceConfig() {
+        viewModelScope.launch {
+            val temperature = settingsManager.temperature.first()
+            val maxTokens = settingsManager.maxTokens.first()
+            val topK = settingsManager.topK.first()
+            val topP = settingsManager.topP.first()
+            
+            gemmaInference.resetConversation(
+                temperature = temperature,
+                maxTokens = maxTokens,
+                topK = topK,
+                topP = topP
+            )
+        }
+    }
+
+    suspend fun verifyAndUnlock(password: String): Boolean {
+        return if (settingsManager.verifyAppLockPassword(password)) {
+            _isUnlocked.value = true
+            true
+        } else {
+            false
+        }
+    }
+
+    fun estimateTokens(text: String): Int = gemmaInference.estimateTokens(text)
+
+    override fun onCleared() {
+        viewModelScope.launch {
+            repository.deleteIncognitoSessions()
+        }
+    }
+}

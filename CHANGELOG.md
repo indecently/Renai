@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.8.0.2: Cognitive Memory, Extended RAG, Agentic Workspace & Web Intelligence
+A massive architectural and UX milestone bringing state-of-the-art on-device cognitive memory consolidation, Small-to-Big Extended RAG, an autonomous ReAct coding workspace, opt-in web browsing, and a refined borderless chat hierarchy.
+
+Cognitive Long-Term Memory (LTM) Consolidation:
+- **Structured Atomic Memory Extraction (`LtmConsolidator`)**: Upgraded LTM summarization and recursive distillation from unstructured prose paragraphs to atomic, one-fact-per-line entries tagged with `[PREF]`, `[PROJECT]`, `[GOAL]`, and `[FACT]`. Filenames (`MainActivity.kt`), version numbers (`v0.8.0.2`), and inline identifiers are never shattered by sentence splitting.
+- **Deterministic Deduplication & Fact Supersession**: Added a deterministic post-processor (`normalizeAndDeduplicateLtm`) that strips conversational filler/meta-talk, resolves duplicate or contradicted memories via Jaccard + containment similarity (newer facts automatically supersede older ones), and caps the memory anchor at 28 atomic entries to protect mobile context budgets.
+- **Background Consolidation Race-Condition Fix**: Fixed a critical lifecycle race where post-turn background LTM distillation was aborted while `_isGenerating` was settling, and preserved warm LiteRT KV caches across memory edits (`updateSessionMemory`).
+- **Tagged Memory Manager UI (`ChatSettingsScreen`)**: Memory pills now display semantic category badges (`PREF`, `PROJECT`, `GOAL`, `FACT`), alongside a new **+ Add Fact** dialog for manually pinning durable rules and preferences.
+
+Extended Context & Hybrid RAG System:
+- **Small-to-Big (Parent-Child) Code Context Expansion (`WorkspaceRagPipeline`)**: Searches granular 25-line child chunks for high retrieval precision, then expands top matches outward to their enclosing function/class declaration header + surrounding margin lines (`expandAndMergeParentContexts`) and automatically merges overlapping or adjacent chunks from the same file (`mergeOverlappingChunks`).
+- **Hybrid RRF + Enhanced Stem/Sub-Token BM25 + MMR Diversity (`EmbeddingInference`)**: Combines MediaPipe `TextEmbedder` dense vectors (when verified) and enhanced lexical BM25 (`camelCase`/`snake_case` sub-tokenization, suffix stemming, character 3-gram Jaccard fuzzy matching, temporal recency weighting, and `[PREF]` salience boost) via Reciprocal Rank Fusion (RRF) and Maximal Marginal Relevance (MMR, $\lambda = 0.75$) so retrieved chunks are never redundant.
+- **Episodic Past Chat Recall & Cross-Workspace Extended RAG**: Main Chat now performs a 3-tier Extended RAG pre-pass on every turn—retrieving relevant Semantic LTM facts (`[RELEVANT HISTORICAL CONTEXT & FACTS]`), older `User -> Assistant` turn pairs outside the sliding window (`[EPISODIC PAST CHAT RECALL]`), and active project code chunks (`EXTENDED WORKSPACE CONTEXT`)—injected dynamically into the active user turn so the static system prompt and LiteRT KV cache stay warm with zero re-prefill.
+
+Autonomous ReAct Agentic Workspace:
+- **Multi-Step ReAct Coding Loop (`AgentLoopOrchestrator` & `AgentPromptArchitect`)**: Autonomous `<thought>` + `<action>` coding agent supporting `list_files`, `read_file`, `stage_edit`, `create_file`, `delete_file`, `semantic_search`, and `final_answer`, tuned specifically to fit within LiteRT's 3,072-token hardware KV cache limit with loop-repetition guards.
+- **Review-First Diff Staging (`WorkspaceOperations`)**: Agent file edits, new file drafts, and file deletions are staged as reviewable proposals with a dedicated **Review Pending Agent Proposal** banner (`Accept` / `Discard`) before touching disk storage.
+- **SmoothPillyPilly Workspace UI (`WorkspaceScreen`)**: Redesigned the mobile IDE around a unified floating capsule header, collapsible file drawer with language badges, line-numbered syntax-highlighted `CodeViewer`, quick-action prompt chips, and live expandable ReAct execution trace pills.
+
+Opt-In Web Browsing & Integrated Mini-Browser:
+- **Autonomous Web Tool-Calling (`WebBrowsingManager`)**: Opt-in web search (`web_search`), Jsoup HTML-to-Markdown page reader (`fetch_web_page`), and in-app browser launcher (`open_browser`), off by default in Settings and scoped strictly to Main Chat.
+- **Floating Capsule `MiniBrowserSheet`**: Redesigned the in-app WebView modal with a unified dark translucent capsule toolbar, SSL lock badge, smooth loading bar, and a primary **Send Page to Chat** pill that extracts and injects the current webpage into the chat context.
+
+Borderless Chat Hierarchy, Wallpaper Legibility & Native Markdown Tables:
+- **Borderless Assistant Layout (`MessageBubble`)**: Removed heavy card borders from assistant responses to give output full-width breathing room directly on the chat canvas, while preserving rounded lavender bubbles for user messages, dark syntax-highlighted containers for code blocks, and compact pills for citations.
+- **Wallpaper Blur & Scrim Shield (`ChatScreen`)**: Added a `16.dp` hardware blur + `40%` dark scrim overlay to custom chat wallpapers so intricate background artwork never competes with crisp white chat text.
+- **Native GFM Table Rendering (`MarkdownTableBlock`)**: Added a dedicated Markdown pipe-table parser and horizontally scrollable Material 3 table renderer in `MessageBubble.kt`.
+
+## v0.8.0.1: Engine Refresh
+- **LiteRT-LM 0.18.0 Update**: Upgraded the core inference engine to the latest stable release (v0.18.0). This brings significant performance optimizations, better KV cache management, and enhanced stability for on-device Gemma models.
+- **MediaPipe Tasks Text 1.1.0**: Upgraded to MediaPipe Tasks Text 1.1.0, ensuring a robust foundation for tokenization and NLP features.
+
 ## v0.8.0.0: The Semantic Brain Update
 Massive overhaul of the Long-Term Memory (LTM) and Retrieval-Augmented Generation (RAG) systems. Semantic retrieval is now faster, smarter, and deadlock-free.
 
@@ -32,12 +64,12 @@ Hardware & Performance:
 - **Token Estimation Optimization**: Refactored the context window loop to use a character-budget strategy, eliminating redundant tokenization passes and saving ~300ms of latency.
 - **Deep Reasoning UI Migration**: Moved the reasoning toggle from deep settings to a tactical "Thinking" pill inside the chat bar for zero-friction access.
 
-Security & Privacy Overhaul:
+Security & Access Control Overhaul:
 - **Integrated Lock Setup**: Nuked the App Password Lock pop-up window. Creating a password is now an inline, "pill-inside-pill" expansion within the Security card. It’s smooth, contextually grounded, and matches the app’s fluid aesthetic.
 - **Custom Keypad Vault**: Redesigned the Lock Screen from scratch. No more clunky system keyboards—just a custom, tactile 3x4 numerical grid built directly into the UI.
 - **Auto-Enter Logic**: The manual "Unlock App" button is dead. The app now listens to your input in real-time and grants access the instant the correct password is recognized.
 - **Haptic Pulse Engine**: Every tap on the numerical keypad and the new action keys provides a crisp physical vibration response, making the unlock experience feel mechanical and premium.
-- **Incognito Quick-Entry**: Added a dedicated 'Chat' action key to the Lock Screen. One tap jumps you straight into an anonymous, burn-after-reading session for those "need to know now" moments.
+- **Temporary Chat Quick-Entry**: Added a dedicated 'Chat' action key to the Lock Screen. One tap jumps you straight into a temporary session for quick questions.
 Developer Utilities & Inspection:
 - **Engine Vitals Overlay**: Implemented real-time performance tracking. Developers can now monitor TTFT (Time To First Token) and generation speed (tokens/sec) directly in the UI.
 - **Prompt Inspection Engine**: Added the ability to peek behind the curtain. The app now exposes the raw distilled context and final prompt payloads being dispatched to LiteRT.

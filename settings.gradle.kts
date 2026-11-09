@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Aiworks"
+rootProject.name = "Renai"
 include(":app")
