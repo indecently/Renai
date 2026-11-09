@@ -19,6 +19,7 @@ class ExternalShareContentTest {
         assertEquals("Article title\n\nhttps://example.test/article", share?.text)
         assertNull(share?.imageUri)
         assertNull(share?.audioUri)
+        assertNull(share?.documentUri)
     }
 
     @Test
@@ -34,6 +35,7 @@ class ExternalShareContentTest {
         assertEquals("Caption", share?.text)
         assertEquals("content://shared/image/42", share?.imageUri)
         assertNull(share?.audioUri)
+        assertNull(share?.documentUri)
     }
 
     @Test
@@ -49,6 +51,45 @@ class ExternalShareContentTest {
         assertEquals("Transcribe this recording", share?.text)
         assertEquals("content://shared/audio/42", share?.audioUri)
         assertNull(share?.imageUri)
+        assertNull(share?.documentUri)
+    }
+
+    @Test
+    fun parsesSharedPdfAsLocalDocumentWithOptionalCaption() {
+        val share = parseExternalShare(
+            action = EXTERNAL_SHARE_SEND_ACTION,
+            mimeType = "application/pdf",
+            sharedText = "Summarize this report",
+            subject = null,
+            streamUri = "content://shared/document/42"
+        )
+
+        assertEquals("Summarize this report", share?.text)
+        assertEquals("content://shared/document/42", share?.documentUri)
+        assertNull(share?.imageUri)
+        assertNull(share?.audioUri)
+    }
+
+    @Test
+    fun recognizesSharedPlainTextFileOnlyWhenItHasAStreamUri() {
+        val document = parseExternalShare(
+            action = EXTERNAL_SHARE_SEND_ACTION,
+            mimeType = "text/plain",
+            sharedText = null,
+            subject = null,
+            streamUri = "content://shared/document/notes.txt"
+        )
+        val plainText = parseExternalShare(
+            action = EXTERNAL_SHARE_SEND_ACTION,
+            mimeType = "text/plain",
+            sharedText = "Just this text",
+            subject = null,
+            streamUri = null
+        )
+
+        assertEquals("content://shared/document/notes.txt", document?.documentUri)
+        assertEquals("Just this text", plainText?.text)
+        assertNull(plainText?.documentUri)
     }
 
     @Test
@@ -57,6 +98,7 @@ class ExternalShareContentTest {
         assertNull(parseExternalShare(EXTERNAL_SHARE_SEND_ACTION, "text/plain", " ", null, null))
         assertNull(parseExternalShare(EXTERNAL_SHARE_SEND_ACTION, "image/jpeg", null, null, null))
         assertNull(parseExternalShare(EXTERNAL_SHARE_SEND_ACTION, "audio/mpeg", null, null, "content://shared/audio/43"))
+        assertNull(parseExternalShare(EXTERNAL_SHARE_SEND_ACTION, "application/octet-stream", null, null, "content://shared/file/43"))
     }
 
     @Test

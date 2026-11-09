@@ -3,14 +3,26 @@ package com.birkneo.Renai.data
 const val EXTERNAL_SHARE_SEND_ACTION = "android.intent.action.SEND"
 const val MAX_SHARED_TEXT_CHARACTERS = 16_000
 private val SUPPORTED_SHARED_AUDIO_MIME_TYPES = setOf("audio/wav", "audio/x-wav")
+private val SUPPORTED_SHARED_DOCUMENT_MIME_TYPES = setOf(
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/json",
+    "application/xml",
+    "text/xml",
+    "text/csv",
+    "text/markdown",
+    "text/plain"
+)
 
 data class ExternalShareContent(
     val text: String? = null,
     val imageUri: String? = null,
-    val audioUri: String? = null
+    val audioUri: String? = null,
+    val documentUri: String? = null,
+    val document: TextDocumentAttachment? = null
 )
 
-/** Extracts bounded text and one supported image or WAV URI from Android's send action. */
+/** Extracts bounded text and one supported image, WAV, or locally readable document from Android's send action. */
 fun parseExternalShare(
     action: String?,
     mimeType: String?,
@@ -25,7 +37,11 @@ fun parseExternalShare(
     val audioUri = streamUri?.trim()?.takeIf {
         normalizedMimeType in SUPPORTED_SHARED_AUDIO_MIME_TYPES && it.isNotEmpty()
     }
-    val textAllowed = normalizedMimeType == "text/plain" || imageUri != null || audioUri != null
+    val documentUri = streamUri?.trim()?.takeIf {
+        it.isNotEmpty() && (normalizedMimeType in SUPPORTED_SHARED_DOCUMENT_MIME_TYPES ||
+            normalizedMimeType?.startsWith("text/") == true)
+    }
+    val textAllowed = normalizedMimeType == "text/plain" || imageUri != null || audioUri != null || documentUri != null
     val text = if (textAllowed) {
         val body = sharedText?.toString()?.trim().orEmpty()
         val title = subject?.toString()?.trim().orEmpty()
@@ -43,6 +59,10 @@ fun parseExternalShare(
         null
     }
 
-    return ExternalShareContent(text = text, imageUri = imageUri, audioUri = audioUri)
-        .takeIf { it.text != null || it.imageUri != null || it.audioUri != null }
+    return ExternalShareContent(
+        text = text,
+        imageUri = imageUri,
+        audioUri = audioUri,
+        documentUri = documentUri
+    ).takeIf { it.text != null || it.imageUri != null || it.audioUri != null || it.documentUri != null }
 }

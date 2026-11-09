@@ -3,6 +3,7 @@ package com.birkneo.Renai.ui.chat
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.birkneo.Renai.ai.HFModel
@@ -24,6 +25,7 @@ import com.birkneo.Renai.util.HuggingFaceClient
 import com.birkneo.Renai.util.AppLockThrottlePolicy
 import com.birkneo.Renai.util.AppLockUnlockResult
 import com.birkneo.Renai.util.MediaPersistenceManager
+import com.birkneo.Renai.util.LocalTextDocumentReader
 import com.birkneo.Renai.util.ModelFileStoragePolicy
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -1041,6 +1043,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             var imagePath = content.imageUri
             var audioPath = content.audioUri
+            var document = content.document
             val errors = mutableListOf<String>()
             if (imagePath != null) {
                 val sharedImageUri = imagePath
@@ -1070,6 +1073,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     errors += error.message ?: "Could not save the shared audio. Share it again and retry."
                 }
             }
+            content.documentUri?.let { sharedDocumentUri ->
+                try {
+                    document = withContext(Dispatchers.IO) {
+                        LocalTextDocumentReader.read(getApplication(), Uri.parse(sharedDocumentUri))
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    document = null
+                    errors += error.message ?: "Could not read the shared document. Select it again and retry."
+                }
+            }
 
             if (generation != externalShareGeneration.get()) {
                 withContext(Dispatchers.IO) {
@@ -1080,7 +1095,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             _pendingExternalShare.value = PendingExternalShare(
                 targetSessionId = sessionId,
-                content = content.copy(imageUri = imagePath, audioUri = audioPath),
+                content = content.copy(
+                    imageUri = imagePath,
+                    audioUri = audioPath,
+                    documentUri = null,
+                    document = document
+                ),
                 errorMessage = errors.takeIf { it.isNotEmpty() }?.joinToString(" ")
             )
         }

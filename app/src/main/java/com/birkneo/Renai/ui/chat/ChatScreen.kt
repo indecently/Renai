@@ -190,6 +190,7 @@ fun ChatScreen(
         val consumed = viewModel.consumePendingExternalShare(sessionId) ?: return@LaunchedEffect
         consumed.content.imageUri?.let(viewModel::setPendingImage)
         consumed.content.audioUri?.let(viewModel::setPendingAudio)
+        consumed.content.document?.let(viewModel::setPendingTextDocument)
         consumed.content.text?.let { sharedText ->
             inputText = if (inputText.isBlank()) sharedText else "$inputText\n\n$sharedText"
         }

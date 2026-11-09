@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Accept shared documents in chat
+
+- **Finding:** Users could share text, images, and WAV audio into a fresh chat, while the document picker supported local PDF, DOCX, and text extraction. Files shared from another app did not use that existing document path.
+- **Decision:** Route supported document shares through the same bounded on-device reader and composer review flow as picker-selected documents.
+- **Implementation:** Added share targets for PDF, DOCX, text, JSON, and XML MIME types. `prepareExternalShare` parses incoming documents on an IO dispatcher with `LocalTextDocumentReader`; successful reads become a pending document attachment, while read failures remain visible and the share is not sent automatically.
+- **Validation:** Added parser tests for PDF shares, text files with stream URIs, plain text shares, and rejection of unknown binary MIME types. `testDebugUnitTest` and `assembleDebug` passed. No Android device was connected for share-sheet validation.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Restore exported conversations
 
 - **Finding:** Conversation archives could be exported with attachments but had no restore path, leaving the archive feature one-way.
