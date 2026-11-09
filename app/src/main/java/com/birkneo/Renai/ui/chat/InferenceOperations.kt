@@ -115,31 +115,19 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
         return
     }
 
-    // 3. Cold Start / Session Switch / Config Change: Seed KV Cache with static system prompt + recent DB history
-    val contextBudget = (maxTokensTotal * 0.85).toInt()
-    val baseTokens = gemmaInference.estimateTokens(staticSystemPrompt) + turnOverheadTokens
-    var remainingBudgetForWindow = contextBudget - baseTokens
-
-    // Guarantee at least 400 tokens for recent chat history to prevent context loss
-    if (remainingBudgetForWindow < 400) remainingBudgetForWindow = 400
-
-    val historyToInclude = mutableListOf<String>()
-    val recentMsgs = repository.getRecentMessages(sessionId, 60).reversed()
-
-    val charBudget = (remainingBudgetForWindow * 3.0).toInt()
-    var currentChars = 0
-
-    for (msg in recentMsgs) {
-        if (msg.id == excludeMsgId) continue
-        val messageText = "${msg.role}: ${msg.text}"
-        val msgLength = messageText.length
-
-        if (currentChars + msgLength < charBudget) {
-            historyToInclude.add(0, messageText)
-            currentChars += msgLength
-        } else break
-    }
-
+    // 3. Cold Start / Session Switch / Config Change: reserve KV space for generation,
+    // then use the engine's token estimate to fit the newest contiguous transcript suffix.
+    val inputContextLimit = (maxTokensTotal * 0.82).toInt() - maxGenTokens
+    val historySectionPrefix = "\n\nRECENT CONVERSATION HISTORY:\n"
+    val baseTokens = gemmaInference.estimateTokens(staticSystemPrompt + historySectionPrefix) + turnOverheadTokens
+    val remainingBudgetForWindow = (inputContextLimit - baseTokens).coerceAtLeast(0)
+    val chronologicalMessages = repository.getRecentMessages(sessionId, 60)
+        .filterNot { it.id == excludeMsgId }
+    val historyToInclude = com.birkneo.Renai.ai.ConversationHistoryWindow.selectMostRecent(
+        chronologicalMessages = chronologicalMessages,
+        tokenBudget = remainingBudgetForWindow,
+        estimateTokens = gemmaInference::estimateTokens
+    )
     val recentHistoryText = historyToInclude.joinToString("\n")
 
     val seededSystemPrompt = PromptArchitect.constructStaticSystemPrompt(
