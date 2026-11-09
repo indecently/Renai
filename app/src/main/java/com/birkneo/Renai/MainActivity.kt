@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
     private val _assistantIntentConsumed = MutableStateFlow(false)
     private val lockTimeoutHandler = Handler(Looper.getMainLooper())
     private var activeChatViewModel: ChatViewModel? = null
+    private var appScreenLockEnabled = false
     private var backgroundedAtElapsedRealtime: Long? = null
     private val relockAfterBackground = Runnable {
         relockForBackground()
@@ -98,6 +100,18 @@ class MainActivity : ComponentActivity() {
         if (AppLockLifecyclePolicy.shouldRelock(backgroundedAt, SystemClock.elapsedRealtime())) {
             relockForBackground()
         }
+    }
+
+    override fun onPause() {
+        if (appScreenLockEnabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     override fun onStop() {
@@ -170,6 +184,7 @@ class MainActivity : ComponentActivity() {
                 val lockEnabled by settingsManager.appLockEnabled
                     .map<Boolean, Boolean?> { it }
                     .collectAsState(initial = null)
+                appScreenLockEnabled = lockEnabled == true
 
                 val currentIntent by intentFlow.collectAsState()
                 val isIntentConsumed by _assistantIntentConsumed.collectAsState()

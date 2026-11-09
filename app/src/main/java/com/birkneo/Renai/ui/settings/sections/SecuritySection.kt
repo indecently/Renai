@@ -161,7 +161,7 @@ fun SecuritySection(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("App Screen Lock", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "Locks after 30 seconds in the background. This passcode does not encrypt on-device database storage; rely on Android device lock for physical security.",
+                        "Hides task previews while away and locks after 30 seconds. This passcode does not encrypt database storage; rely on Android device lock for physical security.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline
                     )

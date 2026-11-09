@@ -21,7 +21,7 @@ Database messages and the active streaming response have separate flows. This ke
 
 The home search filters session titles and searches persisted message text, text-document names/content, and RAM-only incognito messages. Database search returns a bounded match excerpt so large attached documents are not loaded into the session-list UI; opening a content result scrolls to the matching message.
 
-When App Screen Lock is enabled, the root waits for its persisted setting before rendering app content, avoiding a brief unlocked frame during cold start. Leaving the app relocks it after a 30-second background grace period. The passcode protects access to the UI; it does not encrypt Room database contents.
+When App Screen Lock is enabled, the root waits for its persisted setting before rendering app content, avoiding a brief unlocked frame during cold start. The activity suppresses task snapshots while paused and relocks after a 30-second background grace period. The passcode protects access to the UI; it does not encrypt Room database contents.
 
 Message actions can branch a conversation at any persisted message. The branch contains only the chronological prefix through that point, copies attachments by reference, retains persona and reasoning settings, and starts without long-term memory or a continuity digest that could contain later-turn facts. Regular branches insert the session and transcript in one Room transaction; incognito branches keep transcript content in volatile state.
 

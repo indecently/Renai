@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Hide protected task previews while away
+
+- **Finding:** Background relock protects the next app frame, but Android may capture a task preview as the activity pauses, before the 30-second timeout expires.
+- **Decision:** Suppress screenshots only while the lock-enabled activity is paused, preserving ordinary screenshots while the user is in the app.
+- **Implementation:** MainActivity applies `FLAG_SECURE` on pause when App Screen Lock is enabled and clears it on resume. The existing Security helper now explains that task previews are hidden.
+- **Validation:** Full `testDebugUnitTest assembleDebug` passed. No device was available to inspect the Recents thumbnail behavior.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Wait for persisted app-lock state on cold start
 
 - **Finding:** The root activity collected `appLockEnabled` with an initial value of `false`. If the persisted value was `true`, Compose could briefly render chats before DataStore delivered the real setting.
