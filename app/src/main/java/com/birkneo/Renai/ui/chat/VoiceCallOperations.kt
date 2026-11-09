@@ -1,6 +1,7 @@
 package com.birkneo.Renai.ui.chat
 
 import androidx.lifecycle.viewModelScope
+import com.birkneo.Renai.ai.ConversationBudgetPolicy
 import com.birkneo.Renai.ai.LtmConsolidator
 import com.birkneo.Renai.ai.ModelPersistenceService
 import com.birkneo.Renai.ai.ModelStatus
@@ -228,7 +229,11 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                     } else emptyList()
                 } else emptyList()
 
-                val allRecentChrono = repository.getRecentMessages(sessionId, 80)
+                val episodicScanLimit = ConversationBudgetPolicy.historyScanLimit(
+                    gemmaInference.currentMaxTokens,
+                    baselineLimit = 80
+                )
+                val allRecentChrono = repository.getRecentMessages(sessionId, episodicScanLimit)
                 val episodicCandidates = LtmConsolidator.buildEpisodicExchangeChunks(
                     allMessagesChronological = allRecentChrono,
                     seededMessageCount = 10,

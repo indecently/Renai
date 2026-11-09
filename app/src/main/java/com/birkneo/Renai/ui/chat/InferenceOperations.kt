@@ -130,7 +130,8 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     val historySectionPrefix = "\n\nRECENT CONVERSATION HISTORY:\n"
     val baseTokens = gemmaInference.estimateTokens(staticSystemPrompt + historySectionPrefix) + turnOverheadTokens
     val remainingBudgetForWindow = (inputContextLimit - baseTokens).coerceAtLeast(0)
-    val chronologicalMessages = repository.getRecentMessages(sessionId, 60)
+    val historyScanLimit = ConversationBudgetPolicy.historyScanLimit(maxTokensTotal, baselineLimit = 60)
+    val chronologicalMessages = repository.getRecentMessages(sessionId, historyScanLimit)
         .filterNot { it.id == excludeMsgId }
     val historyToInclude = com.birkneo.Renai.ai.ConversationHistoryWindow.selectMostRecent(
         chronologicalMessages = chronologicalMessages,
@@ -252,7 +253,11 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
             } else emptyList()
 
             // 1b. Small-to-Big Episodic Chat Recall from older turns outside the recent window
-            val allRecentChrono = repository.getRecentMessages(sessionId, 80)
+            val episodicScanLimit = ConversationBudgetPolicy.historyScanLimit(
+                gemmaInference.currentMaxTokens,
+                baselineLimit = 80
+            )
+            val allRecentChrono = repository.getRecentMessages(sessionId, episodicScanLimit)
             val episodicCandidates = com.birkneo.Renai.ai.LtmConsolidator.buildEpisodicExchangeChunks(
                 allMessagesChronological = allRecentChrono,
                 seededMessageCount = 10,

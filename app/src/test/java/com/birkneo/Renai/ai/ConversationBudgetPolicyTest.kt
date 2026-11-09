@@ -14,6 +14,15 @@ class ConversationBudgetPolicyTest {
     }
 
     @Test
+    fun transcriptScanWindowScalesAboveBaselineContextAndIsBounded() {
+        assertEquals(60, ConversationBudgetPolicy.historyScanLimit(2_048, baselineLimit = 60))
+        assertEquals(60, ConversationBudgetPolicy.historyScanLimit(4_096, baselineLimit = 60))
+        assertEquals(124, ConversationBudgetPolicy.historyScanLimit(8_192, baselineLimit = 60))
+        assertEquals(144, ConversationBudgetPolicy.historyScanLimit(8_192, baselineLimit = 80))
+        assertEquals(512, ConversationBudgetPolicy.historyScanLimit(Int.MAX_VALUE, baselineLimit = 80))
+    }
+
+    @Test
     fun headroomIncludesExistingPromptNextTurnAndGenerationReserve() {
         assertTrue(ConversationBudgetPolicy.hasHeadroom(500, 150, 170, 1_000))
         assertFalse(ConversationBudgetPolicy.hasHeadroom(501, 150, 170, 1_000))

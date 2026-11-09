@@ -16,6 +16,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed, including the full JVM unit suite and debug APK packaging. `adb devices -l` found no connected device, so voice behavior was not device-tested.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Capacity-aware transcript scans
+
+- **Finding:** Text-history seeding and episodic recall searched fixed windows of 60 and 80 messages. Larger engines could retrieve more context but could not consider older turns beyond those fixed candidate windows.
+- **Decision:** Increase transcript scan depth by one candidate message per 64 additional context tokens above 4K, preserving the existing lower-capacity windows and limiting scans to 512 messages.
+- **Implementation:** Added a bounded scan-limit policy and applied it to cold history seeding plus episodic recall in both text and voice turns.
+- **Validation:** `testDebugUnitTest assembleDebug` passed for the full JVM test suite and debug APK.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Trustworthy truncated workspace excerpts
 
 - **Finding:** When the formatted workspace context exceeded its character cap, the formatter cut the serialized section at an arbitrary character. This could split a source line and retain a header that claimed the original full line range.
