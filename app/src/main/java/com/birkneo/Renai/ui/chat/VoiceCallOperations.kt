@@ -202,13 +202,14 @@ private fun ChatViewModel.processVoiceCallUserTurn(
 
             // 2. Execute 3-Tier Extended RAG Pre-Pass (Semantic LTM + Episodic Chat Recall + Workspace Context)
             val ragStartMs = System.currentTimeMillis()
+            val retrievalBudget = com.birkneo.Renai.ai.ExtendedContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
             val session = repository.getSessionById(sessionId)
             val fullLtm = session?.longTermMemory ?: ""
 
             val relevantLtmFragments = if (fullLtm.isNotEmpty() && cleanUserText.isNotBlank()) {
                 val chunks = LtmConsolidator.splitIntoAtomicFragments(fullLtm)
                 if (chunks.isNotEmpty()) {
-                    embeddingInference.rankFragments(cleanUserText, chunks, topK = 5)
+                    embeddingInference.rankFragments(cleanUserText, chunks, topK = retrievalBudget.ltmFactTopK)
                 } else emptyList()
             } else emptyList()
 
@@ -219,7 +220,7 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                 excludeMsgId = userMsgId
             )
             val relevantEpisodicFragments = if (episodicCandidates.isNotEmpty() && cleanUserText.isNotBlank()) {
-                embeddingInference.rankFragments(cleanUserText, episodicCandidates, topK = 2)
+                embeddingInference.rankFragments(cleanUserText, episodicCandidates, topK = retrievalBudget.episodicTopK)
             } else emptyList()
 
             val isWorkspaceOn = settingsManager.workspaceEnabled.first()
@@ -236,10 +237,10 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                     val matched = ragPipeline.retrieveExtendedContext(
                         query = cleanUserText,
                         files = workspaceFiles,
-                        topK = 2,
+                        topK = retrievalBudget.workspaceTopK,
                         enableParentExpansion = true
                     )
-                    ragPipeline.formatExtendedContext(matched, maxChars = 900)
+                    ragPipeline.formatExtendedContext(matched, maxChars = retrievalBudget.voiceWorkspaceMaxChars)
                 } else ""
             } else ""
 

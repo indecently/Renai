@@ -28,6 +28,8 @@ Message rendering is divided into focused components under `ui/chat/components/`
 
 `LtmConsolidator` extracts tagged atomic facts, deduplicates or supersedes related facts, and constructs episodic exchanges. `EmbeddingInference` combines verified MediaPipe embeddings with lexical retrieval and diversity selection. The tokenizer fallback explicitly reports itself as unverified (`isSemanticVerified = false`), and dense retrieval is gated on verified embeddings, falling back to enhanced lexical matching when unverified.
 
+`ExtendedContextBudget` scales LTM, episodic, and workspace retrieval allowances with the active engine context capacity. Low-memory devices retain the conservative baseline; larger windows can attach more retrieved evidence to chat and voice turns.
+
 ## Voice and media
 
 `VoiceSttEngine` combines microphone capture, Silero voice activity detection, Android speech recognition, and raw-audio fallback. It prefers on-device recognition, but the standard Android recognizer may use a network service.

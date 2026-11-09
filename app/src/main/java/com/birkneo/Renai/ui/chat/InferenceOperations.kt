@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.birkneo.Renai.ai.ModelPersistenceService
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.ai.PromptArchitect
+import com.birkneo.Renai.ai.ExtendedContextBudget
 import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
 import kotlinx.coroutines.delay
@@ -32,6 +33,7 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     val minP = settingsManager.minP.first()
     val repeatPenalty = settingsManager.repeatPenalty.first()
     val maxTokensTotal = gemmaInference.currentMaxTokens
+    val retrievalBudget = ExtendedContextBudget.forTokenCapacity(maxTokensTotal)
     val runtimeBridgeDesc = gemmaInference.getRuntimeBridgeSummary()
     val transpilerReport = gemmaInference.lastTranspilationResult
 
@@ -48,13 +50,13 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     // 1. Semantic + Lexical Hybrid RAG Retrieval over discrete LtmFactEntity rows (injected dynamically into the active user turn)
     val ragStartTime = System.currentTimeMillis()
     val relevantLtmFragments = precalculatedRagFragments ?: if (activeLtmFacts.isNotEmpty() && userInput.isNotBlank()) {
-        val rankedFacts = embeddingInference.rankLtmFacts(userInput, activeLtmFacts, topK = 5)
+        val rankedFacts = embeddingInference.rankLtmFacts(userInput, activeLtmFacts, topK = retrievalBudget.ltmFactTopK)
         repository.recordLtmFactAccess(sessionId, rankedFacts.map { it.id })
         rankedFacts.map { it.toTaggedLine() }
     } else if (fullLtm.isNotEmpty() && userInput.isNotBlank()) {
         val chunks = splitLtmIntoFragments(fullLtm)
         if (chunks.isNotEmpty()) {
-            embeddingInference.rankFragments(userInput, chunks, topK = 5)
+            embeddingInference.rankFragments(userInput, chunks, topK = retrievalBudget.ltmFactTopK)
         } else emptyList()
     } else emptyList()
     val episodicFragments = precalculatedEpisodicFragments ?: emptyList()
@@ -199,12 +201,13 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
     inferenceJob = viewModelScope.launch {
         // PERF: Move heavy processing to a background thread to keep UI thread idle for drawing
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val retrievalBudget = ExtendedContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
             
             // 1. Extended RAG Pre-pass (Discrete LtmFactEntity rows + Episodic Chat History + Optional Workspace Code Context)
             // Computed OUTSIDE the engine lock so the AI engine remains free while doing retrieval.
             val activeLtmFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
             val relevantLtmFragments = if (activeLtmFacts.isNotEmpty() && text.isNotBlank()) {
-                val rankedFacts = embeddingInference.rankLtmFacts(text, activeLtmFacts, topK = 5)
+                val rankedFacts = embeddingInference.rankLtmFacts(text, activeLtmFacts, topK = retrievalBudget.ltmFactTopK)
                 repository.recordLtmFactAccess(sessionId, rankedFacts.map { it.id })
                 rankedFacts.map { it.toTaggedLine() }
             } else emptyList()
@@ -217,7 +220,7 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                 excludeMsgId = currentMsgId
             )
             val relevantEpisodicFragments = if (episodicCandidates.isNotEmpty() && text.isNotBlank()) {
-                embeddingInference.rankFragments(text, episodicCandidates, topK = 2)
+                embeddingInference.rankFragments(text, episodicCandidates, topK = retrievalBudget.episodicTopK)
             } else emptyList()
 
             // 1c. Cross-Workspace Extended RAG (when Workspace is enabled and query references active project files/code)
@@ -235,10 +238,10 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                     val matchedChunks = ragPipeline.retrieveExtendedContext(
                         query = text,
                         files = workspaceFiles,
-                        topK = 2,
+                        topK = retrievalBudget.workspaceTopK,
                         enableParentExpansion = true
                     )
-                    ragPipeline.formatExtendedContext(matchedChunks, maxChars = 1100)
+                    ragPipeline.formatExtendedContext(matchedChunks, maxChars = retrievalBudget.workspaceMaxChars)
                 } else ""
             } else ""
 
