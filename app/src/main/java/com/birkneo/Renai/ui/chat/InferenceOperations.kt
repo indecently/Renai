@@ -27,8 +27,9 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     excludeMsgId: String? = null,
     precalculatedRagFragments: List<String>? = null,
     precalculatedEpisodicFragments: List<String>? = null,
-    precalculatedWorkspaceContext: String = ""
-) {
+    precalculatedWorkspaceContext: String = "",
+    voiceCallMode: Boolean = false
+): String {
     val temp = settingsManager.temperature.first()
     val topK = settingsManager.topK.first()
     val topP = settingsManager.topP.first()
@@ -73,35 +74,72 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
         conversationDigest = conversationDigest.text,
         webBrowsingEnabled = isWebEnabled
     )
-    val activeTurnPreview = PromptArchitect.constructUserTurnPrompt(
-        userInput = userInput,
-        relevantLtmFragments = relevantLtmFragments,
-        episodicRecallFragments = episodicFragments,
-        extendedWorkspaceContext = precalculatedWorkspaceContext,
-        isReasoningMode = session?.isReasoningMode
+    val activeTurnReasoningMode = if (voiceCallMode) false else session?.isReasoningMode
+    val maxGenTokens = ConversationBudgetPolicy.generationReserve(
+        contextLimit = maxTokensTotal,
+        configuredGenerationTokens = maxTokensTotal,
+        isGguf = gemmaInference.getActiveEngineType() == com.birkneo.Renai.ai.engine.EngineType.GGUF
     )
-
-    val turnOverheadTokens = gemmaInference.estimateTokens(activeTurnPreview)
-    val maxGenTokens = (maxTokensTotal * 0.35).toInt().coerceAtLeast(512)
+    val inputContextLimit = ConversationBudgetPolicy.inputTokenLimit(maxTokensTotal, maxGenTokens)
+    val historySectionPrefix = "\n\nRECENT CONVERSATION HISTORY:\n"
+    val minimumTurnTokens = gemmaInference.estimateTokens(
+        PromptArchitect.constructUserTurnPrompt(
+            userInput = userInput,
+            voiceCallMode = voiceCallMode,
+            isReasoningMode = activeTurnReasoningMode
+        )
+    )
+    val coldTurnBudget = ConversationBudgetPolicy.coldTurnTokenBudget(
+        inputLimit = inputContextLimit,
+        staticPromptTokens = gemmaInference.estimateTokens(staticSystemPrompt),
+        historySectionTokens = gemmaInference.estimateTokens(historySectionPrefix),
+        minimumTurnTokens = minimumTurnTokens
+    )
     val currentWarmTokens = ConversationBudgetPolicy.warmTokenCount(
         runtimeTokenCount = gemmaInference.currentConversationTokenCount(),
         estimatedTokenCount = sessionWarmTokens[sessionId] ?: 0
     )
-    val hasSufficientKvHeadroom = ConversationBudgetPolicy.hasHeadroom(
-        currentTokens = currentWarmTokens,
-        nextTurnTokens = turnOverheadTokens,
-        generationReserve = maxGenTokens,
-        contextLimit = maxTokensTotal
-    )
-
-    val isKvCacheWarm = inferenceSessionId == sessionId &&
+    val warmCandidate = inferenceSessionId == sessionId &&
         cachedSystemPrompt == staticSystemPrompt &&
         cachedTemperature == temp &&
         cachedTopK == topK &&
         cachedTopP == topP &&
         cachedMaxTokens == maxTokensTotal &&
-        hasSufficientKvHeadroom &&
         gemmaInference.isConversationActive()
+
+    fun buildActiveTurn(maxTokens: Int) = PromptArchitect.constructUserTurnPrompt(
+        userInput = userInput,
+        relevantLtmFragments = relevantLtmFragments,
+        episodicRecallFragments = episodicFragments,
+        extendedWorkspaceContext = precalculatedWorkspaceContext,
+        voiceCallMode = voiceCallMode,
+        isReasoningMode = activeTurnReasoningMode,
+        maxTokens = maxTokens,
+        estimateTokens = gemmaInference::estimateTokens
+    )
+
+    var activeTurnPreview = buildActiveTurn(
+        if (warmCandidate) ConversationBudgetPolicy.remainingTurnTokenBudget(inputContextLimit, currentWarmTokens)
+        else coldTurnBudget
+    )
+    var turnOverheadTokens = gemmaInference.estimateTokens(activeTurnPreview)
+    var hasSufficientKvHeadroom = ConversationBudgetPolicy.hasHeadroom(
+        currentTokens = currentWarmTokens,
+        nextTurnTokens = turnOverheadTokens,
+        generationReserve = maxGenTokens,
+        contextLimit = maxTokensTotal
+    )
+    if (warmCandidate && !hasSufficientKvHeadroom) {
+        activeTurnPreview = buildActiveTurn(coldTurnBudget)
+        turnOverheadTokens = gemmaInference.estimateTokens(activeTurnPreview)
+        hasSufficientKvHeadroom = ConversationBudgetPolicy.hasHeadroom(
+            currentTokens = currentWarmTokens,
+            nextTurnTokens = turnOverheadTokens,
+            generationReserve = maxGenTokens,
+            contextLimit = maxTokensTotal
+        )
+    }
+    val isKvCacheWarm = warmCandidate && hasSufficientKvHeadroom
 
     if (isKvCacheWarm) {
         val turnTokens = gemmaInference.estimateTokens(activeTurnPreview)
@@ -122,13 +160,11 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
                 Conversation Continuity Note: ${conversationDigest.text.length} chars
             """.trimIndent()
         )
-        return
+        return activeTurnPreview
     }
 
     // 3. Cold Start / Session Switch / Config Change: reserve KV space for generation,
     // then use the engine's token estimate to fit the newest contiguous transcript suffix.
-    val inputContextLimit = (maxTokensTotal * 0.82).toInt() - maxGenTokens
-    val historySectionPrefix = "\n\nRECENT CONVERSATION HISTORY:\n"
     val baseTokens = gemmaInference.estimateTokens(staticSystemPrompt + historySectionPrefix) + turnOverheadTokens
     val remainingBudgetForWindow = (inputContextLimit - baseTokens).coerceAtLeast(0)
     val historyScanLimit = ConversationBudgetPolicy.historyScanLimit(maxTokensTotal, baselineLimit = 60)
@@ -193,6 +229,7 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
         runtimeTokenCount = gemmaInference.currentConversationTokenCount(),
         estimatedTokenCount = gemmaInference.estimateTokens(seededSystemPrompt)
     )
+    return activeTurnPreview
 }
 
 internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, audioUri: String?, currentMsgId: String? = null) {
@@ -299,7 +336,7 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                     while (!success && retryCount <= maxRetries) {
                         try {
                             // Ensure static system prompt is initialized while preserving KV cache across turns
-                            prepareInferenceForSession(
+                            val activeTurnPrompt = prepareInferenceForSession(
                                 sessionId = sessionId,
                                 userInput = turnText,
                                 excludeMsgId = currentMsgId,
@@ -330,14 +367,6 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                                 var tokenCount = 0
 
                                 // Inject dynamic RAG context into the active user turn to keep KV cache warm
-                                val activeTurnPrompt = PromptArchitect.constructUserTurnPrompt(
-                                    userInput = turnText,
-                                    relevantLtmFragments = relevantLtmFragments,
-                                    episodicRecallFragments = relevantEpisodicFragments,
-                                    extendedWorkspaceContext = extendedWorkspaceContext,
-                                    isReasoningMode = isDeepReasoning
-                                )
-
                                 val customStopTokens = gemmaInference.lastInspectedGgufMetadata?.stopTokens ?: emptyList()
 
                                 gemmaInference.sendMessage(activeTurnPrompt, imageUri, modelAudioUri)?.collect { token ->

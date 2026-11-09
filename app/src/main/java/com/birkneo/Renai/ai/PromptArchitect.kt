@@ -100,7 +100,9 @@ object PromptArchitect {
         extendedWorkspaceContext: String = "",
         webObservation: String = "",
         voiceCallMode: Boolean = false,
-        isReasoningMode: Boolean? = null
+        isReasoningMode: Boolean? = null,
+        maxTokens: Int = Int.MAX_VALUE,
+        estimateTokens: ((String) -> Int)? = null
     ): String {
         val hasContext = voiceCallMode ||
             relevantLtmFragments.isNotEmpty() ||
@@ -111,7 +113,7 @@ object PromptArchitect {
         if (!hasContext && isReasoningMode == null) {
             return userInput
         }
-        return buildString {
+        val fullPrompt = buildString {
             if (relevantLtmFragments.isNotEmpty()) {
                 append("[RELEVANT HISTORICAL CONTEXT & FACTS]\n")
                 relevantLtmFragments.forEach { fragment ->
@@ -147,5 +149,72 @@ object PromptArchitect {
             }
             append(userInput)
         }
+        val tokenEstimator = estimateTokens ?: return fullPrompt
+        if (maxTokens > 0 && tokenEstimator(fullPrompt).coerceAtLeast(0) <= maxTokens) return fullPrompt
+
+        val selectedLtm = mutableListOf<String>()
+        val selectedEpisodes = mutableListOf<String>()
+        var selectedWorkspace = ""
+        var selectedWeb = ""
+        var selectedPrompt = renderBudgetedTurnPrompt(
+            userInput, selectedLtm, selectedEpisodes, selectedWorkspace, selectedWeb,
+            voiceCallMode, isReasoningMode
+        )
+
+        fun accept(candidate: String, apply: () -> Unit) {
+            if (tokenEstimator(candidate).coerceAtLeast(0) <= maxTokens) {
+                apply()
+                selectedPrompt = candidate
+            }
+        }
+
+        // Preserve the user's turn and task-specific evidence before older conversational recall.
+        if (webObservation.isNotBlank()) {
+            val candidate = renderBudgetedTurnPrompt(
+                userInput, selectedLtm, selectedEpisodes, selectedWorkspace, webObservation,
+                voiceCallMode, isReasoningMode
+            )
+            accept(candidate) { selectedWeb = webObservation }
+        }
+        if (extendedWorkspaceContext.isNotBlank()) {
+            val candidate = renderBudgetedTurnPrompt(
+                userInput, selectedLtm, selectedEpisodes, extendedWorkspaceContext, selectedWeb,
+                voiceCallMode, isReasoningMode
+            )
+            accept(candidate) { selectedWorkspace = extendedWorkspaceContext }
+        }
+        for (fragment in relevantLtmFragments) {
+            val candidate = renderBudgetedTurnPrompt(
+                userInput, selectedLtm + fragment, selectedEpisodes, selectedWorkspace, selectedWeb,
+                voiceCallMode, isReasoningMode
+            )
+            accept(candidate) { selectedLtm += fragment }
+        }
+        for (episode in episodicRecallFragments) {
+            val candidate = renderBudgetedTurnPrompt(
+                userInput, selectedLtm, selectedEpisodes + episode, selectedWorkspace, selectedWeb,
+                voiceCallMode, isReasoningMode
+            )
+            accept(candidate) { selectedEpisodes += episode }
+        }
+        return selectedPrompt
     }
+
+    private fun renderBudgetedTurnPrompt(
+        userInput: String,
+        ltmFragments: List<String>,
+        episodicFragments: List<String>,
+        workspaceContext: String,
+        webContext: String,
+        voiceCallMode: Boolean,
+        isReasoningMode: Boolean?
+    ): String = constructUserTurnPrompt(
+        userInput = userInput,
+        relevantLtmFragments = ltmFragments,
+        episodicRecallFragments = episodicFragments,
+        extendedWorkspaceContext = workspaceContext,
+        webObservation = webContext,
+        voiceCallMode = voiceCallMode,
+        isReasoningMode = isReasoningMode
+    )
 }

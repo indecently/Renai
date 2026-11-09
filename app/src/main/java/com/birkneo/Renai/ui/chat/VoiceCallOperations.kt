@@ -5,7 +5,6 @@ import com.birkneo.Renai.ai.ConversationBudgetPolicy
 import com.birkneo.Renai.ai.LtmConsolidator
 import com.birkneo.Renai.ai.ModelPersistenceService
 import com.birkneo.Renai.ai.ModelStatus
-import com.birkneo.Renai.ai.PromptArchitect
 import com.birkneo.Renai.ai.WorkspaceContextQueryPolicy
 import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
@@ -285,13 +284,14 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                         try {
                             ModelPersistenceService.updateStatus(getApplication(), true)
 
-                            prepareInferenceForSession(
+                            val turnPrompt = prepareInferenceForSession(
                                 sessionId = sessionId,
                                 userInput = cleanUserText,
                                 excludeMsgId = userMsgId,
                                 precalculatedRagFragments = relevantLtmFragments,
                                 precalculatedEpisodicFragments = relevantEpisodicFragments,
-                                precalculatedWorkspaceContext = extendedWorkspaceContext
+                                precalculatedWorkspaceContext = extendedWorkspaceContext,
+                                voiceCallMode = true
                             )
 
                             if (modelStatus.value !is ModelStatus.Ready) {
@@ -301,15 +301,6 @@ private fun ChatViewModel.processVoiceCallUserTurn(
                             }
                                 return@withLock
                             }
-
-                            val turnPrompt = PromptArchitect.constructUserTurnPrompt(
-                                userInput = cleanUserText,
-                                relevantLtmFragments = relevantLtmFragments,
-                                episodicRecallFragments = relevantEpisodicFragments,
-                                extendedWorkspaceContext = extendedWorkspaceContext,
-                                voiceCallMode = true,
-                                isReasoningMode = false
-                            )
 
                             // Start the incremental clause-streaming TTS turn
                             ttsManager.startStreamingTurn(

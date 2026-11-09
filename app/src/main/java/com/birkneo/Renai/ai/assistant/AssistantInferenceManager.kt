@@ -615,22 +615,57 @@ class AssistantInferenceManager(
                         conversationDigest = conversationDigest.text,
                         webBrowsingEnabled = isWebEnabled
                     )
-                    val activeTurnPrompt = PromptArchitect.constructUserTurnPrompt(
+                    val maxGenTokens = ConversationBudgetPolicy.generationReserve(
+                        contextLimit = maxTokensTotal,
+                        configuredGenerationTokens = maxTokensTotal,
+                        isGguf = gemmaInference.getActiveEngineType() == com.birkneo.Renai.ai.engine.EngineType.GGUF
+                    )
+                    val inputContextLimit = ConversationBudgetPolicy.inputTokenLimit(maxTokensTotal, maxGenTokens)
+                    val historySectionPrefix = "\n\nRECENT CONVERSATION HISTORY:\n"
+                    val minimumTurnTokens = gemmaInference.estimateTokens(
+                        PromptArchitect.constructUserTurnPrompt(
+                            userInput = trimmed,
+                            isReasoningMode = session?.isReasoningMode ?: false
+                        )
+                    )
+                    val coldTurnBudget = ConversationBudgetPolicy.coldTurnTokenBudget(
+                        inputLimit = inputContextLimit,
+                        staticPromptTokens = gemmaInference.estimateTokens(staticSystemPrompt),
+                        historySectionTokens = gemmaInference.estimateTokens(historySectionPrefix),
+                        minimumTurnTokens = minimumTurnTokens
+                    )
+                    val warmCandidate = lastSeededSessionId == sessionId &&
+                        lastSeededSystemPrompt == staticSystemPrompt &&
+                        gemmaInference.isConversationActive()
+                    val currentWarmTokens = ConversationBudgetPolicy.warmTokenCount(
+                        runtimeTokenCount = gemmaInference.currentConversationTokenCount(),
+                        estimatedTokenCount = 0
+                    )
+
+                    fun buildActiveTurn(maxTokens: Int) = PromptArchitect.constructUserTurnPrompt(
                         userInput = trimmed,
                         relevantLtmFragments = relevantLtmFragments,
                         episodicRecallFragments = episodicFragments,
                         extendedWorkspaceContext = screenContextBlock,
-                        isReasoningMode = session?.isReasoningMode ?: false
+                        isReasoningMode = session?.isReasoningMode ?: false,
+                        maxTokens = maxTokens,
+                        estimateTokens = gemmaInference::estimateTokens
                     )
 
-                    val needsReseed = lastSeededSessionId != sessionId ||
-                        lastSeededSystemPrompt != staticSystemPrompt ||
-                        !gemmaInference.isConversationActive()
+                    var activeTurnPrompt = buildActiveTurn(
+                        if (warmCandidate) ConversationBudgetPolicy.remainingTurnTokenBudget(inputContextLimit, currentWarmTokens)
+                        else coldTurnBudget
+                    )
+                    val hasWarmHeadroom = ConversationBudgetPolicy.hasHeadroom(
+                        currentTokens = currentWarmTokens,
+                        nextTurnTokens = gemmaInference.estimateTokens(activeTurnPrompt),
+                        generationReserve = maxGenTokens,
+                        contextLimit = maxTokensTotal
+                    )
+                    val needsReseed = !warmCandidate || !hasWarmHeadroom
+                    if (warmCandidate && needsReseed) activeTurnPrompt = buildActiveTurn(coldTurnBudget)
 
                     if (needsReseed) {
-                        val maxGenTokens = (maxTokensTotal * 0.35).toInt().coerceAtLeast(512)
-                        val inputContextLimit = (maxTokensTotal * 0.82).toInt() - maxGenTokens
-                        val historySectionPrefix = "\n\nRECENT CONVERSATION HISTORY:\n"
                         val baseTokens = gemmaInference.estimateTokens(staticSystemPrompt + historySectionPrefix) +
                             gemmaInference.estimateTokens(activeTurnPrompt)
                         val historyBudget = (inputContextLimit - baseTokens).coerceAtLeast(0)

@@ -79,3 +79,11 @@
 - **Implementation:** Added optional match-line metadata to `CodeChunk`, propagate it through expansion/merge, and make bounded code excerpts center on the match. Existing non-expanded excerpts keep their prior leading-line behavior.
 - **Validation:** Added regression coverage for retaining a tail-positioned seven-line match, accurate excerpt headers, and match-range preservation after merging. Full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** A 260-character fixture could not contain the full seven-line match plus both omission markers and header. Increased the fixture allowance to 330 characters so the regression exercises the intended case where the match range fits.
+
+## 2026-11-09 — Unified turn-level context budgeting
+
+- **Finding:** LTM, episodic, workspace, and web retrieval each had independent limits. Their combined user-turn prompt could exceed the remaining input space after the static prompt and generation reserve. Cold seeding would then drop transcript history to zero without making the current turn fit; the Android assistant also reused warm KV state without checking projected headroom.
+- **Decision:** Budget the assembled turn with the active engine's token estimator. Preserve the user message, then include web and workspace evidence, ranked LTM facts, and episodic recall in that order while each whole context item fits. For cold starts, share remaining input space between the active turn and transcript history; for warm turns, cap against remaining KV headroom and reseed when needed.
+- **Implementation:** Added token-aware context selection to `PromptArchitect`, shared input/generation budget calculations to `ConversationBudgetPolicy`, and reused the exact fitted prompt for generation in chat and voice. The Android assistant now applies the same fit and checks warm-context headroom before deciding whether to reseed. GGUF reserves the output allowance used by the conversation reset path; LiteRT retains its 35% reserve.
+- **Validation:** Added context-priority and budget-policy tests. Full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

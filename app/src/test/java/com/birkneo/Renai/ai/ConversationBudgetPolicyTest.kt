@@ -14,6 +14,29 @@ class ConversationBudgetPolicyTest {
     }
 
     @Test
+    fun turnPromptBudgetLeavesRoomForGenerationAndSharesColdInputWithHistory() {
+        assertEquals(1_925, ConversationBudgetPolicy.inputTokenLimit(4_096, generationReserve = 1_433))
+        assertEquals(
+            600,
+            ConversationBudgetPolicy.coldTurnTokenBudget(
+                inputLimit = 1_925,
+                staticPromptTokens = 800,
+                historySectionTokens = 20,
+                minimumTurnTokens = 600
+            )
+        )
+        assertEquals(0, ConversationBudgetPolicy.remainingTurnTokenBudget(1_000, 1_200))
+    }
+
+    @Test
+    fun generationReserveMatchesGgufOutputClampAndLitertPolicy() {
+        assertEquals(1_024, ConversationBudgetPolicy.generationReserve(2_048, 4_096, isGguf = true))
+        assertEquals(512, ConversationBudgetPolicy.generationReserve(8_192, 512, isGguf = true))
+        assertEquals(4_096, ConversationBudgetPolicy.generationReserve(8_192, 8_192, isGguf = true))
+        assertEquals(2_867, ConversationBudgetPolicy.generationReserve(8_192, 512, isGguf = false))
+    }
+
+    @Test
     fun transcriptScanWindowScalesAboveBaselineContextAndIsBounded() {
         assertEquals(60, ConversationBudgetPolicy.historyScanLimit(2_048, baselineLimit = 60))
         assertEquals(60, ConversationBudgetPolicy.historyScanLimit(4_096, baselineLimit = 60))
