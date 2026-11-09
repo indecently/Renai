@@ -253,6 +253,12 @@ class WorkspaceRagPipelineTest {
         assertEquals(2, originalIndex.chunksByKey.size)
         assertEquals(originalIndex.chunksByKey.keys, shiftedIndex.chunksByKey.keys)
         assertEquals(originalIndex.contentHashByKey, shiftedIndex.contentHashByKey)
+        for (stableKey in originalIndex.chunksByKey.keys) {
+            assertNotEquals(
+                originalIndex.legacyKeyByChunkKey[stableKey],
+                shiftedIndex.legacyKeyByChunkKey[stableKey]
+            )
+        }
     }
 
     @Test

@@ -151,3 +151,11 @@
 - **Implementation:** Added deterministic content-based chunk keys and update persisted line ranges when a chunk shifts. Line-range refreshes preserve existing vectors even when semantic embedding is unavailable.
 - **Validation:** Added regression coverage for line-shift stability and duplicate-chunk identity. Full `testDebugUnitTest assembleDebug` passed after fixing vector preservation in the metadata-only path.
 - **Experiments / unsuccessful attempts:** The first metadata-refresh draft would have replaced a cached vector with an empty BLOB when dense retrieval was unavailable; changed it to carry forward the stored vector.
+
+## 2026-11-09 — Reuse preexisting vectors during cache-key transition
+
+- **Finding:** Switching to content-stable keys would otherwise rebuild every old vector once, even for chunks whose source and line range had not changed.
+- **Decision:** During the key transition, look up each chunk by its previous line-based key as a fallback and promote a matching cached vector to the new stable key.
+- **Implementation:** `WorkspaceChunkIndex` now retains a legacy-key alias for each stable key. Cache sync reuses the old vector, upserts the new identity, then removes the old row through the bounded stale-key cleanup. Changed line ranges still receive current metadata.
+- **Validation:** Extended the identity test to verify stable keys survive shifts while legacy keys change. Full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

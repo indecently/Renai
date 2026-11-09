@@ -79,7 +79,8 @@ data class CodeChunk(
 
 internal data class WorkspaceChunkIndex(
     val chunksByKey: LinkedHashMap<String, CodeChunk>,
-    val contentHashByKey: HashMap<String, String>
+    val contentHashByKey: HashMap<String, String>,
+    val legacyKeyByChunkKey: HashMap<String, String>
 )
 
 /**
@@ -211,7 +212,8 @@ class WorkspaceRagPipeline(
         val persistedVectors = syncAndLoadPersistentChunks(
             projectId = projectId,
             chunkByKey = chunkByKey,
-            hashByKey = hashByKey
+            hashByKey = hashByKey,
+            legacyKeyByChunkKey = index.legacyKeyByChunkKey
         )
 
         // 3. Branch A: Sparse Lexical Search (SQLite FTS5 BM25 + In-Memory BM25 Enrichment)
@@ -445,7 +447,8 @@ class WorkspaceRagPipeline(
     private suspend fun syncAndLoadPersistentChunks(
         projectId: String,
         chunkByKey: Map<String, CodeChunk>,
-        hashByKey: Map<String, String>
+        hashByKey: Map<String, String>,
+        legacyKeyByChunkKey: Map<String, String>
     ): Map<String, FloatArray> {
         val resultVectors = HashMap<String, FloatArray>(chunkByKey.size)
         val dao = workspaceRagDao
@@ -470,6 +473,7 @@ class WorkspaceRagPipeline(
             // Check L1 memory cache first (only when dense retrieval is verified)
             val memVector = if (denseVerified) workspaceEmbeddingCache[chunkKey] else null
             val existingVector = existingVectorsByKey[chunkKey]
+                ?: legacyKeyByChunkKey[chunkKey]?.let(existingVectorsByKey::get)
 
             if (denseVerified && memVector != null && memVector.isNotEmpty()) {
                 resultVectors[chunkKey] = memVector
@@ -478,7 +482,8 @@ class WorkspaceRagPipeline(
                         buildChunkEntity(chunkKey, projectId, chunk, hashByKey[chunkKey] ?: "", memVector)
                     )
                 } else if (dao != null &&
-                    (existingVector?.startLine != chunk.startLine || existingVector.endLine != chunk.endLine)
+                    (existingVector?.chunkKey != chunkKey ||
+                        existingVector.startLine != chunk.startLine || existingVector.endLine != chunk.endLine)
                 ) {
                     entitiesToUpsert.add(
                         buildChunkEntity(chunkKey, projectId, chunk, hashByKey[chunkKey] ?: "", memVector)
@@ -495,7 +500,8 @@ class WorkspaceRagPipeline(
                         putInMemoryCache(chunkKey, dbVector)
                         resultVectors[chunkKey] = dbVector
                         if (dao != null &&
-                            (existingVector.startLine != chunk.startLine || existingVector.endLine != chunk.endLine)
+                            (existingVector.chunkKey != chunkKey ||
+                                existingVector.startLine != chunk.startLine || existingVector.endLine != chunk.endLine)
                         ) {
                             entitiesToUpsert.add(
                                 buildChunkEntity(chunkKey, projectId, chunk, hashByKey[chunkKey] ?: "", dbVector)
@@ -506,7 +512,8 @@ class WorkspaceRagPipeline(
                 } else {
                     // Dense retrieval is unverified; chunk is already indexed in Room/FTS5 for lexical search
                     if (dao != null &&
-                        (existingVector.startLine != chunk.startLine || existingVector.endLine != chunk.endLine)
+                        (existingVector.chunkKey != chunkKey ||
+                            existingVector.startLine != chunk.startLine || existingVector.endLine != chunk.endLine)
                     ) {
                         entitiesToUpsert.add(
                             buildChunkEntity(
@@ -577,6 +584,7 @@ class WorkspaceRagPipeline(
     internal fun buildChunkIndex(projectId: String, chunks: List<CodeChunk>): WorkspaceChunkIndex {
         val chunksByKey = LinkedHashMap<String, CodeChunk>(chunks.size)
         val contentHashByKey = HashMap<String, String>(chunks.size)
+        val legacyKeyByChunkKey = HashMap<String, String>(chunks.size)
         val occurrencesByFingerprint = HashMap<String, Int>()
 
         for (chunk in chunks) {
@@ -587,10 +595,12 @@ class WorkspaceRagPipeline(
             val occurrence = occurrencesByFingerprint[fingerprint] ?: 0
             occurrencesByFingerprint[fingerprint] = occurrence + 1
             val chunkKey = "$projectId:$fingerprint:$occurrence"
+            val legacyHash = sha256("${chunk.filePath}:${chunk.startLine}:${chunk.endLine}:${chunk.content}")
             chunksByKey[chunkKey] = chunk
             contentHashByKey[chunkKey] = fingerprint
+            legacyKeyByChunkKey[chunkKey] = "$projectId:$legacyHash"
         }
-        return WorkspaceChunkIndex(chunksByKey, contentHashByKey)
+        return WorkspaceChunkIndex(chunksByKey, contentHashByKey, legacyKeyByChunkKey)
     }
 
     private fun buildChunkEntity(
