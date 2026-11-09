@@ -423,3 +423,11 @@
 - **Implementation:** Renamed the home FAB action to “Image Studio” and added horizontally browsable local prompt starters for landscapes, portraits, miniature rooms, and retro posters. Selecting a starter fills the studio prompt field; generation remains on-device and outside chat.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached for runtime visual verification.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Protect the exported assistant trigger
+
+- **Finding:** `AssistantTriggerReceiver` was exported and accepted a test-prompt action without caller authentication, allowing any installed app to trigger local inference with attacker-chosen input.
+- **Decision:** Keep the explicit integration receiver available only to apps signed with Renai's signing key by requiring a signature-level permission.
+- **Implementation:** Declared an application-scoped signature permission and attached it to the exported receiver. The system assistant and Quick Settings Tile paths continue to invoke their services directly.
+- **Validation:** `testDebugUnitTest assembleDebug` completed successfully; unit tests were up to date. Inspected the packaged debug manifest and confirmed the resolved permission has `protectionLevel="signature"` and is required by the receiver.
+- **Experiments / unsuccessful attempts:** The first patch context did not match the manifest comment and was reapplied using the current manifest text.

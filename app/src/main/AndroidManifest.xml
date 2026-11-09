@@ -18,6 +18,11 @@
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <permission
+        android:name="${applicationId}.permission.TRIGGER_ASSISTANT"
+        android:label="@string/app_name"
+        android:protectionLevel="signature" />
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -63,9 +68,10 @@
             </intent-filter>
         </service>
 
-        <!-- Debug / External Assistant Trigger Receiver -->
+        <!-- Trusted assistant broadcasts only; signature permission excludes unrelated apps. -->
         <receiver
             android:name=".service.AssistantTriggerReceiver"
+            android:permission="${applicationId}.permission.TRIGGER_ASSISTANT"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.birkneo.Renai.TRIGGER_ASSISTANT_OVERLAY" />
