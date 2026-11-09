@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Wait for persisted app-lock state on cold start
+
+- **Finding:** The root activity collected `appLockEnabled` with an initial value of `false`. If the persisted value was `true`, Compose could briefly render chats before DataStore delivered the real setting.
+- **Decision:** Fail closed while the lock preference is unresolved, then use the existing locked/unlocked screen transition as soon as the persisted value arrives.
+- **Implementation:** Changed the root collection to nullable and withheld app navigation/content until the setting resolves. The existing theme background remains visible during the short read.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. The cold-start timing requires on-device validation; no Android device is connected.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Relock after background inactivity
 
 - **Finding:** App Screen Lock started locked for a new activity process but did not relock when the user left the app and returned to the still-running activity.

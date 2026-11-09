@@ -68,6 +68,7 @@ import com.birkneo.Renai.ui.theme.RenaiMotion
 import com.birkneo.Renai.ui.voice.VoiceCallScreen
 import com.birkneo.Renai.ui.workspace.WorkspaceScreen
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -166,7 +167,9 @@ class MainActivity : ComponentActivity() {
 
                 val context = androidx.compose.ui.platform.LocalContext.current
                 val settingsManager = remember { GemmaContainer.getSettingsManager(context) }
-                val lockEnabled by settingsManager.appLockEnabled.collectAsState(initial = false)
+                val lockEnabled by settingsManager.appLockEnabled
+                    .map<Boolean, Boolean?> { it }
+                    .collectAsState(initial = null)
 
                 val currentIntent by intentFlow.collectAsState()
                 val isIntentConsumed by _assistantIntentConsumed.collectAsState()
@@ -178,40 +181,42 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val isLockedState = lockEnabled && !isUnlocked && !isTransientUnlock
+                val isLockedState = lockEnabled == true && !isUnlocked && !isTransientUnlock
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
                 ) {
-                    AnimatedContent(
-                        targetState = isLockedState,
-                        transitionSpec = {
-                            (fadeIn(tween(300, easing = RenaiMotion.ExpressiveSpatialEasing)) +
-                                scaleIn(
-                                    initialScale = 0.92f,
-                                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f)
-                                )) togetherWith
-                                (scaleOut(
-                                    targetScale = 1.06f,
-                                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f)
-                                ) + fadeOut(tween(220)))
-                        },
-                        label = "LockToAppMorph"
-                    ) { locked ->
-                        if (locked) {
-                            LockScreen(
-                                onUnlock = { viewModel.verifyAndUnlock(it) },
-                                onIncognitoChat = { viewModel.triggerIncognitoChat() }
-                            )
-                        } else {
-                            MainApp(
-                                viewModel = viewModel,
-                                intent = currentIntent,
-                                isIntentConsumed = isIntentConsumed,
-                                onIntentConsumed = { _assistantIntentConsumed.value = true }
-                            )
+                    if (lockEnabled != null) {
+                        AnimatedContent(
+                            targetState = isLockedState,
+                            transitionSpec = {
+                                (fadeIn(tween(300, easing = RenaiMotion.ExpressiveSpatialEasing)) +
+                                    scaleIn(
+                                        initialScale = 0.92f,
+                                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f)
+                                    )) togetherWith
+                                    (scaleOut(
+                                        targetScale = 1.06f,
+                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f)
+                                    ) + fadeOut(tween(220)))
+                            },
+                            label = "LockToAppMorph"
+                        ) { locked ->
+                            if (locked) {
+                                LockScreen(
+                                    onUnlock = { viewModel.verifyAndUnlock(it) },
+                                    onIncognitoChat = { viewModel.triggerIncognitoChat() }
+                                )
+                            } else {
+                                MainApp(
+                                    viewModel = viewModel,
+                                    intent = currentIntent,
+                                    isIntentConsumed = isIntentConsumed,
+                                    onIntentConsumed = { _assistantIntentConsumed.value = true }
+                                )
+                            }
                         }
                     }
                     GlobalLoadingOverlay(statusFlow = viewModel.modelStatus)
