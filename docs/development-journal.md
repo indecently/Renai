@@ -583,3 +583,11 @@
 - **Implementation:** Added a synchronized one-shot completion holder shared by the neural and Android TTS paths. Android playback errors stop queued speech before completing the voice turn; explicit user stop clears the callback to avoid rearming the microphone.
 - **Validation:** Added JVM tests for one-shot consumption, explicit clearing, and replacement by a new turn. `testDebugUnitTest assembleDebug` passed. No Android device was attached to exercise platform TTS error callbacks.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Save local image generations to Pictures
+
+- **Finding:** Generated PNGs were retained in app-private storage and could be shared, but the image studio had no direct way to save an image to the device's Pictures collection.
+- **Decision:** Add a save action beside the existing share control and publish through Android MediaStore, keeping the image private until the complete copy is ready.
+- **Implementation:** The action copies only a validated RenAI-generated PNG to `Pictures/Renai`, marks the MediaStore item pending during the write, removes the incomplete destination on failure, and reports success or failure in the existing snackbar.
+- **Validation:** Added path-policy coverage to ensure only image files from the app's generated-image directory can be exported. `testDebugUnitTest assembleDebug` passed. No Android device was attached for MediaStore gallery verification.
+- **Experiments / unsuccessful attempts:** The first patch context did not match the existing coroutine import layout; no source files changed before applying the updated patch.

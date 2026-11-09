@@ -1,8 +1,12 @@
 package com.birkneo.Renai.ui.images
 
 import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.core.content.FileProvider
@@ -68,9 +72,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.util.UUID
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.ai.images.GeneratedImageRecord
+import com.birkneo.Renai.ai.images.resolveManagedGeneratedImageFile
 import com.birkneo.Renai.ui.chat.ChatViewModel
 import com.birkneo.Renai.ui.theme.AppIcons
 
@@ -353,6 +362,21 @@ fun ImageGenerationScreen(
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             viewModel.generateLocalImage(selectedImage.prompt, selectedImage.seed)
                         },
+                        onSave = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        saveGeneratedImageToPictures(context, selectedImage.imagePath)
+                                    }
+                                    snackbarHostState.showSnackbar("Image saved to Pictures/Renai.")
+                                } catch (error: Exception) {
+                                    snackbarHostState.showSnackbar(
+                                        error.message ?: "Could not save this image."
+                                    )
+                                }
+                            }
+                        },
                         onShare = {
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             runCatching { shareGeneratedImage(context, selectedImage.imagePath) }
@@ -496,6 +520,7 @@ private fun GeneratedImagePreview(
     image: GeneratedImageRecord,
     onUsePrompt: () -> Unit,
     onRepeat: () -> Unit,
+    onSave: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -539,6 +564,9 @@ private fun GeneratedImagePreview(
                         Icon(AppIcons.Refresh, contentDescription = "Repeat generation with seed ${image.seed}")
                     }
                 }
+                IconButton(onClick = onSave) {
+                    Icon(AppIcons.Download, contentDescription = "Save image to Pictures")
+                }
                 IconButton(onClick = onShare) {
                     Icon(AppIcons.Share, contentDescription = "Share generated image")
                 }
@@ -553,13 +581,8 @@ private fun GeneratedImagePreview(
 }
 
 private fun shareGeneratedImage(context: Context, imagePath: String): Intent {
-    val generatedDirectory = File(context.filesDir, "image-generation/generated").canonicalFile
-    val imageFile = File(imagePath).canonicalFile
-    require(
-        imageFile.isFile && imageFile.length() > 0L &&
-            imageFile.parentFile == generatedDirectory &&
-            imageFile.name.matches(Regex("[0-9a-fA-F-]{36}\\.png"))
-    ) { "This image is no longer available to share." }
+    val generatedDirectory = File(context.filesDir, "image-generation/generated")
+    val imageFile = resolveManagedGeneratedImageFile(generatedDirectory, imagePath)
 
     val imageUri = FileProvider.getUriForFile(
         context,
@@ -571,6 +594,33 @@ private fun shareGeneratedImage(context: Context, imagePath: String): Intent {
         putExtra(Intent.EXTRA_STREAM, imageUri)
         clipData = ClipData.newUri(context.contentResolver, "Generated image", imageUri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+}
+
+private fun saveGeneratedImageToPictures(context: Context, imagePath: String): Uri {
+    val generatedDirectory = File(context.filesDir, "image-generation/generated")
+    val imageFile = resolveManagedGeneratedImageFile(generatedDirectory, imagePath)
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, "Renai_${UUID.randomUUID()}.png")
+        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Renai")
+        put(MediaStore.Images.Media.IS_PENDING, 1)
+    }
+    val resolver = context.contentResolver
+    val destination = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        ?: error("Could not create an image in Pictures.")
+    try {
+        val output = resolver.openOutputStream(destination, "w")
+            ?: error("Could not open the new image file.")
+        output.use { target -> FileInputStream(imageFile).use { it.copyTo(target) } }
+        val publishValues = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+        check(resolver.update(destination, publishValues, null, null) > 0) {
+            "Could not finish saving the image."
+        }
+        return destination
+    } catch (error: Exception) {
+        resolver.delete(destination, null, null)
+        throw error
     }
 }
 
