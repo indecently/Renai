@@ -7,13 +7,14 @@ import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteQuery
+import com.birkneo.Renai.data.entity.WorkspaceChunkVectorCache
 import com.birkneo.Renai.data.entity.WorkspaceChunkEntity
 
 @Dao
 interface WorkspaceRagDao {
 
-    @Query("SELECT * FROM workspace_chunks WHERE projectId = :projectId ORDER BY filePath ASC, startLine ASC")
-    suspend fun getChunksForProject(projectId: String): List<WorkspaceChunkEntity>
+    @Query("SELECT chunkKey, embeddingBlob FROM workspace_chunks WHERE projectId = :projectId")
+    suspend fun getChunkVectorsForProject(projectId: String): List<WorkspaceChunkVectorCache>
 
     @Query("SELECT * FROM workspace_chunks WHERE chunkKey = :chunkKey LIMIT 1")
     suspend fun getChunkByKey(chunkKey: String): WorkspaceChunkEntity?

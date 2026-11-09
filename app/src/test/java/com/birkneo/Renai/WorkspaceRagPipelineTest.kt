@@ -248,6 +248,11 @@ class WorkspaceRagPipelineTest {
         )
         val restored = entity.toFloatArray()
         assertArrayEquals(original, restored, 1e-6f)
+        val cacheProjection = com.birkneo.Renai.data.entity.WorkspaceChunkVectorCache(
+            chunkKey = entity.chunkKey,
+            embeddingBlob = entity.embeddingBlob
+        )
+        assertArrayEquals(original, cacheProjection.toFloatArray(), 1e-6f)
 
         val staticPrompt = com.birkneo.Renai.ai.PromptArchitect.constructStaticSystemPrompt(
             session = null,

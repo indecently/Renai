@@ -72,3 +72,16 @@ data class WorkspaceChunkEntity(
         }
     }
 }
+
+/** Minimal Room projection used during retrieval so full source text is not reloaded from SQLite. */
+data class WorkspaceChunkVectorCache(
+    val chunkKey: String,
+    @ColumnInfo(typeAffinity = ColumnInfo.BLOB)
+    val embeddingBlob: ByteArray
+) {
+    fun toFloatArray(): FloatArray {
+        if (embeddingBlob.isEmpty() || embeddingBlob.size % 4 != 0) return FloatArray(0)
+        val buffer = ByteBuffer.wrap(embeddingBlob).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        return FloatArray(buffer.remaining()).also { buffer.get(it) }
+    }
+}

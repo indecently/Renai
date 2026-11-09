@@ -135,3 +135,11 @@
 - **Implementation:** Replaced the unbounded `NOT IN` DAO query with key-based deletion and 400-key batches. The normal upsert and stale-row cleanup path now scales beyond SQLite's per-statement parameter limit.
 - **Validation:** Added a 1,500-key regression covering active-key exclusion and the 400-key maximum. Full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Lightweight workspace vector-cache reads
+
+- **Finding:** Every RAG retrieval read full cached chunk entities from Room, including source text that was already present in the workspace snapshot. Large projects therefore duplicated code text in memory just to access keys and embeddings.
+- **Decision:** Query only the chunk key and embedding BLOB required by cache validation, dense ranking, and stale-key cleanup.
+- **Implementation:** Added a Room projection for workspace vector-cache rows and switched the retrieval synchronization path to use it. The projection decodes vectors with the same little-endian format as stored chunks.
+- **Validation:** Added a vector round-trip assertion for the projection. KSP/Room compilation, full `testDebugUnitTest`, and `assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

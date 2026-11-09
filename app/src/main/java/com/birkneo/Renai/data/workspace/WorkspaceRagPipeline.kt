@@ -454,9 +454,9 @@ class WorkspaceRagPipeline(
         embedder?.ensureLoaded()
         val denseVerified = embedder?.isSemanticVerified == true
 
-        val existingEntitiesByKey = if (dao != null) {
+        val existingVectorsByKey = if (dao != null) {
             try {
-                dao.getChunksForProject(projectId).associateBy { it.chunkKey }
+                dao.getChunkVectorsForProject(projectId).associateBy { it.chunkKey }
             } catch (_: Throwable) {
                 emptyMap()
             }
@@ -469,11 +469,11 @@ class WorkspaceRagPipeline(
         for ((chunkKey, chunk) in chunkByKey) {
             // Check L1 memory cache first (only when dense retrieval is verified)
             val memVector = if (denseVerified) workspaceEmbeddingCache[chunkKey] else null
-            val existingEntity = existingEntitiesByKey[chunkKey]
+            val existingVector = existingVectorsByKey[chunkKey]
 
             if (denseVerified && memVector != null && memVector.isNotEmpty()) {
                 resultVectors[chunkKey] = memVector
-                if (dao != null && existingEntity == null) {
+                if (dao != null && existingVector == null) {
                     entitiesToUpsert.add(
                         buildChunkEntity(chunkKey, projectId, chunk, hashByKey[chunkKey] ?: "", memVector)
                     )
@@ -482,9 +482,9 @@ class WorkspaceRagPipeline(
             }
 
             // Check L2 Room persistent BLOB cache
-            if (existingEntity != null) {
+            if (existingVector != null) {
                 if (denseVerified) {
-                    val dbVector = existingEntity.toFloatArray()
+                    val dbVector = existingVector.toFloatArray()
                     if (dbVector.isNotEmpty()) {
                         putInMemoryCache(chunkKey, dbVector)
                         resultVectors[chunkKey] = dbVector
@@ -527,7 +527,7 @@ class WorkspaceRagPipeline(
                     dao.insertChunks(entitiesToUpsert)
                 }
                 val staleKeyBatches = staleChunkKeyBatches(
-                    existingChunkKeys = existingEntitiesByKey.keys,
+                    existingChunkKeys = existingVectorsByKey.keys,
                     activeChunkKeys = chunkByKey.keys
                 )
                 for (batch in staleKeyBatches) {
