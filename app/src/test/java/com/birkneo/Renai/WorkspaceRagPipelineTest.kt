@@ -5,6 +5,7 @@ import com.birkneo.Renai.data.workspace.WorkspaceRagPipeline
 import com.birkneo.Renai.ui.workspace.models.WorkspaceFile
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 
 class WorkspaceRagPipelineTest {
 
@@ -166,6 +167,34 @@ class WorkspaceRagPipelineTest {
 
         val ranked = pipeline.computeInMemoryBm25Ranking("authenticateUserToken", map, limit = 2)
         assertEquals(listOf("auth"), ranked)
+    }
+
+    @Test
+    fun retrievedChunkRetainsItsStrongestMatchingSourceLineForExcerpting() = runBlocking {
+        val file = WorkspaceFile(
+            projectId = "proj",
+            path = "src/RequestValidator.kt",
+            content = (1..100).joinToString("\n") { line ->
+                if (line == 81) "fun validateRequestPayload(payload: Request) = validate(payload)"
+                else "val unrelatedValue$line = $line"
+            },
+            language = "kotlin"
+        )
+
+        val match = WorkspaceRagPipeline().retrieveExtendedContext(
+            query = "validateRequestPayload",
+            files = listOf(file),
+            topK = 1,
+            enableParentExpansion = false
+        ).single()
+        val excerpt = match.toPromptSection(maxChars = 320)
+
+        assertEquals(81, match.matchStartLine)
+        assertEquals(81, match.matchEndLine)
+        assertTrue(excerpt.length <= 320)
+        assertTrue(excerpt.contains("validateRequestPayload"))
+        assertTrue(excerpt.contains("Lines: "))
+        assertFalse(excerpt.contains("unrelatedValue1 ="))
     }
 
     @Test

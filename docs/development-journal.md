@@ -87,3 +87,11 @@
 - **Implementation:** Added token-aware context selection to `PromptArchitect`, shared input/generation budget calculations to `ConversationBudgetPolicy`, and reused the exact fitted prompt for generation in chat and voice. The Android assistant now applies the same fit and checks warm-context headroom before deciding whether to reseed. GGUF reserves the output allowance used by the conversation reset path; LiteRT retains its 35% reserve.
 - **Validation:** Added context-priority and budget-policy tests. Full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Exact lexical hit lines in workspace RAG
+
+- **Finding:** Match-centered clipping still used the whole 25-line child chunk as its relevance range. A query hit near a chunk edge could therefore be excluded by later excerpt clipping.
+- **Decision:** Track the highest-overlap query-token line in each retrieved chunk and carry that line through parent expansion and chunk merging. Dense-only matches retain their broader child range when no lexical line is available.
+- **Implementation:** Workspace retrieval now marks the source line with the strongest overlap against the query's identifier-aware tokens before sparse/dense ranking and expansion. Also simplified verified-embedder access to remove an always-true-condition compiler warning.
+- **Validation:** Added an end-to-end lexical retrieval regression proving the exact `validateRequestPayload` declaration line survives bounded excerpting. Full `testDebugUnitTest assembleDebug` passed without Kotlin compiler warnings.
+- **Experiments / unsuccessful attempts:** None.

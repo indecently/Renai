@@ -192,7 +192,7 @@ class WorkspaceRagPipeline(
         val fileByPath = candidateFiles.associateBy { it.path }
 
         // 1. Chunk candidate files into granular child windows and build deterministic keys
-        val allChunks = candidateFiles.flatMap { chunkFile(it) }
+        val allChunks = candidateFiles.flatMap { chunkFile(it) }.map { markQueryMatchLine(it, query) }
         if (allChunks.isEmpty()) return@withContext emptyList()
         if (allChunks.size <= topK) {
             return@withContext if (enableParentExpansion) {
@@ -501,7 +501,7 @@ class WorkspaceRagPipeline(
             }
 
             // Compute new embedding ONLY if dense retrieval is verified; otherwise store empty vector for FTS5 lexical indexing
-            val computedVector = if (denseVerified && embedder != null) {
+            val computedVector = if (denseVerified) {
                 val semanticText = "${chunk.filePath}\n${chunk.headerHint ?: ""}\n${chunk.content}"
                 embedder.embedText(
                     text = semanticText,
@@ -691,6 +691,28 @@ class WorkspaceRagPipeline(
             }
         }
         return expanded.toList()
+    }
+
+    /** Marks the strongest lexical hit inside a chunk so later excerpt clipping keeps that line. */
+    internal fun markQueryMatchLine(chunk: CodeChunk, query: String): CodeChunk {
+        if (chunk.matchStartLine != null || chunk.matchEndLine != null) return chunk
+        val queryTerms = extractQueryTokens(query).toSet()
+        if (queryTerms.isEmpty()) return chunk
+
+        var bestLineIndex = -1
+        var bestOverlap = 0
+        for ((lineIndex, line) in chunk.content.lines().withIndex()) {
+            val lineTerms = extractQueryTokens(line).toSet()
+            val overlap = queryTerms.intersect(lineTerms).size
+            if (overlap > bestOverlap) {
+                bestOverlap = overlap
+                bestLineIndex = lineIndex
+            }
+        }
+        if (bestLineIndex < 0) return chunk
+
+        val matchedLine = chunk.startLine + bestLineIndex
+        return chunk.copy(matchStartLine = matchedLine, matchEndLine = matchedLine)
     }
 
     /**
