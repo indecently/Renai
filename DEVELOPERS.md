@@ -13,6 +13,8 @@ Use JDK 21 and the checked-in Gradle wrapper. Android Studio's bundled runtime i
 .\gradlew.bat installDebug
 ```
 
+The 170 MiB `EmbeddingGemma` asset is excluded by default because the checked-in model lacks the SentencePiece metadata required to verify dense embeddings; lexical BM25/FTS retrieval remains active. Opt in to packaging it for experimentation with `-PincludeExperimentalEmbeddingModel=true`.
+
 Device tests use `connectedAndroidTest`. `RecordedAudioTranscriberInstrumentedTest` feeds a synthetic WAV to Android's on-device recognizer and skips when that service is unavailable; it does not capture microphone audio. JVM tests and successful packaging do not establish device inference, accelerator support, audio behavior, migrations, or UI quality.
 
 ## State and concurrency

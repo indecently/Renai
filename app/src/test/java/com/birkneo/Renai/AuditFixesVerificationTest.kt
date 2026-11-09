@@ -169,10 +169,13 @@ class AuditFixesVerificationTest {
             )
         }
 
-        // Verify shipped TFLite asset exists and WorkspaceRagPipeline reports dense retrieval as unverified without TextEmbedder
+        // Keep the unverified model available for opt-in builds while excluding it from default assets.
         val projectRoot = findModuleRoot()
-        val tfliteAsset = File(projectRoot, "src/main/assets/embeddinggemma-300M_seq512_mixed-precision.tflite")
-        assertTrue("Shipped embedding TFLite asset must exist", tfliteAsset.exists())
+        val tfliteFileName = "embeddinggemma-300M_seq512_mixed-precision.tflite"
+        val tfliteAsset = File(projectRoot, "src/experimentalEmbedding/assets/$tfliteFileName")
+        val defaultAsset = File(projectRoot, "src/main/assets/$tfliteFileName")
+        assertTrue("Experimental embedding TFLite asset must remain available for opt-in builds", tfliteAsset.exists())
+        assertFalse("Default builds must omit the unverified embedding asset", defaultAsset.exists())
 
         val pipeline = WorkspaceRagPipeline(embeddingInference = null, workspaceRagDao = null)
         assertFalse(

@@ -183,3 +183,11 @@
 - **Implementation:** `WorkspaceToolExecutor` now packs excerpts per result within the observation limit. `AgentLoopOrchestrator` passes the context budget's observation cap into the executor so the existing prompt invariant remains the source of truth.
 - **Validation:** Added a regression with one oversized and two smaller matching files; it verifies the observation stays within 1,800 characters and carries multiple file results. Full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Optional packaging for the unverified embedding model
+
+- **Finding:** The release APK was 277.4 MiB. Its 170.83 MiB EmbeddingGemma asset was not usable for verified dense retrieval because the checked-in TFLite lacks the SentencePiece tokenizer metadata; retrieval already falls back to lexical BM25/FTS.
+- **Decision:** Exclude the unverified model from default APKs and retain a Gradle property to include it for experiments. When the asset is absent, initialize retrieval directly in lexical mode without trying NPU/GPU/CPU delegates or mapping the model.
+- **Implementation:** Moved the model into an opt-in asset source set enabled by `-PincludeExperimentalEmbeddingModel=true`; updated `EmbeddingInference` availability detection and retrieval-mode description; documented the build option.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. The opt-in debug APK contains the model; the default release APK does not. `assembleRelease` passed and produced a 106.57 MiB unsigned APK, 170.83 MiB smaller than the earlier release. No Android device was connected for runtime validation.
+- **Experiments / unsuccessful attempts:** The Android asset source-set API did not support the attempted `exclude` DSL; moved the model into a conditional source directory instead. A previous test still expected the model under `src/main/assets`; updated it to verify the opt-in location and default omission.

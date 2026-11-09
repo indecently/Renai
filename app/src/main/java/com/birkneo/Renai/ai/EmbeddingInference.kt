@@ -35,6 +35,9 @@ class EmbeddingInference(private val context: Context) {
     private var interpreter: Interpreter? = null
     private var gpuDelegate: GpuDelegate? = null
     private val modelPath = "embeddinggemma-300M_seq512_mixed-precision.tflite"
+    private val embeddingModelAssetAvailable: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { context.assets.open(modelPath).use { true } }.getOrDefault(false)
+    }
 
     private val loadMutex = Mutex()
     private var isLoaded = false
@@ -64,6 +67,8 @@ class EmbeddingInference(private val context: Context) {
     fun getRetrievalModeDescription(): String {
         return if (isSemanticVerified) {
             "Hybrid RRF + MMR (MediaPipe Dense + Sub-token/Stem BM25)"
+        } else if (!embeddingModelAssetAvailable) {
+            "Enhanced Lexical BM25 + 3-Gram + MMR Active (Embedding model not packaged)"
         } else {
             "Enhanced Lexical BM25 + 3-Gram + MMR Active (Dense Retrieval Unverified — shipped .tflite lacks embedded SentencePiece tokenizer)"
         }
@@ -76,6 +81,17 @@ class EmbeddingInference(private val context: Context) {
      */
     suspend fun ensureLoaded() = loadMutex.withLock {
         if (isLoaded) return@withLock
+
+        if (!embeddingModelAssetAvailable) {
+            isSemanticVerified = false
+            isTensorSignatureVerified = false
+            isLoaded = true
+            android.util.Log.i(
+                "EmbeddingInference",
+                "Embedding model is not packaged; using lexical BM25 retrieval without loading native delegates."
+            )
+            return@withLock
+        }
 
         withContext(Dispatchers.IO) {
             // 1. Primary Path: MediaPipe Official TextEmbedder (Native SentencePiece + Hardware Delegation)
@@ -160,6 +176,7 @@ class EmbeddingInference(private val context: Context) {
             } catch (e: Exception) {
                 isSemanticVerified = false
                 isTensorSignatureVerified = false
+                isLoaded = true
                 android.util.Log.e("EmbeddingInference", "Critical error loading embedding model", e)
             }
         }

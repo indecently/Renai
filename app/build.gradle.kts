@@ -5,6 +5,10 @@ plugins {
     alias(libs.plugins.jetbrains.kotlin.plugin.serialization)
 }
 
+val includeExperimentalEmbeddingModel = providers.gradleProperty("includeExperimentalEmbeddingModel")
+    .map(String::toBoolean)
+    .getOrElse(false)
+
 android {
     namespace = "com.birkneo.Renai"
     compileSdk = 37
@@ -62,6 +66,12 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    sourceSets {
+        if (includeExperimentalEmbeddingModel) {
+            getByName("main").assets.directories.add("src/experimentalEmbedding/assets")
+        }
     }
 
     packaging {
