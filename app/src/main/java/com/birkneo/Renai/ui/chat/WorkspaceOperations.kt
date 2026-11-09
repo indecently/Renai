@@ -530,8 +530,17 @@ fun ChatViewModel.stopWorkspaceAgent() {
 fun ChatViewModel.closeWorkspace() {
     stopWorkspaceAgent()
     stopSpeaking()
-    gemmaInference.cleanupMediaCache()
     viewModelScope.launch {
-        gemmaInference.resetConversation()
+        modelOperationMutex.withLock {
+            gemmaInference.cleanupMediaCache()
+            if (_modelStatus.value !is com.birkneo.Renai.ai.ModelStatus.Ready) return@withLock
+            gemmaInference.loadMutex.withLock {
+                engineMutex.withLock {
+                    if (_modelStatus.value is com.birkneo.Renai.ai.ModelStatus.Ready) {
+                        gemmaInference.resetConversation()
+                    }
+                }
+            }
+        }
     }
 }

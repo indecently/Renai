@@ -352,6 +352,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No device was connected for overlapping-load or memory-pressure testing.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Serialize session and workspace engine resets
+
+- **Finding:** Session selection, session close, Workspace close, and inference-parameter updates could call `resetConversation` outside the shared model-operation and engine locks. A delayed session-preparation coroutine could also seed the engine after a newer session was selected.
+- **Decision:** Route ViewModel-owned engine resets through the established lock order and invalidate stale session preparation by selection generation. Skip conversation seeding/reset when no chat model is ready.
+- **Implementation:** Session selection now seeds only if its generation and session remain current while it holds the model, load, and engine locks. Session close clears selection synchronously, then resets only if no newer session has been selected. Workspace close and inference-config updates now serialize their resets too.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No device was connected for rapid navigation testing.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound and constrain optional web fetching
 
 - **Finding:** Model-requested page fetches accepted redirect destinations without revalidation, used unbounded response reads, and did not consistently close OkHttp responses. A redirect could reach a private device or LAN address, and oversized pages could consume unnecessary memory.

@@ -200,6 +200,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal var currentSessionId: String? = null
+    internal val sessionSelectionGeneration = AtomicLong(0L)
     internal var inferenceSessionId: String? = null
     internal var inferenceJob: Job? = null
     internal var imageModelInstallJob: Job? = null
@@ -895,13 +896,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val maxTokens = settingsManager.maxTokens.first()
             val topK = settingsManager.topK.first()
             val topP = settingsManager.topP.first()
-            
-            gemmaInference.resetConversation(
-                temperature = temperature,
-                maxTokens = maxTokens,
-                topK = topK,
-                topP = topP
-            )
+
+            modelOperationMutex.withLock {
+                if (_modelStatus.value !is ModelStatus.Ready) return@withLock
+                gemmaInference.loadMutex.withLock {
+                    engineMutex.withLock {
+                        if (_modelStatus.value !is ModelStatus.Ready) return@withLock
+                        gemmaInference.resetConversation(
+                            temperature = temperature,
+                            maxTokens = maxTokens,
+                            topK = topK,
+                            topP = topP
+                        )
+                    }
+                }
+            }
         }
     }
 

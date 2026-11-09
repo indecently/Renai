@@ -6,18 +6,36 @@ import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.entity.ChatSession
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 fun ChatViewModel.selectSession(sessionId: String) {
     if (currentSessionId == sessionId) return
+    val selectionGeneration = sessionSelectionGeneration.incrementAndGet()
     stopGeneration()
     stopSpeaking()
     clearPendingAttachments()
     currentSessionId = sessionId
     _currentSessionIdFlow.value = sessionId
+    inferenceSessionId = null
     messageCollectionJob?.cancel()
     messageCollectionJob = viewModelScope.launch {
-        prepareInferenceForSession(sessionId)
+        modelOperationMutex.withLock {
+            if (sessionSelectionGeneration.get() != selectionGeneration ||
+                currentSessionId != sessionId ||
+                _modelStatus.value !is com.birkneo.Renai.ai.ModelStatus.Ready
+            ) return@withLock
+            gemmaInference.loadMutex.withLock {
+                engineMutex.withLock {
+                    if (sessionSelectionGeneration.get() == selectionGeneration &&
+                        currentSessionId == sessionId &&
+                        _modelStatus.value is com.birkneo.Renai.ai.ModelStatus.Ready
+                    ) {
+                        prepareInferenceForSession(sessionId)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -176,10 +194,14 @@ fun ChatViewModel.updateSessionMemory(sessionId: String, memory: String?) {
 
 fun ChatViewModel.closeSession() {
     val sessionId = currentSessionId ?: return
+    val closeGeneration = sessionSelectionGeneration.incrementAndGet()
     stopGeneration()
     stopSpeaking()
     clearPendingAttachments()
-    gemmaInference.cleanupMediaCache()
+    messageCollectionJob?.cancel()
+    currentSessionId = null
+    _currentSessionIdFlow.value = null
+    inferenceSessionId = null
 
     viewModelScope.launch {
         val session = repository.getSessionById(sessionId)
@@ -187,9 +209,19 @@ fun ChatViewModel.closeSession() {
             clearMessagesAndMediaForSession(sessionId)
             repository.deleteSession(session)
         }
-        currentSessionId = null
-        _currentSessionIdFlow.value = null
-        inferenceSessionId = null
-        gemmaInference.resetConversation()
+        modelOperationMutex.withLock {
+            if (sessionSelectionGeneration.get() != closeGeneration || currentSessionId != null) {
+                return@withLock
+            }
+            gemmaInference.cleanupMediaCache()
+            if (_modelStatus.value !is com.birkneo.Renai.ai.ModelStatus.Ready) return@withLock
+            gemmaInference.loadMutex.withLock {
+                engineMutex.withLock {
+                    if (sessionSelectionGeneration.get() == closeGeneration && currentSessionId == null) {
+                        gemmaInference.resetConversation()
+                    }
+                }
+            }
+        }
     }
 }
