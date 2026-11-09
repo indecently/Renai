@@ -239,3 +239,11 @@
 - **Implementation:** Added an all-messages repository read, corrected Copy All Text to include the whole conversation, and added a Share Conversation action through Android's Sharesheet. Exports include role/timestamp headings, attachment placeholders, and a clear incognito-session label.
 - **Validation:** Added formatter tests for chronology, attachment path redaction, and incognito labeling. `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Transactional chat media persistence and complete duplication
+
+- **Finding:** When a content provider returned no stream, `persistMedia` still saved a path for a file that was never created. Failed copies could also leave partial files. Chat duplication silently omitted messages older than the latest 1,000.
+- **Decision:** Publish app-owned media only after a complete, nonempty copy; constrain per-message deletion to direct children of the app media directory; use one all-messages repository path for user-requested copy, export, and duplication.
+- **Implementation:** Media persistence now detects MIME-based extensions, copies through a synced temporary file, atomically promotes it, and cleans partials. Orphan cleanup also removes interrupted-copy temp files. `deleteMedia` verifies ownership against the application media root. Session duplication now includes all persisted or volatile messages.
+- **Validation:** Added tests for successful atomic copy, missing streams, simulated mid-copy failure, and extension traversal. `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** The first test draft used a Kotlin `createTempDirectory` helper unavailable in this test source and relied on `assertNotNull` for smart-casting; switched to `java.nio.file.Files.createTempDirectory` and explicit `requireNotNull`, then reran validation.

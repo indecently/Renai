@@ -71,7 +71,7 @@ internal suspend fun ChatViewModel.deleteUnreferencedMediaForMessages(messages: 
         .flatMap { sequenceOf(it.imageUri, it.audioUri) }
         .filterNotNull()
         .filterNot(referencedPaths::contains)
-        .forEach(MediaPersistenceManager::deleteMedia)
+        .forEach { MediaPersistenceManager.deleteMedia(getApplication(), it) }
 }
 
 internal suspend fun ChatViewModel.clearMessagesAndMediaForSession(sessionId: String) {

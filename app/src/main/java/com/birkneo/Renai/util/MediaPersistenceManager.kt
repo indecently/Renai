@@ -2,8 +2,14 @@ package com.birkneo.Renai.util
 
 import android.content.Context
 import android.net.Uri
+import android.webkit.MimeTypeMap
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 object MediaPersistenceManager {
@@ -13,50 +19,96 @@ object MediaPersistenceManager {
      */
     fun persistMedia(context: Context, uriString: String?): String? {
         if (uriString == null) return null
-        
-        // If it's already in the permanent media directory, don't copy again
-        if (uriString.contains("/files/media/")) return uriString
-        
+
         return try {
+            val appContext = context.applicationContext
             val uri = Uri.parse(uriString)
-            val mediaDir = File(context.filesDir, "media").apply { 
-                if (!exists()) mkdirs() 
+            if (isManagedMediaPath(appContext, uri.path ?: uriString)) {
+                return File(uri.path ?: uriString).canonicalPath
             }
-            
-            // Heuristic to determine extension
-            val extension = when {
-                uriString.contains("audio") || uriString.endsWith(".wav") || uriString.contains("audio_") -> "wav"
-                else -> "jpg"
+
+            val extension = inferExtension(uri, appContext.contentResolver.getType(uri))
+            val input = when (uri.scheme?.lowercase()) {
+                null, "" -> FileInputStream(uriString)
+                "file" -> FileInputStream(uri.path ?: return uriString)
+                else -> appContext.contentResolver.openInputStream(uri)
             }
-            
-            val fileName = "media_${UUID.randomUUID()}.$extension"
-            val destFile = File(mediaDir, fileName)
-            
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(destFile).use { output ->
-                    input.copyTo(output)
-                }
-            }
-            destFile.absolutePath
+            copyStreamToManagedMedia(
+                input = input,
+                mediaDirectory = File(appContext.filesDir, "media"),
+                extension = extension
+            )?.absolutePath ?: uriString
         } catch (e: Exception) {
             e.printStackTrace()
-            // If copying fails, return the original URI so the UI can at least try to show it
+            // If copying fails, return the original URI so the UI can still try to read it.
             uriString
         }
     }
 
-    /**
-     * Helper to delete a file when a message is deleted (optional but good for hygiene)
-     */
-    fun deleteMedia(path: String?) {
-        if (path == null) return
-        try {
-            val file = File(path)
-            if (file.exists() && path.contains("/files/media/")) {
-                file.delete()
+    private fun inferExtension(uri: Uri, mimeType: String?): String {
+        val mimeExtension = mimeType?.let(MimeTypeMap.getSingleton()::getExtensionFromMimeType)
+        val pathExtension = uri.lastPathSegment
+            ?.substringAfterLast('.', "")
+            ?.takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) }
+        val extension = mimeExtension?.takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) }
+            ?: pathExtension
+        return when {
+            mimeType?.startsWith("audio/", ignoreCase = true) == true -> extension ?: "wav"
+            mimeType?.startsWith("image/", ignoreCase = true) == true -> extension ?: "jpg"
+            else -> extension ?: "bin"
+        }.lowercase()
+    }
+
+    private fun isManagedMediaPath(context: Context, path: String): Boolean = runCatching {
+        val mediaDirectory = File(context.filesDir, "media").canonicalFile
+        val candidate = File(path).canonicalFile
+        candidate.isFile && candidate.name.startsWith("media_") && candidate.parentFile == mediaDirectory
+    }.getOrDefault(false)
+
+    internal fun copyStreamToManagedMedia(
+        input: InputStream?,
+        mediaDirectory: File,
+        extension: String
+    ): File? {
+        if (input == null) return null
+        val safeExtension = extension.lowercase().filter(Char::isLetterOrDigit).take(8).ifBlank { "bin" }
+        val destination = File(mediaDirectory, "media_${UUID.randomUUID()}.$safeExtension")
+        val temporary = File(mediaDirectory, ".${destination.name}.tmp")
+
+        return try {
+            input.use { source ->
+                if (!mediaDirectory.isDirectory && !mediaDirectory.mkdirs()) return null
+                FileOutputStream(temporary).use { output ->
+                    source.copyTo(output)
+                    output.fd.sync()
+                }
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+
+            try {
+                Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary.toPath(), destination.toPath())
+            }
+            if (destination.isFile && destination.length() > 0L) {
+                destination
+            } else {
+                destination.delete()
+                null
+            }
+        } catch (_: Exception) {
+            temporary.delete()
+            destination.delete()
+            null
+        }
+    }
+
+    /** Delete only a file directly owned by this app's media directory. */
+    fun deleteMedia(context: Context, path: String?) {
+        if (path == null) return
+        val file = runCatching { File(path).canonicalFile }.getOrNull() ?: return
+        val mediaDirectory = runCatching { File(context.filesDir, "media").canonicalFile }.getOrNull() ?: return
+        if (file.isFile && file.name.startsWith("media_") && file.parentFile == mediaDirectory) {
+            file.delete()
         }
     }
 
@@ -73,8 +125,9 @@ object MediaPersistenceManager {
         mediaDirectory.listFiles().orEmpty()
             .filter { file ->
                 val canonicalPath = runCatching { file.canonicalPath }.getOrNull()
-                file.isFile && file.name.startsWith("media_") &&
-                    canonicalPath != null && canonicalPath !in referencedCanonicalPaths
+                val isManagedFile = file.isFile && file.name.startsWith("media_")
+                val isInterruptedCopy = file.isFile && file.name.startsWith(".media_") && file.name.endsWith(".tmp")
+                (isManagedFile && canonicalPath != null && canonicalPath !in referencedCanonicalPaths) || isInterruptedCopy
             }
             .forEach { file ->
                 if (file.delete()) deletedCount++

@@ -71,7 +71,7 @@ fun ChatViewModel.duplicateSession(sessionId: String) {
         )
         repository.insertSession(newSession)
 
-        val messagesList = repository.getRecentMessages(sessionId, 1000)
+        val messagesList = repository.getAllMessages(sessionId)
         messagesList.forEach { msg ->
             repository.insertMessage(newSession.id, msg.copy(id = UUID.randomUUID().toString()))
         }
