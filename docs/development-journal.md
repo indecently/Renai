@@ -223,3 +223,11 @@
 - **Implementation:** Added persistent partial-file and ETag handling, exact final-size checks, coroutine cancellation propagation, progress accounting across resumed bytes, and safe replacement. Invalid or inconsistent range responses are rejected. Added unit coverage for full-response restart, valid/invalid ranges, and unknown totals.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. The protocol planner has unit coverage; live Hugging Face transfer behavior was not exercised in this environment.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Recover voice UI from microphone capture failures
+
+- **Finding:** AudioRecord initialization failures left the assistant UI in a listening state. Negative `AudioRecord.read` results were treated like empty frames, allowing the urgent-priority capture thread to spin while the call remained stuck.
+- **Decision:** Distinguish data, transient zero reads, and fatal read errors. Stop and clean up capture/recognition on failure, report a user-facing error, and let the existing voice orb retry.
+- **Implementation:** Added bounded retry delay for zero-length reads; fatal initialization/read failures now stop capture and close the recognizer pipe. Voice calls show a retryable microphone error state, and the assistant overlay reports the same failure instead of appearing to listen forever.
+- **Validation:** Added unit coverage for read-result classification. `testDebugUnitTest assembleDebug` passed. No device was connected for microphone runtime validation.
+- **Experiments / unsuccessful attempts:** The first test draft referenced a companion-nested enum in a way Kotlin's test source could not resolve; moved the classification enum to package scope and reran the full validation successfully.

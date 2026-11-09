@@ -34,6 +34,8 @@ import java.nio.ByteOrder
 import java.util.ArrayDeque
 import java.util.Locale
 
+internal enum class AudioReadResult { DATA, RETRY, FAILURE }
+
 /**
  * Conversational Voice Mode speech capture: neural VAD-driven turn detection + streaming STT.
  *
@@ -106,6 +108,7 @@ class VoiceSttEngine(
 
     // ---- Turn callbacks ----
     private var onUtteranceCommitted: ((text: String, audioUri: String?) -> Unit)? = null
+    private var onMicrophoneError: ((String) -> Unit)? = null
     private var committedInCurrentCycle = false
 
     /**
@@ -116,11 +119,13 @@ class VoiceSttEngine(
      */
     fun startListening(
         onCommitted: (text: String, audioUri: String?) -> Unit,
-        @Suppress("UNUSED_PARAMETER") onSilenceTimeoutRetry: () -> Unit = {}
+        @Suppress("UNUSED_PARAMETER") onSilenceTimeoutRetry: () -> Unit = {},
+        onMicrophoneError: (String) -> Unit = {}
     ) {
         main.launch {
             stopListeningInternal()
             onUtteranceCommitted = onCommitted
+            this@VoiceSttEngine.onMicrophoneError = onMicrophoneError
             committedInCurrentCycle = false
             resetTurnState()
             _isListening.value = true
@@ -187,11 +192,13 @@ class VoiceSttEngine(
             )
         } catch (e: Exception) {
             Log.e(TAG, "AudioRecord init failed", e)
-            micRunning = false
+            reportMicrophoneFailure()
             return
         }
         if (record.state != AudioRecord.STATE_INITIALIZED) {
-            record.release(); micRunning = false; return
+            record.release()
+            reportMicrophoneFailure()
+            return
         }
         val aec = if (AcousticEchoCanceler.isAvailable()) {
             runCatching { AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true } }.getOrNull()
@@ -209,8 +216,15 @@ class VoiceSttEngine(
                 var read = 0
                 while (read < frameSamples && micRunning) {
                     val n = record.read(shorts, read, frameSamples - read)
-                    if (n <= 0) break
-                    read += n
+                    when (classifyAudioReadResult(n)) {
+                        AudioReadResult.DATA -> read += n
+                        AudioReadResult.RETRY -> Thread.sleep(2L)
+                        AudioReadResult.FAILURE -> {
+                            Log.e(TAG, "AudioRecord.read failed with code=$n")
+                            reportMicrophoneFailure()
+                            break
+                        }
+                    }
                 }
                 if (!micRunning || read < frameSamples) continue
 
@@ -261,11 +275,29 @@ class VoiceSttEngine(
             }
         } catch (e: Exception) {
             Log.e(TAG, "Mic loop error", e)
+            reportMicrophoneFailure()
         } finally {
             runCatching { record.stop() }
             runCatching { aec?.release() }
             record.release()
             _micAmplitude.value = 0f
+        }
+    }
+
+    private fun reportMicrophoneFailure() {
+        if (!micRunning) return
+        micRunning = false
+        main.launch {
+            if (!_isListening.value || committedInCurrentCycle) return@launch
+            finalizeTimeoutJob?.cancel()
+            closePipeWriter()
+            if (recognizerActive) runCatching { recognizer?.cancel() }
+            recognizerActive = false
+            _isListening.value = false
+            _isUserSpeaking.value = false
+            _micAmplitude.value = 0f
+            resetTurnState()
+            onMicrophoneError?.invoke(MICROPHONE_FAILURE_MESSAGE)
         }
     }
 
@@ -532,5 +564,14 @@ class VoiceSttEngine(
         private const val PRE_ROLL_FRAMES = 10 // 320 ms
         private const val FINAL_RESULT_TIMEOUT_MS = 1_200L
         const val AUDIO_TURN_PROMPT = "Respond naturally in spoken conversation to my voice message."
+
+        internal const val MICROPHONE_FAILURE_MESSAGE =
+            "Microphone could not continue. Check its permission, then try again."
+
+        internal fun classifyAudioReadResult(sampleCount: Int): AudioReadResult = when {
+            sampleCount > 0 -> AudioReadResult.DATA
+            sampleCount == 0 -> AudioReadResult.RETRY
+            else -> AudioReadResult.FAILURE
+        }
     }
 }

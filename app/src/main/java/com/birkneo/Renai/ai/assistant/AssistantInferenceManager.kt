@@ -433,6 +433,17 @@ class AssistantInferenceManager(
                 } else {
                     _uiState.update { it.copy(statusLabel = "Ready") }
                 }
+            },
+            onMicrophoneError = { message ->
+                _uiState.update {
+                    it.copy(
+                        isListening = false,
+                        micAmplitude = 0f,
+                        partialTranscript = "",
+                        statusLabel = "Microphone unavailable",
+                        error = message
+                    )
+                }
             }
         )
     }

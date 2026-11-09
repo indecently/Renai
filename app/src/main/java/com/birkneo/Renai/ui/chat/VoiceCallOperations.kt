@@ -28,6 +28,7 @@ import java.util.UUID
 enum class VoiceCallState(val statusTitle: String, val statusSubtitle: String) {
     IDLE("Ready", "Tap to begin voice conversation"),
     LISTENING("Listening...", "Speak naturally — auto-sends on pause"),
+    MICROPHONE_ERROR("Microphone unavailable", "Tap the orb to try again"),
     RETRIEVING_MEMORY("Recalling Context...", "Searching LTM & Episodic Memory"),
     THINKING("Synthesizing...", "Generating response with warm KV cache"),
     SPEAKING("Speaking", "Tap orb or speak to interrupt"),
@@ -156,6 +157,12 @@ internal fun ChatViewModel.armVoiceCallListening() {
                         armVoiceCallListening()
                     }
                 }
+            }
+        },
+        onMicrophoneError = { message ->
+            if (_isVoiceCallActive.value) {
+                _voiceCallState.value = VoiceCallState.MICROPHONE_ERROR
+                _voiceCallAiSubtitle.value = message
             }
         }
     )

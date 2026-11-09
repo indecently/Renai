@@ -85,6 +85,7 @@ fun VoiceOrbVisualizer(
         VoiceCallState.THINKING -> 0.56f
         VoiceCallState.MUTED -> 0.02f
         VoiceCallState.IDLE -> 0.12f
+        VoiceCallState.MICROPHONE_ERROR -> 0.12f
     }
 
     val smoothedEnergy by animateFloatAsState(
@@ -104,6 +105,7 @@ fun VoiceOrbVisualizer(
             VoiceCallState.SPEAKING -> Color(0xFFFF6E7F)          // Warm Coral Rose
             VoiceCallState.MUTED -> Color(0xFF546E7A)             // Muted Slate
             VoiceCallState.IDLE -> Color(0xFF7C4DFF)              // Deep Indigo
+            VoiceCallState.MICROPHONE_ERROR -> Color(0xFFFF5252)  // Capture error
         },
         animationSpec = tween(420),
         label = "orb_primary_color"
@@ -117,6 +119,7 @@ fun VoiceOrbVisualizer(
             VoiceCallState.SPEAKING -> Color(0xFF7C4DFF)          // Electric Violet
             VoiceCallState.MUTED -> Color(0xFF37474F)             // Dark Slate
             VoiceCallState.IDLE -> Color(0xFF00B0FF)              // Sky Blue
+            VoiceCallState.MICROPHONE_ERROR -> Color(0xFFD50000)  // Capture error
         },
         animationSpec = tween(420),
         label = "orb_secondary_color"

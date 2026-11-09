@@ -45,6 +45,7 @@ import com.birkneo.Renai.ai.tts.KokoroVoice
 import com.birkneo.Renai.di.GemmaContainer
 import com.birkneo.Renai.ui.chat.ChatViewModel
 import com.birkneo.Renai.ui.chat.VoiceCallState
+import com.birkneo.Renai.ui.chat.armVoiceCallListening
 import com.birkneo.Renai.ui.chat.bargeInVoiceCall
 import com.birkneo.Renai.ui.chat.commitVoiceCallSpeechNow
 import com.birkneo.Renai.ui.chat.endVoiceCall
@@ -279,6 +280,9 @@ fun VoiceCallScreen(
                             }
                             VoiceCallState.MUTED -> {
                                 viewModel.toggleVoiceCallMute()
+                            }
+                            VoiceCallState.MICROPHONE_ERROR -> {
+                                viewModel.armVoiceCallListening()
                             }
                             else -> {}
                         }

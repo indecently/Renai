@@ -9,6 +9,13 @@ import kotlin.math.sin
 
 class VadTurnDetectorTest {
 
+    @Test
+    fun audioCaptureReadErrorsAreNotTreatedAsEmptyFrames() {
+        assertEquals(AudioReadResult.DATA, VoiceSttEngine.classifyAudioReadResult(512))
+        assertEquals(AudioReadResult.RETRY, VoiceSttEngine.classifyAudioReadResult(0))
+        assertEquals(AudioReadResult.FAILURE, VoiceSttEngine.classifyAudioReadResult(-6))
+    }
+
     private fun VadTurnDetector.feed(prob: Float, frames: Int): List<VadTurnDetector.Event> =
         (0 until frames).map { process(prob) }.filter { it != VadTurnDetector.Event.NONE }
 
