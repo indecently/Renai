@@ -72,6 +72,30 @@ object ConversationContextCompactor {
             (message.timestamp == digest.throughTimestamp && message.id <= digest.throughMessageId)
     }
 
+    /** Rebinds a copied digest watermark to the copied message at the same transcript boundary. */
+    fun rebaseDigestForCopiedMessages(
+        digest: ConversationContextDigest,
+        originalMessages: List<ChatMessage>,
+        copiedMessages: List<ChatMessage>
+    ): ConversationContextDigest {
+        if (digest.text.isBlank() || originalMessages.isEmpty() || originalMessages.size != copiedMessages.size) {
+            return ConversationContextDigest()
+        }
+        val orderedOriginal = originalMessages.sortedWith(messageOrder)
+        val orderedCopied = copiedMessages
+        val throughIndex = orderedOriginal.indexOfLast { message ->
+            message.timestamp < digest.throughTimestamp ||
+                (message.timestamp == digest.throughTimestamp && message.id <= digest.throughMessageId)
+        }
+        if (throughIndex < 0) return ConversationContextDigest()
+        val copiedBoundary = orderedCopied.getOrNull(throughIndex) ?: return ConversationContextDigest()
+        return ConversationContextDigest(
+            text = digest.text.take(MAX_DIGEST_CHARS),
+            throughTimestamp = copiedBoundary.timestamp,
+            throughMessageId = copiedBoundary.id
+        )
+    }
+
     private fun messageTextExcerpt(text: String): String {
         val normalized = text.trim()
         if (normalized.length <= MAX_MESSAGE_CHARS) return normalized

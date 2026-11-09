@@ -79,6 +79,37 @@ class ConversationContextCompactorTest {
     }
 
     @Test
+    fun copiedDigestCursorTracksTheEquivalentCopiedMessage() {
+        val originals = listOf(
+            ChatMessage(id = "c", role = MessageRole.ASSISTANT, text = "third", timestamp = 2L),
+            ChatMessage(id = "b", role = MessageRole.ASSISTANT, text = "second", timestamp = 1L),
+            ChatMessage(id = "a", role = MessageRole.USER, text = "first", timestamp = 1L)
+        )
+        val orderedOriginals = originals.sortedWith(compareBy<ChatMessage>({ it.timestamp }, { it.id }))
+        val copied = listOf(
+            ChatMessage(id = "copy-a", role = MessageRole.USER, text = "first", timestamp = 10L),
+            ChatMessage(id = "copy-b", role = MessageRole.ASSISTANT, text = "second", timestamp = 11L),
+            ChatMessage(id = "copy-c", role = MessageRole.ASSISTANT, text = "third", timestamp = 12L)
+        )
+
+        val copiedDigest = ConversationContextCompactor.rebaseDigestForCopiedMessages(
+            digest = ConversationContextDigest("Earlier continuity", throughTimestamp = 1L, throughMessageId = "b"),
+            originalMessages = orderedOriginals,
+            copiedMessages = copied
+        )
+
+        assertEquals("copy-b", copiedDigest.throughMessageId)
+        assertEquals(11L, copiedDigest.throughTimestamp)
+        val nextBatch = ConversationContextCompactor.selectMessagesToCompact(
+            chronologicalMessages = copied,
+            digest = copiedDigest,
+            keepRecentCount = 0,
+            batchSize = 10
+        )
+        assertEquals(listOf("copy-c"), nextBatch.map { it.id })
+    }
+
+    @Test
     fun promptCarriesPriorDigestAndNewTranscript() {
         val prior = "Renai project uses a local model."
         val turns = listOf(

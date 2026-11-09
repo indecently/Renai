@@ -263,3 +263,11 @@
 - **Implementation:** Added an explicit cancellation catch before the generic throwable handler.
 - **Validation:** `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Preserve continuity digest boundaries in chat copies
+
+- **Finding:** Duplicating a chat copied its continuity digest cursor unchanged even though every copied message received a new ID. The old watermark could point to no copied message and cause future compaction to repeat or skip turns.
+- **Decision:** Rebind the digest watermark to the copied message at the same chronological boundary. Preserve ordering for messages that shared a millisecond timestamp by making copied timestamps strictly increasing in transcript order.
+- **Implementation:** Added a digest rebasing helper, reset inherited digest metadata before creating the copied session, and save the digest against its corresponding copied message. This preserves the same context through both regular and incognito repository paths.
+- **Validation:** Added a regression with same-timestamp source messages and verified the next compaction batch begins after the copied boundary. `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

@@ -1,6 +1,8 @@
 package com.birkneo.Renai.ui.chat
 
 import androidx.lifecycle.viewModelScope
+import com.birkneo.Renai.ai.ConversationContextCompactor
+import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.entity.ChatSession
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -63,17 +65,38 @@ fun ChatViewModel.updateSessionBackground(sessionId: String, backgroundUri: Stri
 fun ChatViewModel.duplicateSession(sessionId: String) {
     viewModelScope.launch {
         val session = repository.getSessionById(sessionId) ?: return@launch
+        val sourceMessages = repository.getAllMessages(sessionId).sortedWith(compareBy<ChatMessage>({ it.timestamp }, { it.id }))
+        val sourceDigest = repository.getConversationDigest(sessionId)
+        var previousCopiedTimestamp = Long.MIN_VALUE
+        val copiedMessages = sourceMessages.map { message ->
+            val copiedTimestamp = maxOf(message.timestamp, previousCopiedTimestamp + 1L)
+            previousCopiedTimestamp = copiedTimestamp
+            message.copy(id = UUID.randomUUID().toString(), timestamp = copiedTimestamp)
+        }
         val newSession = session.copy(
             id = UUID.randomUUID().toString(),
             title = "${session.title} (Copy)",
             timestamp = System.currentTimeMillis(),
-            isFavorite = false
+            isFavorite = false,
+            conversationDigest = null,
+            conversationDigestThroughTimestamp = 0L,
+            conversationDigestThroughMessageId = null
         )
         repository.insertSession(newSession)
 
-        val messagesList = repository.getAllMessages(sessionId)
-        messagesList.forEach { msg ->
-            repository.insertMessage(newSession.id, msg.copy(id = UUID.randomUUID().toString()))
+        copiedMessages.forEach { message ->
+            repository.insertMessage(newSession.id, message)
+        }
+
+        val copiedDigest = ConversationContextCompactor.rebaseDigestForCopiedMessages(
+            digest = sourceDigest,
+            originalMessages = sourceMessages,
+            copiedMessages = copiedMessages
+        )
+        if (copiedDigest.text.isNotBlank()) {
+            copiedMessages.firstOrNull { it.id == copiedDigest.throughMessageId }?.let {
+                repository.saveConversationDigest(newSession.id, copiedDigest.text, it)
+            }
         }
 
         val activeFacts = repository.getActiveLtmFacts(sessionId)
