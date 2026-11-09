@@ -339,6 +339,7 @@ fun ChatScreen(
                         isRecording = isRecording,
                         amplitude = recordingAmplitude,
                         enabled = modelStatus is ModelStatus.Ready,
+                        hasAttachment = pendingImage != null || pendingAudio != null,
                         onVoiceCallClick = onNavigateToVoiceCall,
                         sessionId = sessionId
                     )

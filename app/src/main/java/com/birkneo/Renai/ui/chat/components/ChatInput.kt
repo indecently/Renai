@@ -136,10 +136,20 @@ fun WaveformVisualizer(
     }
 }
 
-private enum class RightActionMode {
+internal enum class RightActionMode {
     STOP,
     SEND,
     VOICE_AND_MIC
+}
+
+internal fun resolveRightActionMode(
+    isGenerating: Boolean,
+    text: String,
+    hasAttachment: Boolean
+): RightActionMode = when {
+    isGenerating -> RightActionMode.STOP
+    text.isNotBlank() || hasAttachment -> RightActionMode.SEND
+    else -> RightActionMode.VOICE_AND_MIC
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -158,6 +168,7 @@ fun ChatInput(
     isRecording: Boolean,
     amplitude: Float,
     enabled: Boolean,
+    hasAttachment: Boolean,
     onVoiceCallClick: (() -> Unit)? = null,
     sessionId: String = ""
 ) {
@@ -206,12 +217,8 @@ fun ChatInput(
         label = "AuraAlpha"
     )
 
-    val rightMode = remember(isGenerating, text) {
-        when {
-            isGenerating -> RightActionMode.STOP
-            text.isNotBlank() -> RightActionMode.SEND
-            else -> RightActionMode.VOICE_AND_MIC
-        }
+    val rightMode = remember(isGenerating, text, hasAttachment) {
+        resolveRightActionMode(isGenerating, text, hasAttachment)
     }
 
     Column(

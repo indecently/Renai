@@ -18,6 +18,8 @@ Renai is the Android app label; its Kotlin namespace and application ID are inte
 
 Database messages and the active streaming response have separate flows. This keeps token updates independent from database-backed message collection updates.
 
+`ChatInput` shows Send when the composer has text or a pending image/audio attachment, allowing media-only messages to be submitted without placeholder text.
+
 Message rendering is divided into focused components under `ui/chat/components/`: `MessageBubble` provides the message shell and actions; `RichMessageContent` coordinates the content; separate files parse Markdown and render prose, code, tables, and audio.
 
 ## Inference and memory
