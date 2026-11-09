@@ -95,6 +95,22 @@ class WorkspaceAgentProposalPersistenceTest {
     }
 
     @Test
+    fun deleteProjectRemovesItsContainedWorkspaceDirectory() = runBlocking {
+        val root = Files.createTempDirectory("renai-workspace-delete-").toFile()
+        val projectDirectory = File(root, "project-1/src").apply { mkdirs() }
+        File(projectDirectory, "Main.kt").writeText("fun main() = Unit")
+        try {
+            val storage = WorkspaceStorageManager(context = null, customRootDir = root)
+
+            assertTrue(storage.deleteProject("project-1").isSuccess)
+            assertFalse(File(root, "project-1").exists())
+            assertTrue(root.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun restoresReviewStateAndDropsProposalsAlreadyAppliedOrStale() {
         val baseFile = WorkspaceFile(
             id = "base-id",

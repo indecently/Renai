@@ -399,3 +399,11 @@
 - **Implementation:** Existing-file edits, new-file drafts, and deletions now capture a baseline hash. Proposal restore preserves the baseline; stale acceptance leaves the proposal pending and reports that it must be discarded or regenerated. Legacy proposals without a stored fingerprint remain reviewable.
 - **Validation:** Added tests for baseline equality/mismatch, legacy proposal behavior, restoration, and persistence. `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Keep workspace project lifecycle consistent
+
+- **Finding:** Project creation published a project even when its default file or project index failed to persist. Deletion removed the project from the visible list despite index-save failures and ignored recursive-delete failures; concurrent create/delete actions could also save lists from stale snapshots.
+- **Decision:** Serialize project lifecycle operations, persist each change before publishing it, and preserve project files when the updated index cannot be saved. Stop an active project's agent before deleting its data.
+- **Implementation:** Project creation now writes the default file before adding the project to the persisted index and cleans up on failure. Deletion leaves state and files intact if index persistence fails, cancels pending proposal saves, switches away from the active project, and reports directory-cleanup failures. Storage reports unsuccessful recursive deletes.
+- **Validation:** Added a contained-directory deletion regression alongside existing traversal-boundary coverage. `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

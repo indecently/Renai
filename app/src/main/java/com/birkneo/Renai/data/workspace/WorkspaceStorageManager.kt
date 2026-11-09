@@ -233,8 +233,10 @@ class WorkspaceStorageManager(
         storageMutex.withLock {
             try {
                 val projDir = projectDirectory(projectId)
-                if (projDir.exists()) {
-                    projDir.deleteRecursively()
+                if (projDir.exists() && !projDir.deleteRecursively()) {
+                    return@withLock Result.failure(
+                        java.io.IOException("Failed to delete workspace project directory.")
+                    )
                 }
                 Result.success(Unit)
             } catch (e: Exception) {

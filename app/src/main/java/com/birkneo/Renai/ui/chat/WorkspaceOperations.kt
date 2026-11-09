@@ -10,12 +10,14 @@ import com.birkneo.Renai.ui.workspace.models.WorkspaceFile
 import com.birkneo.Renai.ui.workspace.models.WorkspaceProject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.security.MessageDigest
@@ -73,6 +75,7 @@ val ChatViewModel.isWorkspaceAgentGenerating: StateFlow<Boolean> get() = _isWork
 internal var activeAgentJob: Job? = null
 internal var activeProjectLoadJob: Job? = null
 private val pendingAgentProposalSaveJobs = ConcurrentHashMap<String, Job>()
+private val workspaceProjectOperationsMutex = Mutex()
 internal val projectLoadGeneration = AtomicLong(0L)
 private val workspaceAgentRunGeneration = AtomicLong(0L)
 private val workspaceAgentPublicationLock = Any()
@@ -257,45 +260,83 @@ fun ChatViewModel.selectWorkspaceFile(fileId: String) {
 
 fun ChatViewModel.createWorkspaceProject(name: String, description: String, template: ProjectTemplate) {
     viewModelScope.launch(Dispatchers.IO) {
-        val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
-        val newProj = WorkspaceProject(
-            name = name,
-            description = description,
-            template = template
-        )
-        val updatedProjects = _workspaceProjects.value + newProj
-        _workspaceProjects.value = updatedProjects
-        storage.saveProjects(updatedProjects).onFailure { e ->
-            _workspacePersistenceError.value = e.message ?: "Failed to save workspace projects."
-        }
+        workspaceProjectOperationsMutex.withLock {
+            val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
+            val newProject = WorkspaceProject(
+                name = name,
+                description = description,
+                template = template
+            )
+            val defaultFile = WorkspaceFile(
+                projectId = newProject.id,
+                path = template.defaultFileName,
+                content = template.defaultContent,
+                language = template.language
+            )
+            val fileResult = storage.saveFilesForProject(newProject.id, listOf(defaultFile))
+            if (fileResult.isFailure) {
+                val saveError = fileResult.exceptionOrNull()?.message ?: "Failed to save default project files."
+                val cleanupResult = storage.deleteProject(newProject.id)
+                _workspacePersistenceError.value = if (cleanupResult.isFailure) {
+                    "$saveError Project-file cleanup also failed: ${cleanupResult.exceptionOrNull()?.message ?: "unknown error"}"
+                } else {
+                    saveError
+                }
+                return@withLock
+            }
 
-        val defaultFile = WorkspaceFile(
-            projectId = newProj.id,
-            path = template.defaultFileName,
-            content = template.defaultContent,
-            language = template.language
-        )
-        val defaultFiles = listOf(defaultFile)
-        storage.saveFilesForProject(newProj.id, defaultFiles).onFailure { e ->
-            _workspacePersistenceError.value = e.message ?: "Failed to save default project files."
-        }
+            val updatedProjects = _workspaceProjects.value + newProject
+            val projectsResult = storage.saveProjects(updatedProjects)
+            if (projectsResult.isFailure) {
+                val saveError = projectsResult.exceptionOrNull()?.message ?: "Failed to save workspace projects."
+                val cleanupResult = storage.deleteProject(newProject.id)
+                _workspacePersistenceError.value = if (cleanupResult.isFailure) {
+                    "$saveError Project-file cleanup also failed: ${cleanupResult.exceptionOrNull()?.message ?: "unknown error"}"
+                } else {
+                    saveError
+                }
+                return@withLock
+            }
 
-        selectWorkspaceProject(newProj)
+            _workspaceProjects.value = updatedProjects
+            _workspacePersistenceError.value = null
+            selectWorkspaceProject(newProject)
+        }
     }
 }
 
 fun ChatViewModel.deleteWorkspaceProject(projectId: String) {
-    if (_workspaceProjects.value.size <= 1) return
     viewModelScope.launch(Dispatchers.IO) {
-        val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
-        val updatedProjects = _workspaceProjects.value.filterNot { it.id == projectId }
-        _workspaceProjects.value = updatedProjects
-        storage.saveProjects(updatedProjects).onFailure { e ->
-            _workspacePersistenceError.value = e.message ?: "Failed to save workspace projects."
-        }
-        storage.deleteProject(projectId)
-        if (_activeProject.value?.id == projectId) {
-            updatedProjects.firstOrNull()?.let { selectWorkspaceProject(it) }
+        workspaceProjectOperationsMutex.withLock {
+            val currentProjects = _workspaceProjects.value
+            if (currentProjects.size <= 1 || currentProjects.none { it.id == projectId }) return@withLock
+
+            val wasActive = _activeProject.value?.id == projectId
+            if (wasActive) stopWorkspaceAgent()
+
+            val storage = GemmaContainer.getWorkspaceStorageManager(getApplication())
+            val updatedProjects = currentProjects.filterNot { it.id == projectId }
+            val saveResult = storage.saveProjects(updatedProjects)
+            if (saveResult.isFailure) {
+                _workspacePersistenceError.value = saveResult.exceptionOrNull()?.message
+                    ?: "Failed to save workspace projects."
+                return@withLock
+            }
+
+            _workspaceProjects.value = updatedProjects
+            pendingAgentProposalSaveJobs.remove(projectId)?.cancelAndJoin()
+            if (_activeProject.value?.id == projectId) {
+                selectWorkspaceProject(updatedProjects.first())
+            }
+
+            val deleteResult = storage.deleteProject(projectId)
+            if (deleteResult.isFailure) {
+                _workspacePersistenceError.value =
+                    "Project removed from the list, but its stored files could not be deleted: " +
+                        (deleteResult.exceptionOrNull()?.message ?: "unknown error")
+            } else {
+                _workspacePersistenceError.value = null
+            }
         }
     }
 }
