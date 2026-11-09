@@ -215,3 +215,11 @@
 - **Implementation:** Workspace BM25 now uses camel/snake tokens with light suffix stemming and awards a low-weight fuzzy match only for query terms of at least five characters with trigram Jaccard similarity of 0.34 or higher. Added a typo regression for `authentcate` against `authenticateRequest`.
 - **Validation:** `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Resumable Hugging Face model downloads
+
+- **Finding:** Model download attempts deleted their `.download` file before every request, so an interrupted large model transfer restarted from byte zero. The client also removed partial data after network errors and replaced an existing model with a delete-then-copy sequence.
+- **Decision:** Resume only when an ETag validator is available; use HTTP Range with If-Range, validate the server's Content-Range, retain incomplete data, and promote completed downloads with an atomic move when supported.
+- **Implementation:** Added persistent partial-file and ETag handling, exact final-size checks, coroutine cancellation propagation, progress accounting across resumed bytes, and safe replacement. Invalid or inconsistent range responses are rejected. Added unit coverage for full-response restart, valid/invalid ranges, and unknown totals.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. The protocol planner has unit coverage; live Hugging Face transfer behavior was not exercised in this environment.
+- **Experiments / unsuccessful attempts:** None.
