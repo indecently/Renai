@@ -90,4 +90,21 @@ class ConversationContextCompactorTest {
         assertTrue(prompt.contains("[image attached]"))
         assertTrue(prompt.contains("[audio recording attached]"))
     }
+
+    @Test
+    fun longMessageExcerptKeepsItsBeginningAndFinalCorrection() {
+        val beginning = "Initial goal: keep the transcript context available."
+        val finalCorrection = "FINAL CORRECTION: Preserve the chosen behavior exactly."
+        val text = beginning + "x".repeat(900) + finalCorrection
+        val prompt = ConversationContextCompactor.buildPrompt(
+            previousDigest = "",
+            messages = listOf(ChatMessage(id = "long", role = MessageRole.USER, text = text, timestamp = 1L))
+        )
+
+        val excerpt = prompt.substringAfter("NEW OLDER TURNS:\n").substringAfter(": ")
+        assertTrue(prompt.contains(beginning))
+        assertTrue(prompt.contains(finalCorrection))
+        assertTrue(prompt.contains("[middle omitted]"))
+        assertTrue(excerpt.length <= ConversationContextCompactor.MAX_MESSAGE_CHARS)
+    }
 }

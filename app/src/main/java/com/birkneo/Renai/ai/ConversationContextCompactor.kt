@@ -16,6 +16,7 @@ object ConversationContextCompactor {
     const val MIN_MESSAGES_TO_COMPACT = 8
     const val MAX_MESSAGE_CHARS = 500
     const val MAX_DIGEST_CHARS = 1_000
+    private const val MESSAGE_OMISSION_MARKER = "\n[middle omitted]\n"
 
     private val messageOrder = compareBy<ChatMessage>({ it.timestamp }, { it.id })
 
@@ -43,7 +44,7 @@ object ConversationContextCompactor {
                 if (message.imageUri != null) add("[image attached]")
                 if (message.audioUri != null) add("[audio recording attached]")
             }
-            val content = listOf(message.text.trim().take(MAX_MESSAGE_CHARS), attachmentMarkers.joinToString(" "))
+            val content = listOf(messageTextExcerpt(message.text), attachmentMarkers.joinToString(" "))
                 .filter(String::isNotBlank)
                 .joinToString(" ")
             "${message.role}: $content"
@@ -63,4 +64,14 @@ object ConversationContextCompactor {
     }
 
     fun canCompact(messages: List<ChatMessage>): Boolean = messages.size >= MIN_MESSAGES_TO_COMPACT
+
+    private fun messageTextExcerpt(text: String): String {
+        val normalized = text.trim()
+        if (normalized.length <= MAX_MESSAGE_CHARS) return normalized
+
+        val contentBudget = MAX_MESSAGE_CHARS - MESSAGE_OMISSION_MARKER.length
+        val prefixChars = (contentBudget + 1) / 2
+        val suffixChars = contentBudget - prefixChars
+        return normalized.take(prefixChars) + MESSAGE_OMISSION_MARKER + normalized.takeLast(suffixChars)
+    }
 }
