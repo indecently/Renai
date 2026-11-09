@@ -4,7 +4,6 @@ import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Dns
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class WebBrowsingManager(
@@ -15,6 +14,7 @@ class WebBrowsingManager(
         private const val MAX_PAGE_BYTES = 2 * 1024 * 1024
         private const val MAX_FETCH_DURATION_MS = 25_000L
         private const val MAX_REDIRECTS = 5
+        private const val MAX_CACHE_ENTRIES = 64
         private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
 
         private fun defaultClient(): OkHttpClient {
@@ -31,12 +31,19 @@ class WebBrowsingManager(
     private val scraper = DuckDuckGoSearchScraper(httpClient)
     private val markdownConverter = HtmlToMarkdownConverter()
 
-    // Caches to avoid duplicate network queries
-    private val searchCache = ConcurrentHashMap<String, Pair<Long, List<WebSearchResult>>>()
-    private val pageCache = ConcurrentHashMap<String, Pair<Long, String>>()
-
     private val SEARCH_CACHE_TTL_MS = 5 * 60 * 1000L // 5 minutes
     private val PAGE_CACHE_TTL_MS = 10 * 60 * 1000L   // 10 minutes
+    private val searchCache = BoundedTtlCache<SearchCacheKey, List<WebSearchResult>>(
+        maxEntries = MAX_CACHE_ENTRIES,
+        ttlMillis = SEARCH_CACHE_TTL_MS
+    )
+    private val pageCache = BoundedTtlCache<PageCacheKey, String>(
+        maxEntries = MAX_CACHE_ENTRIES,
+        ttlMillis = PAGE_CACHE_TTL_MS
+    )
+
+    private data class SearchCacheKey(val query: String, val maxResults: Int)
+    private data class PageCacheKey(val url: String, val maxTokens: Int)
 
     /**
      * Executes DuckDuckGo web search with caching.
@@ -45,16 +52,13 @@ class WebBrowsingManager(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return Result.success(emptyList())
 
-        val now = System.currentTimeMillis()
-        val cached = searchCache[trimmed]
-        if (cached != null && (now - cached.first) < SEARCH_CACHE_TTL_MS) {
-            return Result.success(cached.second)
-        }
+        val cacheKey = SearchCacheKey(trimmed, maxResults)
+        searchCache.get(cacheKey)?.let { return Result.success(it) }
 
         val result = scraper.search(trimmed, maxResults)
         result.onSuccess { list ->
             if (list.isNotEmpty()) {
-                searchCache[trimmed] = Pair(now, list)
+                searchCache.put(cacheKey, list)
             }
         }
         return result
@@ -137,18 +141,14 @@ class WebBrowsingManager(
      */
     fun fetchPageMarkdown(url: String, maxTokens: Int = 800): Result<String> {
         val trimmedUrl = url.trim()
-        val now = System.currentTimeMillis()
-        val cacheKey = "$trimmedUrl:$maxTokens"
-        val cached = pageCache[cacheKey]
-        if (cached != null && (now - cached.first) < PAGE_CACHE_TTL_MS) {
-            return Result.success(cached.second)
-        }
+        val cacheKey = PageCacheKey(trimmedUrl, maxTokens)
+        pageCache.get(cacheKey)?.let { return Result.success(it) }
 
         val htmlResult = fetchRawHtml(trimmedUrl)
         return htmlResult.map { html ->
             val markdown = markdownConverter.convert(html, baseUrl = trimmedUrl, maxTokens = maxTokens)
             if (markdown.isNotBlank()) {
-                pageCache[cacheKey] = Pair(now, markdown)
+                pageCache.put(cacheKey, markdown)
             }
             markdown
         }

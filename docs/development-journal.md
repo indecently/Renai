@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Bound web browsing caches
+
+- **Finding:** Web search and page Markdown caches had TTL checks but retained expired entries indefinitely, and the search cache key ignored `maxResults`, allowing a cached short result list to answer a later request for more results.
+- **Decision:** Keep the existing five- and ten-minute freshness windows, cap each cache at 64 entries with LRU eviction, and distinguish searches by both normalized query and result count.
+- **Implementation:** Added a small synchronized TTL/LRU cache and applied it to page and search results. Page cache keys retain both URL and token budget.
+- **Validation:** Added deterministic tests for capacity eviction, TTL expiration, replacement behavior, and an intercepted HTTP search proving different result limits get separate results while identical requests still hit cache. Full `testDebugUnitTest assembleDebug` passed without network access.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Share text, links, and images into a fresh chat
 
 - **Finding:** Android content sharing previously had no incoming path, so text snippets, URLs, and images from other apps could not be handed to Renai for local review and analysis.
