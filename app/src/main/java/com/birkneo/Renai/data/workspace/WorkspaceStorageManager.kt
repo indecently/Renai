@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -291,6 +292,76 @@ class WorkspaceStorageManager(
                     Log.e(TAG, msg, e)
                 } catch (_: Throwable) {}
                 emptyList()
+            }
+        }
+    }
+
+    suspend fun loadAgentProposals(projectId: String): List<WorkspaceAgentProposal> = withContext(Dispatchers.IO) {
+        storageMutex.withLock {
+            val file = File(File(workspacesDir, projectId), "agent-proposals.json")
+            if (!file.exists()) return@withLock emptyList()
+            try {
+                val array = prettyJson.parseToJsonElement(file.readText(Charsets.UTF_8)).jsonArray
+                val proposals = array.mapNotNull { element ->
+                    val obj = element.jsonObject
+                    val path = obj["path"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?: return@mapNotNull null
+                    WorkspaceAgentProposal(
+                        path = path,
+                        content = obj["content"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        isDelete = obj["isDelete"]?.jsonPrimitive?.booleanOrNull ?: false,
+                        isNewFile = obj["isNewFile"]?.jsonPrimitive?.booleanOrNull ?: false
+                    )
+                }
+                lastPersistenceError = null
+                proposals
+            } catch (error: Exception) {
+                val message = "Failed to load pending agent proposals for project '$projectId': ${error.message ?: error.javaClass.simpleName}"
+                lastPersistenceError = message
+                try { Log.e(TAG, message, error) } catch (_: Throwable) {}
+                emptyList()
+            }
+        }
+    }
+
+    suspend fun saveAgentProposals(
+        projectId: String,
+        proposals: List<WorkspaceAgentProposal>
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        storageMutex.withLock {
+            try {
+                val projectDirectory = File(workspacesDir, projectId)
+                if (!projectDirectory.exists() && !projectDirectory.mkdirs()) {
+                    return@withLock Result.failure(java.io.IOException("Failed to create project directory."))
+                }
+                val array = buildJsonArray {
+                    proposals.forEach { proposal ->
+                        add(buildJsonObject {
+                            put("path", proposal.path)
+                            put("content", proposal.content)
+                            put("isDelete", proposal.isDelete)
+                            put("isNewFile", proposal.isNewFile)
+                        })
+                    }
+                }
+                val json = prettyJson.encodeToString(kotlinx.serialization.json.JsonArray.serializer(), array)
+                writeTextAtomically(File(projectDirectory, "agent-proposals.json"), json).fold(
+                    onSuccess = {
+                        lastPersistenceError = null
+                        Result.success(Unit)
+                    },
+                    onFailure = { error ->
+                        val message = "Failed to save pending agent proposals for project '$projectId': ${error.message ?: error.javaClass.simpleName}"
+                        lastPersistenceError = message
+                        try { Log.e(TAG, message, error) } catch (_: Throwable) {}
+                        Result.failure(error)
+                    }
+                )
+            } catch (error: Exception) {
+                val message = "Failed to serialize pending agent proposals for project '$projectId': ${error.message ?: error.javaClass.simpleName}"
+                lastPersistenceError = message
+                try { Log.e(TAG, message, error) } catch (_: Throwable) {}
+                Result.failure(error)
             }
         }
     }

@@ -1,0 +1,108 @@
+package com.birkneo.Renai
+
+import com.birkneo.Renai.data.workspace.WorkspaceAgentProposal
+import com.birkneo.Renai.data.workspace.WorkspaceStorageManager
+import com.birkneo.Renai.ui.chat.AGENT_PROPOSED_DELETE_SENTINEL
+import com.birkneo.Renai.ui.chat.restoreWorkspaceAgentProposals
+import com.birkneo.Renai.ui.workspace.models.WorkspaceFile
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+class WorkspaceAgentProposalPersistenceTest {
+
+    @Test
+    fun proposalsSurviveReloadAndCanBeClearedAfterReview() = runBlocking {
+        val root = Files.createTempDirectory("renai-agent-proposals-").toFile()
+        try {
+            val storage = WorkspaceStorageManager(context = null, customRootDir = root)
+            val proposals = listOf(
+                WorkspaceAgentProposal(
+                    path = "src/Main.kt",
+                    content = "fun main() = println(\"ready\")",
+                    isNewFile = false
+                ),
+                WorkspaceAgentProposal(
+                    path = "src/New.kt",
+                    content = "class NewType",
+                    isNewFile = true
+                ),
+                WorkspaceAgentProposal(
+                    path = "README.md",
+                    isDelete = true
+                )
+            )
+
+            assertTrue(storage.saveAgentProposals("project", proposals).isSuccess)
+            assertEquals(proposals, storage.loadAgentProposals("project"))
+            assertTrue(storage.saveAgentProposals("project", emptyList()).isSuccess)
+            assertTrue(storage.loadAgentProposals("project").isEmpty())
+            assertTrue(File(root, "project/agent-proposals.json").exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun corruptProposalFileReportsPersistenceError() = runBlocking {
+        val root = Files.createTempDirectory("renai-agent-proposals-corrupt-").toFile()
+        try {
+            val projectDirectory = File(root, "project").apply { mkdirs() }
+            File(projectDirectory, "agent-proposals.json").writeText("{not valid json")
+            val storage = WorkspaceStorageManager(context = null, customRootDir = root)
+
+            assertTrue(storage.loadAgentProposals("project").isEmpty())
+            assertTrue(storage.lastPersistenceError?.contains("pending agent proposals") == true)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun restoresReviewStateAndDropsProposalsAlreadyAppliedOrStale() {
+        val baseFile = WorkspaceFile(
+            id = "base-id",
+            projectId = "project",
+            path = "src/Main.kt",
+            content = "old content",
+            language = "kotlin"
+        )
+        val acceptedFile = WorkspaceFile(
+            id = "accepted-id",
+            projectId = "project",
+            path = "src/Accepted.kt",
+            content = "already applied",
+            language = "kotlin"
+        )
+        val deleteFile = WorkspaceFile(
+            id = "delete-id",
+            projectId = "project",
+            path = "src/Deleted.kt",
+            content = "to be removed",
+            language = "kotlin"
+        )
+
+        val restored = restoreWorkspaceAgentProposals(
+            projectId = "project",
+            persistedFiles = listOf(baseFile, acceptedFile, deleteFile),
+            proposals = listOf(
+                WorkspaceAgentProposal("src/Main.kt", "new content"),
+                WorkspaceAgentProposal("src/New.kt", "new file content", isNewFile = true),
+                WorkspaceAgentProposal("src/Deleted.kt", isDelete = true),
+                WorkspaceAgentProposal("src/AlreadyDeleted.kt", isDelete = true),
+                WorkspaceAgentProposal("src/Accepted.kt", "already applied")
+            )
+        )
+
+        assertEquals("new content", restored.pendingDiffs["base-id"])
+        val draftId = restored.pendingNewFileIds.single()
+        val draft = restored.files.single { it.id == draftId }
+        assertEquals("src/New.kt", draft.path)
+        assertEquals("new file content", restored.pendingDiffs[draftId])
+        assertEquals(AGENT_PROPOSED_DELETE_SENTINEL, restored.pendingDiffs.values.single { it == AGENT_PROPOSED_DELETE_SENTINEL })
+        assertEquals(setOf("base-id", draftId, "delete-id"), restored.pendingDiffs.keys.toSet())
+    }
+}

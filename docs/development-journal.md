@@ -247,3 +247,11 @@
 - **Implementation:** Media persistence now detects MIME-based extensions, copies through a synced temporary file, atomically promotes it, and cleans partials. Orphan cleanup also removes interrupted-copy temp files. `deleteMedia` verifies ownership against the application media root. Session duplication now includes all persisted or volatile messages.
 - **Validation:** Added tests for successful atomic copy, missing streams, simulated mid-copy failure, and extension traversal. `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** The first test draft used a Kotlin `createTempDirectory` helper unavailable in this test source and relied on `assertNotNull` for smart-casting; switched to `java.nio.file.Files.createTempDirectory` and explicit `requireNotNull`, then reran validation.
+
+## 2026-11-09 — Durable review-first coding-agent proposals
+
+- **Finding:** Workspace agent edits, new files, and proposed deletions existed only in `ChatViewModel` state. Closing the app or process death discarded pending review work, even though the workspace requires users to approve each change.
+- **Decision:** Persist staged proposals separately from project files and reconstruct the existing review state when a project is reopened. Keep file writes and proposal clearing ordered so interruption during acceptance safely restores remaining review work without reapplying an already accepted change.
+- **Implementation:** Added atomic per-project `agent-proposals.json` persistence, restoration for edits/new files/deletes, stale-proposal cleanup, persistence error reporting, and file-first acceptance/deletion ordering. The workspace UI and accept/discard flow remain unchanged.
+- **Validation:** Added storage round-trip, clearing, malformed-file reporting, and restoration regressions for pending edits, new files, deletes, stale deletes, and already-applied edits. `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.
