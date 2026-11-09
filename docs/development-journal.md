@@ -71,3 +71,11 @@
 - **Implementation:** Added parent-span allowances to the shared chat/voice and coding-agent context budgets and pass them into workspace retrieval. Parent-expanded overlaps use the configured span when merging.
 - **Validation:** Added a regression test showing 4K retrieval stays within 55 lines while a 16K allowance expands to 103 lines. Full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Match-centered workspace excerpts
+
+- **Finding:** The global workspace character cap could truncate an expanded result from the top. When the original lexical/semantic hit was near the end of the chunk, the model could receive surrounding code but lose the matched lines.
+- **Decision:** Carry the original matched line range through parent expansion and overlapping-chunk merging. When a result must be clipped, preserve that range first, then spend remaining characters on nearby source lines; report both omitted sides and the actual displayed line range.
+- **Implementation:** Added optional match-line metadata to `CodeChunk`, propagate it through expansion/merge, and make bounded code excerpts center on the match. Existing non-expanded excerpts keep their prior leading-line behavior.
+- **Validation:** Added regression coverage for retaining a tail-positioned seven-line match, accurate excerpt headers, and match-range preservation after merging. Full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** A 260-character fixture could not contain the full seven-line match plus both omission markers and header. Increased the fixture allowance to 330 characters so the regression exercises the intended case where the match range fits.

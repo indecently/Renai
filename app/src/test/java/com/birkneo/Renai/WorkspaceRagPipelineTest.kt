@@ -103,6 +103,36 @@ class WorkspaceRagPipelineTest {
     }
 
     @Test
+    fun truncatingExpandedChunkKeepsTheMatchedLinesAndReportsTheExcerptRange() {
+        val chunk = CodeChunk(
+            filePath = "src/Large.kt",
+            startLine = 1,
+            endLine = 100,
+            content = (1..100).joinToString("\n") { line -> "val line$line = \"value $line\"" },
+            headerHint = "class Large",
+            matchStartLine = 84,
+            matchEndLine = 90
+        )
+
+        val section = chunk.toPromptSection(maxChars = 330)
+        val includedSourceLines = Regex("val line(\\d+) = \\\"value \\d+\\\"")
+            .findAll(section)
+            .map { it.groupValues[1].toInt() }
+            .toList()
+        val displayedRange = Regex("Lines: (\\d+)-(\\d+)").find(section)
+
+        assertTrue(section.length <= 330)
+        assertTrue(includedSourceLines.isNotEmpty())
+        assertTrue(includedSourceLines.contains(84))
+        assertTrue(includedSourceLines.contains(90))
+        assertFalse(includedSourceLines.contains(1))
+        assertEquals(includedSourceLines.first(), displayedRange?.groupValues?.get(1)?.toInt())
+        assertEquals(includedSourceLines.last(), displayedRange?.groupValues?.get(2)?.toInt())
+        assertTrue(section.contains("earlier source lines omitted"))
+        assertTrue(section.contains("more source lines omitted"))
+    }
+
+    @Test
     fun testReciprocalRankFusionPrioritizesConsensusMatches() {
         val c1 = CodeChunk("src/Auth.kt", 1, 20, "fun validateJwtToken() {}", "fun validateJwtToken")
         val c2 = CodeChunk("src/Db.kt", 1, 20, "class UserDatabase {}", "class UserDatabase")
@@ -212,6 +242,8 @@ class WorkspaceRagPipelineTest {
         assertTrue(merged.startLine <= 4)
         assertTrue(merged.endLine >= 40)
         assertTrue(merged.content.contains("fun verifySignature(jwt: String): Boolean"))
+        assertEquals(5, merged.matchStartLine)
+        assertEquals(40, merged.matchEndLine)
     }
 
     @Test

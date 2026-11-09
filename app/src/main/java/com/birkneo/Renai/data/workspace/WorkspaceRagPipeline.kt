@@ -21,13 +21,15 @@ data class CodeChunk(
     val startLine: Int,
     val endLine: Int,
     val content: String,
-    val headerHint: String? = null
+    val headerHint: String? = null,
+    val matchStartLine: Int? = null,
+    val matchEndLine: Int? = null
 ) {
     fun toPromptSection(maxChars: Int = Int.MAX_VALUE): String {
         if (maxChars <= 0) return ""
 
-        fun render(content: String, displayedEndLine: Int): String = buildString {
-            append("--- [File: ").append(filePath).append(" | Lines: ").append(startLine).append("-").append(displayedEndLine)
+        fun render(sectionStartLine: Int, displayedEndLine: Int, content: String): String = buildString {
+            append("--- [File: ").append(filePath).append(" | Lines: ").append(sectionStartLine).append("-").append(displayedEndLine)
             if (!headerHint.isNullOrBlank()) {
                 append(" | ").append(headerHint)
             }
@@ -36,18 +38,39 @@ data class CodeChunk(
             append("\n")
         }
 
-        val fullSection = render(content, endLine)
+        val fullSection = render(startLine, endLine, content)
         if (fullSection.length <= maxChars) return fullSection
 
         val lines = content.trimEnd().lines()
+        val matchStart = matchStartLine?.let { (it - startLine).coerceIn(0, lines.lastIndex) }
+        val matchEnd = matchEndLine?.let { (it - startLine).coerceIn(matchStart ?: 0, lines.lastIndex) }
+
         for (lineCount in lines.size downTo 1) {
-            val omittedCount = lines.size - lineCount
-            val excerptContent = buildString {
-                append(lines.take(lineCount).joinToString("\n"))
-                if (omittedCount > 0) append("\n// ... [$omittedCount more source lines omitted]")
+            val excerptStartIdx = when {
+                matchStart == null || matchEnd == null -> 0
+                matchEnd - matchStart + 1 <= lineCount -> {
+                    val extraBefore = (lineCount - (matchEnd - matchStart + 1)) / 2
+                    val minimumStart = (matchEnd - lineCount + 1).coerceAtLeast(0)
+                    val maximumStart = matchStart.coerceAtMost(lines.size - lineCount)
+                    (matchStart - extraBefore).coerceIn(minimumStart, maximumStart)
+                }
+                else -> (matchStart + (matchEnd - matchStart + 1 - lineCount) / 2)
+                    .coerceIn(0, lines.size - lineCount)
             }
-            val excerptEndLine = (startLine + lineCount - 1).coerceAtMost(endLine)
-            val excerpt = render(excerptContent, excerptEndLine)
+            val excerptEndIdx = (excerptStartIdx + lineCount - 1).coerceAtMost(lines.lastIndex)
+            val excerptContent = buildString {
+                if (excerptStartIdx > 0) {
+                    append("// ... [").append(excerptStartIdx).append(" earlier source lines omitted]\n")
+                }
+                append(lines.subList(excerptStartIdx, excerptEndIdx + 1).joinToString("\n"))
+                val omittedAfter = lines.size - excerptEndIdx - 1
+                if (omittedAfter > 0) {
+                    append("\n// ... [").append(omittedAfter).append(" more source lines omitted]")
+                }
+            }
+            val excerptStartLine = startLine + excerptStartIdx
+            val excerptEndLine = startLine + excerptEndIdx
+            val excerpt = render(excerptStartLine, excerptEndLine, excerptContent)
             if (excerpt.length <= maxChars) return excerpt
         }
         return ""
@@ -283,7 +306,9 @@ class WorkspaceRagPipeline(
                 startLine = expandedStartIdx + 1,
                 endLine = cappedEndIdx,
                 content = slice.joinToString("\n"),
-                headerHint = header
+                headerHint = header,
+                matchStartLine = chunk.matchStartLine ?: chunk.startLine,
+                matchEndLine = chunk.matchEndLine ?: chunk.endLine
             )
         }
 
@@ -334,7 +359,9 @@ class WorkspaceRagPipeline(
                             startLine = newStart,
                             endLine = newEnd,
                             content = mergedContent,
-                            headerHint = current.headerHint ?: other.headerHint
+                            headerHint = current.headerHint ?: other.headerHint,
+                            matchStartLine = listOfNotNull(current.matchStartLine, other.matchStartLine).minOrNull(),
+                            matchEndLine = listOfNotNull(current.matchEndLine, other.matchEndLine).maxOrNull()
                         )
                         consumed[j] = true
                         mergedAny = true
