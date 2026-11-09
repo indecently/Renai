@@ -463,3 +463,11 @@
 - **Implementation:** Added per-recording output identity, a lock around recorder state transitions, finalization-job tracking, unique voice-note filenames, and a local `AudioRecord` state check in the writer loop. Chat disposal, Settings/Voice Call navigation, session close, and ViewModel teardown now stop and remove unfinished captures; normal stop still finalizes audio for sending.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached for microphone lifecycle verification.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Serialize downloaded model deletion
+
+- **Finding:** Model deletion could run disk operations on the UI thread and could remove a model file before an active inference/load operation had released it.
+- **Decision:** Resolve deletion candidates on I/O, serialize deletion with model load/inference operations, unload a matching active model before removing its files, and reject candidates outside the app's models directory.
+- **Implementation:** Hugging Face deletion now selects exact model files and shard prefixes. Local deletion canonicalizes and validates targets, rejects symlinks, closes a matching active model under the model-operation lock, clears the matching configured path, and refreshes the downloaded-model list after deletion.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Path containment and repository filename tests passed; the symlink regression was skipped because Windows denied symlink creation in this environment.
+- **Experiments / unsuccessful attempts:** The initial symlink test could not run under the current Windows privilege policy, so it remains conditionally skipped where symlinks are unavailable.

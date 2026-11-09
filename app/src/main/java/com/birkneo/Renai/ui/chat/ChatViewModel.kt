@@ -21,6 +21,7 @@ import com.birkneo.Renai.di.GemmaContainer
 import com.birkneo.Renai.ui.isolates.SessionSortOrder
 import com.birkneo.Renai.util.HuggingFaceClient
 import com.birkneo.Renai.util.MediaPersistenceManager
+import com.birkneo.Renai.util.ModelFileStoragePolicy
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -612,28 +613,67 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteHFModel(modelId: String) {
-        val modelsDir = File(getApplication<Application>().filesDir, "models")
+        if (modelId.isBlank()) return
         val sanitizedId = modelId.replace("/", "_")
-        if (modelsDir.exists()) {
+        val requestGeneration = modelOperationGeneration.get()
+        deleteModelFiles(requestGeneration) { modelsDir ->
             modelsDir.listFiles()?.filter {
-                it.name == "$sanitizedId.litertlm" ||
-                    it.name == "$sanitizedId.gguf" ||
-                    it.name.startsWith("${sanitizedId}__")
-            }?.forEach { it.delete() }
-            _downloadProgress.update { it }
-            refreshDownloadedModels()
+                ModelFileStoragePolicy.belongsToHuggingFaceRepository(it.name, sanitizedId)
+            }.orEmpty()
         }
     }
 
     fun deleteLocalModelFile(file: File) {
+        val requestGeneration = modelOperationGeneration.get()
+        deleteModelFiles(requestGeneration) { listOf(file) }
+    }
+
+    private fun deleteModelFiles(
+        requestGeneration: Long,
+        resolveCandidates: (File) -> List<File>
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
-            if (file.exists()) {
-                val activePath = gemmaInference.getLoadedModelPath()
-                if (activePath == file.absolutePath) {
-                    unloadModel()
+            try {
+                var deletionStarted = false
+                modelOperationMutex.withLock {
+                    if (modelOperationGeneration.get() != requestGeneration) return@withLock
+
+                    val modelsDir = File(getApplication<Application>().filesDir, "models").canonicalFile
+                    val targets = ModelFileStoragePolicy.containedModelFiles(
+                        modelsDirectory = modelsDir,
+                        candidates = resolveCandidates(modelsDir)
+                    )
+                    if (targets.isEmpty()) return@withLock
+
+                    val activePath = gemmaInference.getLoadedModelPath()
+                        ?.let { path -> runCatching { File(path).canonicalFile }.getOrNull() }
+                    if (activePath != null && activePath in targets) {
+                        stopGeneration()
+                        stopSpeaking()
+                        gemmaInference.close()
+                        inferenceSessionId = null
+                        _modelStatus.value = ModelStatus.NotLoaded
+                        ModelPersistenceService.stop(getApplication())
+
+                        if (modelOperationGeneration.get() != requestGeneration) return@withLock
+                        val configuredPath = settingsManager.modelPath.first()
+                            ?.let { path -> runCatching { File(path).canonicalFile }.getOrNull() }
+                        if (configuredPath == activePath) settingsManager.setModelPath("")
+                    }
+
+                    if (modelOperationGeneration.get() != requestGeneration) return@withLock
+                    deletionStarted = true
+                    targets.forEach { target ->
+                        if (!target.delete() && target.exists()) {
+                            android.util.Log.w("ChatViewModel", "Could not delete a downloaded model file")
+                        }
+                    }
                 }
-                file.delete()
-                refreshDownloadedModels()
+                if (deletionStarted) refreshDownloadedModels()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e("ChatViewModel", "Unable to delete downloaded model files", error)
             }
         }
     }
