@@ -7,7 +7,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.birkneo.Renai.di.GemmaContainer
@@ -21,7 +23,17 @@ import kotlinx.coroutines.withContext
 class ModelPersistenceService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var generationWakeLock: PowerManager.WakeLock? = null
+    private var generationIsActive = false
+    private val renewGenerationWakeLock = object : Runnable {
+        override fun run() {
+            if (!generationIsActive) return
+            releaseWakeLock()
+            acquireWakeLock()
+            mainHandler.postDelayed(this, ModelPersistenceWakeLockPolicy.RENEWAL_INTERVAL_MILLIS)
+        }
+    }
 
     companion object {
         private const val CHANNEL_ID = "gemma_model_persistence"
@@ -75,11 +87,7 @@ class ModelPersistenceService : Service() {
         val statusSubtitle = intent?.getStringExtra(EXTRA_STATUS_SUBTITLE)
         val sessionId = intent?.getStringExtra(EXTRA_SESSION_ID)
 
-        if (isGenerating) {
-            acquireWakeLock()
-        } else {
-            releaseWakeLock()
-        }
+        setGenerationWakeLockActive(isGenerating)
 
         createNotificationChannel()
         startForeground(
@@ -104,7 +112,7 @@ class ModelPersistenceService : Service() {
                 }.also { generationWakeLock = it }
             }
             if (!lock.isHeld) {
-                lock.acquire(10 * 60 * 1000L) // 10-minute safety timeout
+                lock.acquire(ModelPersistenceWakeLockPolicy.ACQUISITION_TIMEOUT_MILLIS)
             }
         }
     }
@@ -119,8 +127,23 @@ class ModelPersistenceService : Service() {
         }
     }
 
+    private fun setGenerationWakeLockActive(active: Boolean) {
+        generationIsActive = active
+        mainHandler.removeCallbacks(renewGenerationWakeLock)
+        if (active) {
+            releaseWakeLock()
+            acquireWakeLock()
+            mainHandler.postDelayed(
+                renewGenerationWakeLock,
+                ModelPersistenceWakeLockPolicy.RENEWAL_INTERVAL_MILLIS
+            )
+        } else {
+            releaseWakeLock()
+        }
+    }
+
     override fun onDestroy() {
-        releaseWakeLock()
+        setGenerationWakeLockActive(false)
         val appCtx = applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -132,7 +155,7 @@ class ModelPersistenceService : Service() {
     }
 
     private fun cleanupAndStop() {
-        releaseWakeLock()
+        setGenerationWakeLockActive(false)
         serviceScope.launch {
             try {
                 GemmaContainer.getGemmaInference(applicationContext).close()

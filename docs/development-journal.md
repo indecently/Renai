@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Renew the inference wake lock during long generations
+
+- **Finding:** `ModelPersistenceService` used a ten-minute timed partial wake lock but only acquired it when generation started. A long local response could outlive that timeout while the foreground notification still reported generation in progress.
+- **Decision:** Keep the acquisition bounded and renew it every eight minutes only while the service's generation status is active; continue releasing it immediately when generation ends or the service stops.
+- **Implementation:** Added a main-thread renewal callback that releases and reacquires the timed lock, resets its schedule on each status update, and is removed during completion, explicit stop, and service destruction. Added a small policy test for the two-minute safety margin.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Actual Doze behavior across a long on-device generation still needs device validation.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Export portable conversation archives
 
 - **Finding:** Individual conversations could be copied, shared as text, or saved as Markdown, but a text export left private image/audio files and attached document context out of the archive.
