@@ -23,4 +23,20 @@ class ExtendedContextBudgetTest {
             ExtendedContextBudget.forTokenCapacity(4_096)
         )
     }
+
+    @Test
+    fun continuesScalingRetrievalForEnginesAboveFourThousandTokens() {
+        assertEquals(
+            ExtendedContextBudget(12, 6, 8, 4_248, 3_024),
+            ExtendedContextBudget.forTokenCapacity(8_192)
+        )
+    }
+
+    @Test
+    fun capsLargeContextRetrievalAllowances() {
+        assertEquals(
+            ExtendedContextBudget(20, 10, 12, 8_000, 5_000),
+            ExtendedContextBudget.forTokenCapacity(16_384)
+        )
+    }
 }

@@ -14,13 +14,19 @@ data class ExtendedContextBudget(
          * baseline retains the current limits; larger context windows can carry more evidence.
          */
         fun forTokenCapacity(maxTokens: Int): ExtendedContextBudget = when {
-            maxTokens >= 4_096 -> ExtendedContextBudget(
-                ltmFactTopK = 8,
-                episodicTopK = 4,
-                workspaceTopK = 4,
-                workspaceMaxChars = 2_200,
-                voiceWorkspaceMaxChars = 2_000
-            )
+            maxTokens >= 4_096 -> {
+                // Keep retrieved evidence proportional to available context on larger engines.
+                // Caps prevent retrieval from consuming an unbounded share of very large windows.
+                val extraCapacity = (maxTokens - 4_096).coerceAtLeast(0)
+                val extraTier = extraCapacity / 1_024
+                ExtendedContextBudget(
+                    ltmFactTopK = (8 + extraTier).coerceAtMost(20),
+                    episodicTopK = (4 + extraTier / 2).coerceAtMost(10),
+                    workspaceTopK = (4 + extraTier).coerceAtMost(12),
+                    workspaceMaxChars = (2_200 + extraCapacity / 2).coerceAtMost(8_000),
+                    voiceWorkspaceMaxChars = (2_000 + extraCapacity / 4).coerceAtMost(5_000)
+                )
+            }
             maxTokens >= 3_072 -> ExtendedContextBudget(
                 ltmFactTopK = 6,
                 episodicTopK = 3,
