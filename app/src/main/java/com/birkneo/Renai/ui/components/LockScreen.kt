@@ -18,6 +18,7 @@ import com.birkneo.Renai.ui.mascot.DreadmireAnimationState
 import com.birkneo.Renai.ui.mascot.DreadmireHeroShowcase
 import com.birkneo.Renai.ui.theme.AppIcons
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun LockScreen(
@@ -26,14 +27,10 @@ fun LockScreen(
 ) {
     var password by remember { mutableStateOf("") }
     var lastLookAngle by remember { mutableStateOf<Float?>(null) }
+    var isVerifying by remember { mutableStateOf(false) }
+    var unlockFailed by remember { mutableStateOf(false) }
     val view = LocalView.current
-
-    // Auto-Enter Logic: Watch password changes and attempt unlock
-    LaunchedEffect(password) {
-        if (password.isNotEmpty()) {
-            onUnlock(password)
-        }
-    }
+    val scope = rememberCoroutineScope()
 
     Column(
         modifier = Modifier
@@ -49,10 +46,20 @@ fun LockScreen(
             modifier = Modifier.padding(top = 44.dp)
         ) {
             DreadmireHeroShowcase(
-                state = if (password.isEmpty()) DreadmireAnimationState.WAITING else DreadmireAnimationState.REVIEW,
+                state = when {
+                    unlockFailed -> DreadmireAnimationState.FAILED
+                    isVerifying -> DreadmireAnimationState.REVIEW
+                    password.isNotEmpty() -> DreadmireAnimationState.REVIEW
+                    else -> DreadmireAnimationState.WAITING
+                },
                 lookAngleDegrees = if (password.isNotEmpty()) lastLookAngle else null,
                 spriteSize = 96.dp,
-                statusBadgeText = if (password.isEmpty()) "Dreadmire Guard Active" else "Verifying Passcode..."
+                statusBadgeText = when {
+                    isVerifying -> "Verifying Passcode..."
+                    unlockFailed -> "Incorrect Passcode"
+                    password.isNotEmpty() -> "Passcode Ready"
+                    else -> "Dreadmire Guard Active"
+                }
             )
             
             Spacer(modifier = Modifier.height(20.dp))
@@ -65,7 +72,8 @@ fun LockScreen(
             )
             
             Text(
-                text = "Enter your screen lock passcode using the keypad.",
+                text = if (unlockFailed) "That passcode did not match. Try again."
+                    else "Enter your screen lock passcode using the keypad, then tap Unlock.",
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -83,7 +91,39 @@ fun LockScreen(
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.width(264.dp),
                 shape = CircleShape,
-                singleLine = true
+                singleLine = true,
+                trailingIcon = {
+                    if (isVerifying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        TextButton(
+                            onClick = {
+                                if (password.isNotEmpty()) {
+                                    scope.launch {
+                                        isVerifying = true
+                                        unlockFailed = false
+                                        val unlocked = try {
+                                            onUnlock(password)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            false
+                                        } finally {
+                                            isVerifying = false
+                                        }
+                                        unlockFailed = !unlocked
+                                    }
+                                }
+                            },
+                            enabled = password.isNotEmpty() && !isVerifying
+                        ) {
+                            Text("Unlock")
+                        }
+                    }
+                }
             )
         }
 
@@ -108,6 +148,7 @@ fun LockScreen(
                                         "chat" -> AppIcons.Chat
                                         else -> null
                                     },
+                                    enabled = !isVerifying,
                                     onClick = {
                                         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                         // Map keypad column/row to Dreadmire's 16-direction downward gaze angles
@@ -121,12 +162,14 @@ fun LockScreen(
                                                 if (password.isNotEmpty()) {
                                                     password = password.dropLast(1)
                                                 }
+                                                unlockFailed = false
                                             }
                                             "chat" -> {
                                                 onIncognitoChat()
                                             }
                                             else -> {
                                                 password += key
+                                                unlockFailed = false
                                             }
                                         }
                                     }
@@ -146,10 +189,12 @@ fun LockScreen(
 fun KeypadButton(
     text: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.size(72.dp),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),

@@ -288,6 +288,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached for visual navigation or native generation checks.
 - **Experiments / unsuccessful attempts:** The first screen compile used the wrong `rememberSaveable` package; corrected it and confirmed the full build and unit suite pass.
 
+## 2026-11-09 — Keep app-lock verification responsive
+
+- **Finding:** The keypad triggered PBKDF2 verification on every digit change. Verification ran in the caller context, which can be the main thread, so typing could repeatedly block input; an incorrect complete passcode had no visible retry feedback.
+- **Decision:** Verify only when the user taps Unlock, move passcode hashing and verification to `Dispatchers.Default`, and retain the existing keypad and incognito-chat shortcut.
+- **Implementation:** Added an explicit Unlock action with progress state, incorrect-passcode feedback, and error reset on the next edit. Passcode creation and verification now run PBKDF2 away from the UI thread.
+- **Validation:** `testDebugUnitTest assembleDebug` passed (162 tests). No Android device was connected for keypad or layout runtime validation.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Bound and constrain optional web fetching
 
 - **Finding:** Model-requested page fetches accepted redirect destinations without revalidation, used unbounded response reads, and did not consistently close OkHttp responses. A redirect could reach a private device or LAN address, and oversized pages could consume unnecessary memory.

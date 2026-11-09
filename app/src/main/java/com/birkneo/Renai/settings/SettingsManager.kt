@@ -12,6 +12,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import com.birkneo.Renai.ui.personalization.model.*
 import java.security.SecureRandom
@@ -352,7 +354,9 @@ class SettingsManager(private val context: Context) {
     }
 
     suspend fun setAppLockPassword(password: String) {
-        val hashed = if (password.isEmpty()) "" else hashPassword(password)
+        val hashed = if (password.isEmpty()) "" else withContext(Dispatchers.Default) {
+            hashPassword(password)
+        }
         context.dataStore.edit { preferences ->
             if (hashed.isEmpty()) {
                 preferences.remove(APP_LOCK_PASSWORD)
@@ -364,7 +368,9 @@ class SettingsManager(private val context: Context) {
 
     suspend fun verifyAppLockPassword(candidatePassword: String): Boolean {
         val stored = appLockPassword.first() ?: return false
-        val matches = verifyPasswordHash(candidatePassword, stored)
+        val matches = withContext(Dispatchers.Default) {
+            verifyPasswordHash(candidatePassword, stored)
+        }
         if (matches && !isHashedPassword(stored)) {
             // Transparently upgrade legacy plaintext password to salted PBKDF2 hash
             setAppLockPassword(candidatePassword)
