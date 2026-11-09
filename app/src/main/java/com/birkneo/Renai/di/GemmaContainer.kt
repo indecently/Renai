@@ -10,8 +10,13 @@ import com.birkneo.Renai.data.repository.ChatRepository
 import com.birkneo.Renai.settings.SettingsManager
 import com.birkneo.Renai.util.AudioRecorder
 import com.birkneo.Renai.util.TtsManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 object GemmaContainer {
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var gemmaInference: GemmaInference? = null
     private var embeddingInference: EmbeddingInference? = null
     private var settingsManager: SettingsManager? = null
@@ -36,6 +41,15 @@ object GemmaContainer {
     fun getChatRepository(context: Context): ChatRepository {
         return chatRepository ?: synchronized(this) {
             chatRepository ?: ChatRepository(ChatDatabase.getDatabase(context.applicationContext).chatDao()).also { chatRepository = it }
+        }
+    }
+
+    fun cleanupIncognitoSessions(context: Context) {
+        applicationScope.launch {
+            runCatching { getChatRepository(context.applicationContext).deleteIncognitoSessions() }
+                .onFailure { error ->
+                    android.util.Log.w("GemmaContainer", "Unable to remove temporary chat sessions", error)
+                }
         }
     }
 

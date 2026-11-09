@@ -966,9 +966,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun estimateTokens(text: String): Int = gemmaInference.estimateTokens(text)
 
     override fun onCleared() {
-        viewModelScope.launch {
-            repository.deleteIncognitoSessions()
-        }
+        GemmaContainer.cleanupIncognitoSessions(getApplication())
     }
 }
 

@@ -447,3 +447,11 @@
 - **Implementation:** Added a one-shot continuation ID to the chat navigation key, wait for session selection/seeding to finish, confirm the target is still the branch's last user message, then invoke normal inference with its text and copied attachments. Requests are retried when the model becomes ready and won't run for an already-advanced branch.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. Added unit coverage for user versus assistant branch continuation. No Android device was attached for runtime navigation verification.
 - **Experiments / unsuccessful attempts:** The first compile caught a callback default-arity mismatch and an invalid coroutine import; both were corrected before the passing build.
+
+## 2026-11-09 — Complete incognito cleanup after ViewModel teardown
+
+- **Finding:** `onCleared()` launched incognito deletion into `viewModelScope`, whose job is canceled as the ViewModel is cleared. Temporary session metadata could remain in Room until the next application startup if the process stayed alive.
+- **Decision:** Run teardown cleanup in a process-lifetime, I/O-bound `SupervisorJob` owned by the application DI container; keep startup cleanup as an idempotent fallback for process death.
+- **Implementation:** Added an application-scope cleanup entry point to `GemmaContainer` and routed `ChatViewModel.onCleared()` through it. Failures are logged without exposing session content.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. Repository tests already cover purging volatile messages and durable incognito records.
+- **Experiments / unsuccessful attempts:** None.
