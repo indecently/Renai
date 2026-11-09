@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -231,6 +232,13 @@ fun MessageBubble(
                             )
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
+                        message.documentName?.let { name ->
+                            DocumentAttachmentBadge(name = name, contentColor = contentColor)
+                            if (message.text.isNotBlank() || message.imageUri != null || message.audioUri != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+                        }
+
                         message.imageUri?.let { uri ->
                             AsyncImage(
                                 model = uri,
@@ -642,6 +650,30 @@ fun MessageBubble(
                 showEditDialog = false
             }
         )
+    }
+}
+
+@Composable
+private fun DocumentAttachmentBadge(name: String, contentColor: androidx.compose.ui.graphics.Color) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = contentColor.copy(alpha = 0.12f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(AppIcons.Code, contentDescription = null, tint = contentColor, modifier = Modifier.size(18.dp))
+            Text(
+                text = name,
+                color = contentColor,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

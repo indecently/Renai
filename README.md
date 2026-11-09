@@ -7,7 +7,7 @@ An Android AI assistant with on-device models, conversational voice, memory, web
 ## Features
 
 - **Local model inference:** Run compatible `.litertlm` models through LiteRT or `.gguf` models through the native `llama.cpp` engine. Available acceleration depends on the model and device. GGUF inference requires the native engine to be built; without local `.local/llama.cpp` source, the build contains a stub bridge.
-- **Chat and memory:** Separate conversations, editable long-term memory, retrieval of relevant earlier exchanges, and rolling continuity summaries for long sessions.
+- **Chat and memory:** Separate conversations, editable long-term memory, retrieval of relevant earlier exchanges, rolling continuity summaries, and local text/Markdown/code attachments that add budgeted context to a turn.
 - **Voice:** Voice calls with speech detection, streaming replies, downloadable neural TTS, and Android speech service fallbacks.
 - **Image Studio:** Local Stable Diffusion image generation with a private, persistent gallery after a one-time model download.
 - **Web tools:** Optional search, page reading, and an integrated mini-browser with page-to-chat context.

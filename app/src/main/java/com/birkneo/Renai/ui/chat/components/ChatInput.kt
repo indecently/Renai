@@ -161,6 +161,7 @@ fun ChatInput(
     onStop: () -> Unit,
     onCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
+    onDocumentClick: () -> Unit,
     onRecordToggle: (Boolean) -> Unit,
     isReasoningMode: Boolean,
     onReasoningToggle: (Boolean) -> Unit,
@@ -184,6 +185,7 @@ fun ChatInput(
     )
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    var showAttachmentMenu by remember { mutableStateOf(false) }
 
     // Expulsion / Sprouting Impulse when pressing Send
     val sendSproutScaleY = remember { Animatable(1f) }
@@ -262,16 +264,37 @@ fun ChatInput(
                         .clip(CircleShape)
                         .clickable(enabled = enabled && !isGenerating) {
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            onGalleryClick()
+                            showAttachmentMenu = true
                         },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         AppIcons.Add,
-                        contentDescription = "Add photo",
+                        contentDescription = "Add attachment",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)
                     )
+                    DropdownMenu(
+                        expanded = showAttachmentMenu,
+                        onDismissRequest = { showAttachmentMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Add photo") },
+                            leadingIcon = { Icon(AppIcons.Image, contentDescription = null) },
+                            onClick = {
+                                showAttachmentMenu = false
+                                onGalleryClick()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Attach text file") },
+                            leadingIcon = { Icon(AppIcons.Code, contentDescription = null) },
+                            onClick = {
+                                showAttachmentMenu = false
+                                onDocumentClick()
+                            }
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(4.dp))

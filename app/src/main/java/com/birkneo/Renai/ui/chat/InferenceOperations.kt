@@ -29,7 +29,9 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     precalculatedEpisodicFragments: List<String>? = null,
     precalculatedWorkspaceContext: String = "",
     precalculatedWorkspaceChunks: List<com.birkneo.Renai.data.workspace.CodeChunk>? = null,
-    voiceCallMode: Boolean = false
+    voiceCallMode: Boolean = false,
+    attachedDocumentName: String? = null,
+    attachedDocumentText: String? = null
 ): String {
     val temp = settingsManager.temperature.first()
     val topK = settingsManager.topK.first()
@@ -83,6 +85,7 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     )
     val inputContextLimit = ConversationBudgetPolicy.inputTokenLimit(maxTokensTotal, maxGenTokens)
     val historySectionPrefix = "\n\nRECENT CONVERSATION HISTORY:\n"
+    // Reserve space for the typed request first; attached documents are excerpted into the remaining turn budget.
     val minimumTurnTokens = gemmaInference.estimateTokens(
         PromptArchitect.constructUserTurnPrompt(
             userInput = userInput,
@@ -117,7 +120,9 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
         voiceCallMode = voiceCallMode,
         isReasoningMode = activeTurnReasoningMode,
         maxTokens = maxTokens,
-        estimateTokens = gemmaInference::estimateTokens
+        estimateTokens = gemmaInference::estimateTokens,
+        attachedDocumentName = attachedDocumentName,
+        attachedDocumentText = attachedDocumentText
     )
 
     var activeTurnPreview = buildActiveTurn(
@@ -234,7 +239,14 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     return activeTurnPreview
 }
 
-internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, audioUri: String?, currentMsgId: String? = null) {
+internal fun ChatViewModel.retriggerInference(
+    text: String,
+    imageUri: String?,
+    audioUri: String?,
+    currentMsgId: String? = null,
+    documentName: String? = null,
+    documentText: String? = null
+) {
     val sessionId = currentSessionId ?: return
     val assistantMessageId = UUID.randomUUID().toString()
     _isGenerating.value = true
@@ -355,7 +367,9 @@ internal fun ChatViewModel.retriggerInference(text: String, imageUri: String?, a
                                 precalculatedRagFragments = relevantLtmFragments,
                                 precalculatedEpisodicFragments = relevantEpisodicFragments,
                                 precalculatedWorkspaceContext = extendedWorkspaceContext,
-                                precalculatedWorkspaceChunks = matchedWorkspaceChunks
+                                precalculatedWorkspaceChunks = matchedWorkspaceChunks,
+                                attachedDocumentName = documentName,
+                                attachedDocumentText = documentText
                             )
                             val session = repository.getSessionById(sessionId)
                             

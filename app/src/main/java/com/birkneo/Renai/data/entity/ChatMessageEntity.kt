@@ -13,5 +13,7 @@ data class ChatMessageEntity(
     val text: String,
     val imageUri: String? = null,
     val audioUri: String? = null,
+    val documentName: String? = null,
+    val documentText: String? = null,
     val timestamp: Long = System.currentTimeMillis()
 )

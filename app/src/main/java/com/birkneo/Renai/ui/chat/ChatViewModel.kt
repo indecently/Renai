@@ -14,6 +14,7 @@ import com.birkneo.Renai.ai.images.LocalImageGenerationState
 import com.birkneo.Renai.ai.voice.RecordedAudioTranscriber
 import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
+import com.birkneo.Renai.data.TextDocumentAttachment
 import com.birkneo.Renai.data.entity.ChatSession
 import com.birkneo.Renai.di.GemmaContainer
 import com.birkneo.Renai.ui.isolates.SessionSortOrder
@@ -211,6 +212,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     internal val _pendingAudioUri = MutableStateFlow<String?>(null)
     val pendingAudioUri: StateFlow<String?> = _pendingAudioUri.asStateFlow()
+
+    internal val _pendingTextDocument = MutableStateFlow<TextDocumentAttachment?>(null)
+    val pendingTextDocument: StateFlow<TextDocumentAttachment?> = _pendingTextDocument.asStateFlow()
+
+    internal val _textDocumentError = MutableStateFlow<String?>(null)
+    val textDocumentError: StateFlow<String?> = _textDocumentError.asStateFlow()
 
     internal val _isCompressingContext = MutableStateFlow(false)
     val isCompressingContext: StateFlow<Boolean> = _isCompressingContext.asStateFlow()

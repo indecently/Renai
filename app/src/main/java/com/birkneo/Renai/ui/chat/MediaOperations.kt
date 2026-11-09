@@ -2,6 +2,7 @@ package com.birkneo.Renai.ui.chat
 
 import androidx.lifecycle.viewModelScope
 import androidx.compose.ui.platform.LocalView
+import com.birkneo.Renai.data.TextDocumentAttachment
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -39,4 +40,20 @@ fun ChatViewModel.setPendingAudio(uri: String?) {
     _pendingAudioUri.value = uri
     // PRACTICAL FIX: Prevent OpenCL crash by enforcing one media type per prompt
     if (uri != null) _pendingImageUri.value = null
+}
+
+fun ChatViewModel.setPendingTextDocument(document: TextDocumentAttachment?) {
+    _pendingTextDocument.value = document
+    _textDocumentError.value = null
+}
+
+fun ChatViewModel.setTextDocumentError(message: String?) {
+    _textDocumentError.value = message
+}
+
+internal fun ChatViewModel.clearPendingAttachments() {
+    _pendingImageUri.value = null
+    _pendingAudioUri.value = null
+    _pendingTextDocument.value = null
+    _textDocumentError.value = null
 }

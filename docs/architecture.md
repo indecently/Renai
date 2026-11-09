@@ -19,7 +19,9 @@ Renai is the Android app label; its Kotlin namespace and application ID are inte
 
 Database messages and the active streaming response have separate flows. This keeps token updates independent from database-backed message collection updates.
 
-`ChatInput` shows Send when the composer has text or a pending image/audio attachment, allowing media-only messages to be submitted without placeholder text.
+`ChatInput` shows Send when the composer has text or a pending image, audio, or text-document attachment. The add menu keeps photo selection and text-file context as separate actions.
+
+Text, Markdown, source-code, JSON, CSV, YAML, and XML documents are read locally through the Android document picker, capped at 128 KB, and stored as part of the user message. The active turn labels document content as untrusted reference data and fits an excerpt to the remaining input-token budget while preserving both the beginning and end. Incognito documents remain in the repository's volatile message state.
 
 `ImageGenerationScreen` is a separate destination opened from the home FAB menu. It owns the prompt, model setup, progress, and a private on-device history of generated images; image outputs are not added to chat transcripts.
 
@@ -49,7 +51,7 @@ On a cold session, `ConversationHistoryWindow` seeds the newest contiguous trans
 
 `TtsManager` coordinates speech output and streaming clauses. The `ai/tts/` package handles downloadable neural voices, tokenization, pronunciation, and ONNX synthesis. ONNX session close and voice-model deletion share the inference mutex so a model file cannot be removed while native inference still uses it. Android system TTS is another available path. Speech interruption must stop generation and flush queued playback promptly.
 
-`MediaPersistenceManager` copies attachments into internal storage on `Dispatchers.IO`, keeping large image or recording copies off the main thread. Message, exchange, chat, and session deletion remove media files only after the message reference is gone, preserving attachments shared by duplicated chats. Startup cleanup removes orphaned manager-owned media while retaining paths referenced by regular chat rows; this also reclaims files left by incognito sessions lost on process death.
+`LocalTextDocumentReader` validates UTF-8 text selections and bounds their size before adding them to the local conversation. `MediaPersistenceManager` copies image and audio attachments into internal storage on `Dispatchers.IO`, keeping large media copies off the main thread. Message, exchange, chat, and session deletion remove media files only after the message reference is gone, preserving attachments shared by duplicated chats. Startup cleanup removes orphaned manager-owned media while retaining paths referenced by regular chat rows; this also reclaims files left by incognito sessions lost on process death.
 
 ## Workspace and web tools
 
@@ -63,7 +65,7 @@ Web browsing is optional. `WebBrowsingManager` fetches public HTTP/HTTPS pages, 
 
 ## Persistence and compatibility
 
-- Room schema version 10 stores sessions, messages, workspace retrieval chunks, discrete LTM facts, and conversation continuity digests. Explicit migrations cover versions 1 through 10; migration 8→9 backfills legacy session-memory text into fact rows, and 9→10 adds the digest and cursor fields. Stored chat data in Room SQLite is not encrypted. The version and migration list in `ChatDatabase.kt` are authoritative.
+- Room schema version 11 stores sessions, messages (including attached text-document context), workspace retrieval chunks, discrete LTM facts, and conversation continuity digests. Explicit migrations cover versions 1 through 11; migration 8→9 backfills legacy session-memory text into fact rows, 9→10 adds the digest and cursor fields, and 10→11 adds text-document fields to messages. Stored chat data in Room SQLite is not encrypted. The version and migration list in `ChatDatabase.kt` are authoritative.
 - DataStore stores settings, including salted PBKDF2 app-lock credentials. The app lock does not encrypt stored conversation data.
 - The passcode screen verifies only after an explicit Unlock action; PBKDF2 hashing and verification run on `Dispatchers.Default` so they do not block Compose input. Incorrect attempts leave the screen locked and show retry guidance.
 - `WorkspaceStorageManager` stores project/file JSON with a mutex, temporary files, replacement writes, and error reporting.

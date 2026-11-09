@@ -312,6 +312,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed (162 tests). Existing media persistence tests cover atomic copy and failure cleanup; no device was connected for UI responsiveness measurement.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Add local text-document context to chat turns
+
+- **Finding:** Users could provide images and audio but had no direct way to give a local model a text reference such as notes, source files, or Markdown without manually pasting it into the composer.
+- **Decision:** Add an optional text-file path that remains on-device, stays attached to its message for regeneration, and consumes only the active turn's token budget. Keep the existing composer and show file selection as an additional attachment-menu action.
+- **Implementation:** Added a document picker and a UTF-8 reader capped at 128 KB for text, Markdown, code, JSON, CSV, YAML, and XML. Message records now preserve the filename and text; Room migration 10→11 adds nullable fields without altering existing rows. Prompt construction labels the file as untrusted reference material and keeps a beginning/end excerpt that fits the remaining active-turn budget. The message shows the filename, exports include only a filename placeholder, and incognito attachments remain in memory.
+- **Validation:** `testDebugUnitTest assembleDebug` passed (168 tests), covering text decoding/validation, prompt clipping and labeling, migration columns, and export redaction. No device was connected for document-picker and composer visual checks.
+- **Experiments / unsuccessful attempts:** The first budget draft counted the full file as the minimum turn size before deriving the cold-turn budget, which could starve history and prevent the document from being clipped correctly. The minimum is now based on the user's typed request; the document is fitted afterward into the computed turn budget.
+
 ## 2026-11-09 — Bound and constrain optional web fetching
 
 - **Finding:** Model-requested page fetches accepted redirect destinations without revalidation, used unbounded response reads, and did not consistently close OkHttp responses. A redirect could reach a private device or LAN address, and oversized pages could consume unnecessary memory.

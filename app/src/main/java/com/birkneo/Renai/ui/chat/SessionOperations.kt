@@ -12,6 +12,7 @@ fun ChatViewModel.selectSession(sessionId: String) {
     if (currentSessionId == sessionId) return
     stopGeneration()
     stopSpeaking()
+    clearPendingAttachments()
     currentSessionId = sessionId
     _currentSessionIdFlow.value = sessionId
     messageCollectionJob?.cancel()
@@ -177,6 +178,7 @@ fun ChatViewModel.closeSession() {
     val sessionId = currentSessionId ?: return
     stopGeneration()
     stopSpeaking()
+    clearPendingAttachments()
     gemmaInference.cleanupMediaCache()
 
     viewModelScope.launch {

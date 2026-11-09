@@ -69,7 +69,7 @@ class AuditFixesVerificationTest {
         // Verify persisted chat message columns exist
         val messageCols = fakeDb.tableColumns["chat_messages"].orEmpty()
         assertTrue(messageCols.containsAll(listOf(
-            "id", "sessionId", "role", "text", "imageUri", "audioUri", "timestamp"
+            "id", "sessionId", "role", "text", "imageUri", "audioUri", "documentName", "documentText", "timestamp"
         )))
 
         // Verify v8 RAG tables and indices match ChatDatabase_Impl exactly

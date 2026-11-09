@@ -63,12 +63,16 @@ import com.birkneo.Renai.ui.theme.renaiSharedCapsuleBounds
 import com.birkneo.Renai.ui.theme.renaiSharedElement
 import com.birkneo.Renai.ui.theme.renaiSkipToLookaheadSize
 import com.birkneo.Renai.ui.theme.renaiStaggeredCapsuleEntrance
+import com.birkneo.Renai.util.LocalTextDocumentReader
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
 import java.io.File
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
 @Composable
@@ -92,6 +96,8 @@ fun ChatScreen(
     val speakingMessageId by viewModel.speakingMessageId.collectAsStateWithLifecycle()
     val pendingImage by viewModel.pendingImageUri.collectAsStateWithLifecycle()
     val pendingAudio by viewModel.pendingAudioUri.collectAsStateWithLifecycle()
+    val pendingDocument by viewModel.pendingTextDocument.collectAsStateWithLifecycle()
+    val documentError by viewModel.textDocumentError.collectAsStateWithLifecycle()
     val webBrowsingEnabled by viewModel.webBrowsingEnabled.collectAsStateWithLifecycle()
     val isMiniBrowserOpen by viewModel.isMiniBrowserOpen.collectAsStateWithLifecycle()
     val miniBrowserUrl by viewModel.miniBrowserUrl.collectAsStateWithLifecycle()
@@ -200,6 +206,23 @@ fun ChatScreen(
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let { viewModel.setPendingImage(it.toString()) }
     }
+    val documentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            viewModel.setTextDocumentError(null)
+            coroutineScope.launch {
+                try {
+                    val document = withContext(Dispatchers.IO) {
+                        LocalTextDocumentReader.read(context, uri)
+                    }
+                    viewModel.setPendingTextDocument(document)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    viewModel.setTextDocumentError(error.message ?: "Could not read that text file.")
+                }
+            }
+        }
+    }
 
     var cameraImageUri by remember { mutableStateOf<Uri?>(null) }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
@@ -264,7 +287,7 @@ fun ChatScreen(
                         .imePadding()
                 ) {
                     AnimatedVisibility(
-                        visible = pendingImage != null || pendingAudio != null,
+                        visible = pendingImage != null || pendingAudio != null || pendingDocument != null,
                         enter = fadeIn(tween(200)) + expandVertically(spring(dampingRatio = 0.72f, stiffness = 380f)) +
                             scaleIn(initialScale = 0.88f, animationSpec = spring(dampingRatio = 0.70f, stiffness = 400f)),
                         exit = fadeOut(tween(150)) + shrinkVertically() + scaleOut(targetScale = 0.88f)
@@ -289,7 +312,22 @@ fun ChatScreen(
                                     onRemove = { viewModel.setPendingAudio(null) }
                                 )
                             }
+                            pendingDocument?.let { document ->
+                                TextDocumentPreviewItem(
+                                    name = document.name,
+                                    characterCount = document.text.length,
+                                    onRemove = { viewModel.setPendingTextDocument(null) }
+                                )
+                            }
                         }
+                    }
+                    AnimatedVisibility(visible = documentError != null) {
+                        Text(
+                            text = documentError.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                        )
                     }
 
                     ChatInput(
@@ -315,6 +353,16 @@ fun ChatScreen(
                             }
                         },
                         onGalleryClick = { galleryLauncher.launch("image/*") },
+                        onDocumentClick = {
+                            documentLauncher.launch(
+                                arrayOf(
+                                    "text/*",
+                                    "application/json",
+                                    "application/xml",
+                                    "application/x-yaml"
+                                )
+                            )
+                        },
                         onRecordToggle = { recording ->
                             if (micPermission.status.isGranted) {
                                 if (recording) {
@@ -339,7 +387,7 @@ fun ChatScreen(
                         isRecording = isRecording,
                         amplitude = recordingAmplitude,
                         enabled = modelStatus is ModelStatus.Ready,
-                        hasAttachment = pendingImage != null || pendingAudio != null,
+                        hasAttachment = pendingImage != null || pendingAudio != null || pendingDocument != null,
                         onVoiceCallClick = onNavigateToVoiceCall,
                         sessionId = sessionId
                     )
@@ -361,7 +409,7 @@ fun ChatScreen(
                         modelStatus = modelStatus,
                         isRecording = isRecording,
                         inputText = inputText,
-                        hasAttachment = pendingImage != null || pendingAudio != null,
+                        hasAttachment = pendingImage != null || pendingAudio != null || pendingDocument != null,
                         onSuggestionClick = { prompt ->
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             if (modelStatus is ModelStatus.Ready) {
@@ -385,11 +433,12 @@ fun ChatScreen(
                         isSpeaking,
                         inputText,
                         pendingImage,
-                        pendingAudio
+                        pendingAudio,
+                        pendingDocument
                     ) {
                         when {
                             isGenerating || isRecording || isSpeaking -> null
-                            pendingImage != null || pendingAudio != null -> 90f
+                            pendingImage != null || pendingAudio != null || pendingDocument != null -> 90f
                             inputText.isBlank() -> null
                             inputText.length < 12 -> 112.5f
                             inputText.length < 28 -> 90f
@@ -1017,4 +1066,39 @@ private fun EmptyChatWelcomeIsland(
 fun createTempImageUri(context: Context): Uri {
     val file = File(context.cacheDir, "camera_capture_${System.currentTimeMillis()}.jpg")
     return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+}
+
+@Composable
+private fun TextDocumentPreviewItem(
+    name: String,
+    characterCount: Int,
+    onRemove: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.widthIn(max = 260.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(AppIcons.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelLarge)
+                Text("${characterCount} characters · local context",
+                    maxLines = 1, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) {
+                Icon(AppIcons.Close, contentDescription = "Remove document", modifier = Modifier.size(18.dp))
+            }
+        }
+    }
 }

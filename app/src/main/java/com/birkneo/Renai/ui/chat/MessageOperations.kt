@@ -16,14 +16,17 @@ import java.util.UUID
 
 fun ChatViewModel.sendMessage(text: String) {
     val sessionId = currentSessionId ?: return
-    if (text.isBlank() && pendingImageUri.value == null && pendingAudioUri.value == null) return
+    if (text.isBlank() && pendingImageUri.value == null && pendingAudioUri.value == null && pendingTextDocument.value == null) return
     if (isGenerating.value) return
 
     val imageUri = pendingImageUri.value
     val audioUri = pendingAudioUri.value
+    val document = pendingTextDocument.value
     
     _pendingImageUri.value = null
     _pendingAudioUri.value = null
+    _pendingTextDocument.value = null
+    _textDocumentError.value = null
 
     viewModelScope.launch {
         val session = repository.getSessionById(sessionId)
@@ -40,16 +43,27 @@ fun ChatViewModel.sendMessage(text: String) {
             role = MessageRole.USER,
             text = text,
             imageUri = persistedImage,
-            audioUri = persistedAudio
+            audioUri = persistedAudio,
+            documentName = document?.name,
+            documentText = document?.text
         ))
         
         if (session?.title == "New Chat") {
-            val newTitle = if (text.length > 20) text.take(17) + "..." else if (text.isBlank()) "Media Message" else text
+            val newTitle = if (text.length > 20) text.take(17) + "..."
+                else if (text.isBlank()) document?.name ?: "Media Message"
+                else text
             repository.updateSessionTitle(sessionId, newTitle)
         }
         
         // Use the persisted URIs for inference as well for consistency
-        retriggerInference(text, persistedImage, persistedAudio, msgId)
+        retriggerInference(
+            text,
+            persistedImage,
+            persistedAudio,
+            msgId,
+            document?.name,
+            document?.text
+        )
     }
 }
 
@@ -132,7 +146,14 @@ fun ChatViewModel.regenerateResponse() {
                 inferenceSessionId = null
                 val userMsg = repository.getLastMessage(sessionId)
                 if (userMsg?.role == MessageRole.USER) {
-                    retriggerInference(userMsg.text, userMsg.imageUri, userMsg.audioUri, userMsg.id)
+                    retriggerInference(
+                        userMsg.text,
+                        userMsg.imageUri,
+                        userMsg.audioUri,
+                        userMsg.id,
+                        userMsg.documentName,
+                        userMsg.documentText
+                    )
                 }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {

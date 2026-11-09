@@ -30,6 +30,10 @@ internal object ConversationExportFormatter {
                 if (message.text.isNotBlank() || message.imageUri != null) append("\n\n")
                 append("[Audio attachment]")
             }
+            if (message.documentName != null) {
+                if (message.text.isNotBlank() || message.imageUri != null || message.audioUri != null) append("\n\n")
+                append("[Text document attachment: ").append(message.documentName).append("]")
+            }
         }
     }
 }

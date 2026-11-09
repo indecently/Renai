@@ -502,6 +502,8 @@ class ChatRepository(private val chatDao: ChatDao) {
         text = text,
         imageUri = imageUri,
         audioUri = audioUri,
+        documentName = documentName,
+        documentText = documentText,
         timestamp = timestamp,
         isStreaming = false
     )
@@ -513,6 +515,8 @@ class ChatRepository(private val chatDao: ChatDao) {
         text = text,
         imageUri = imageUri,
         audioUri = audioUri,
+        documentName = documentName,
+        documentText = documentText,
         timestamp = timestamp
     )
 }

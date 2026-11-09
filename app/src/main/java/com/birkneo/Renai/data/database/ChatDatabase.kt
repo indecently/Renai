@@ -24,7 +24,7 @@ import com.birkneo.Renai.data.entity.WorkspaceChunkFtsEntity
         WorkspaceChunkFtsEntity::class,
         LtmFactEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class ChatDatabase : RoomDatabase() {
@@ -257,6 +257,13 @@ abstract class ChatDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : androidx.room.migration.Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "chat_messages", "documentName", "TEXT")
+                addColumnIfMissing(db, "chat_messages", "documentText", "TEXT")
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -266,7 +273,8 @@ abstract class ChatDatabase : RoomDatabase() {
             MIGRATION_6_7,
             MIGRATION_7_8,
             MIGRATION_8_9,
-            MIGRATION_9_10
+            MIGRATION_9_10,
+            MIGRATION_10_11
         )
 
         private fun supportsFts5Module(db: SupportSQLiteDatabase): Boolean {

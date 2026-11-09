@@ -46,4 +46,22 @@ class ConversationExportFormatterTest {
 
         assertTrue(markdown.contains("temporary incognito session"))
     }
+
+    @Test
+    fun textDocumentExportNamesTheAttachmentWithoutCopyingItsPrivateContents() {
+        val markdown = ConversationExportFormatter.toMarkdown(
+            session = ChatSession(id = "s", title = "Reference"),
+            messages = listOf(
+                ChatMessage(
+                    role = MessageRole.USER,
+                    text = "Summarize this.",
+                    documentName = "notes.md",
+                    documentText = "Private document contents"
+                )
+            )
+        )
+
+        assertTrue(markdown.contains("[Text document attachment: notes.md]"))
+        assertFalse(markdown.contains("Private document contents"))
+    }
 }
