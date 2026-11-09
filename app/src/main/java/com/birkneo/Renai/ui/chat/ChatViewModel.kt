@@ -13,6 +13,7 @@ import com.birkneo.Renai.ai.images.LocalImageGenerator
 import com.birkneo.Renai.ai.images.LocalImageGenerationState
 import com.birkneo.Renai.ai.voice.RecordedAudioTranscriber
 import com.birkneo.Renai.data.ChatMessage
+import com.birkneo.Renai.data.ExternalShareContent
 import com.birkneo.Renai.data.MessageRole
 import com.birkneo.Renai.data.TextDocumentAttachment
 import com.birkneo.Renai.data.entity.ChatSession
@@ -94,6 +95,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     internal val _messageSendError = MutableStateFlow<String?>(null)
     val messageSendError: StateFlow<String?> = _messageSendError.asStateFlow()
+
+    internal val _pendingExternalShare = MutableStateFlow<PendingExternalShare?>(null)
+    val pendingExternalShare: StateFlow<PendingExternalShare?> = _pendingExternalShare.asStateFlow()
+    private val externalShareGeneration = AtomicLong(0L)
 
     internal val _isRecording = MutableStateFlow(false)
     val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
@@ -1028,6 +1033,53 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _isMiniBrowserOpen.value = false
     }
 
+    /** Copies an incoming share into this fresh chat's durable attachment flow. */
+    fun prepareExternalShare(sessionId: String, content: ExternalShareContent) {
+        val generation = externalShareGeneration.incrementAndGet()
+        viewModelScope.launch {
+            var imagePath = content.imageUri
+            var imageError: String? = null
+            if (imagePath != null) {
+                val sharedImageUri = imagePath
+                try {
+                    imagePath = withContext(Dispatchers.IO) {
+                        MediaPersistenceManager.persistMedia(getApplication(), sharedImageUri)
+                    }
+                    if (imagePath == null) imageError = "Could not save the shared image. Select it again and retry."
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    imagePath = null
+                    imageError = error.message ?: "Could not save the shared image. Select it again and retry."
+                }
+            }
+
+            if (generation != externalShareGeneration.get()) {
+                imagePath?.let { path ->
+                    if (path.startsWith(getApplication<Application>().filesDir.absolutePath + File.separator)) {
+                        withContext(Dispatchers.IO) { File(path).delete() }
+                    }
+                }
+                return@launch
+            }
+            _pendingExternalShare.value = PendingExternalShare(
+                targetSessionId = sessionId,
+                content = content.copy(imageUri = imagePath),
+                imageError = imageError
+            )
+        }
+    }
+
+    fun consumePendingExternalShare(sessionId: String): PendingExternalShare? {
+        val pending = _pendingExternalShare.value?.takeIf { it.targetSessionId == sessionId } ?: return null
+        _pendingExternalShare.value = null
+        return pending
+    }
+
+    fun showExternalShareError(message: String?) {
+        _messageSendError.value = message
+    }
+
     fun setWebBrowsingEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsManager.setWebBrowsingEnabled(enabled)
@@ -1078,3 +1130,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 data class PendingMessageNavigation(val sessionId: String, val messageId: String)
+
+data class PendingExternalShare(
+    val targetSessionId: String,
+    val content: ExternalShareContent,
+    val imageError: String? = null
+)

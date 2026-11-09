@@ -1,5 +1,13 @@
 # Experimental Renai Development Journal
 
+## 2026-11-09 — Share text, links, and images into a fresh chat
+
+- **Finding:** Android content sharing previously had no incoming path, so text snippets, URLs, and images from other apps could not be handed to Renai for local review and analysis.
+- **Decision:** Add Android `ACTION_SEND` support for plain text and one image. Open a fresh regular chat, prefill the composer and attachment tray, and require the user to review and send. Preserve existing lock-screen and onboarding behavior.
+- **Implementation:** Registered text and image share targets, bounded shared text to 16,000 characters, and added a targeted ViewModel handoff so session initialization cannot clear an incoming image. Shared images are copied immediately into the existing app-private media store, which enforces the 256 MiB stream limit. If image copying fails, text remains available and the existing chat error surface explains the problem.
+- **Validation:** Added parser tests for subject/body handling, image captions, unsupported or empty payloads, and truncation boundaries. `testDebugUnitTest assembleDebug` passed. No connected Android device was available for an end-to-end share-sheet test.
+- **Experiments / unsuccessful attempts:** None.
+
 ## 2026-11-09 — Attach text-based PDFs to local chat
 
 - **Finding:** The existing local document path handled text, HTML, and DOCX, but users could not attach text-based PDF manuals or reports for on-device analysis.

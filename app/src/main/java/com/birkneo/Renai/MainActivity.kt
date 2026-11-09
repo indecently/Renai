@@ -39,6 +39,7 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.birkneo.Renai.ai.ModelPersistenceService
 import com.birkneo.Renai.di.GemmaContainer
+import com.birkneo.Renai.data.parseExternalShare
 import com.birkneo.Renai.service.RenaiAssistantTileService
 import com.birkneo.Renai.ui.assistant.AssistantOverlaySheet
 import com.birkneo.Renai.ui.chat.ChatScreen
@@ -86,9 +87,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (isAssistantRelatedIntent(intent)) {
-            _assistantIntentConsumed.value = false // Reset consumption on new invocation
-        }
+        _assistantIntentConsumed.value = false // Every incoming entry intent must be processed.
         intentFlow.value = intent
     }
 
@@ -214,7 +213,7 @@ fun MainApp(
     val backStack = rememberNavBackStack(startScreen)
 
     // Digital Assistant Overlay & Handoff Trigger Logic
-    LaunchedEffect(intent, isIntentConsumed) {
+    LaunchedEffect(intent, isIntentConsumed, onboardingCompleted, modelPath) {
         if (intent != null && !isIntentConsumed) {
             val handoffSessionId = intent.getStringExtra(ModelPersistenceService.EXTRA_ASSISTANT_HANDOFF_SESSION_ID)
             val showOverlay = intent.getBooleanExtra(RenaiAssistantTileService.EXTRA_SHOW_ASSISTANT_OVERLAY, false) ||
@@ -242,6 +241,29 @@ fun MainApp(
                     if (shown) return@LaunchedEffect
                 }
                 assistantManager.showInAppOverlay()
+            } else {
+                val sharedImageUri = intent.getParcelableExtra(
+                    Intent.EXTRA_STREAM,
+                    android.net.Uri::class.java
+                )?.toString()
+                val sharedContent = parseExternalShare(
+                    action = intent.action,
+                    mimeType = intent.type,
+                    sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT),
+                    subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT),
+                    streamUri = sharedImageUri
+                ) ?: return@LaunchedEffect
+
+                // Keep the share pending while first-run setup is incomplete; the effect reruns
+                // when onboarding or model setup changes, without losing the incoming payload.
+                if (onboardingCompleted == false && modelPath.isNullOrEmpty()) return@LaunchedEffect
+
+                onIntentConsumed()
+                assistantManager.hideInAppOverlay()
+                viewModel.createNewSession(title = "Shared content") { sessionId ->
+                    viewModel.prepareExternalShare(sessionId, sharedContent)
+                    backStack.add(Screen.Chat(sessionId = sessionId))
+                }
             }
         }
     }

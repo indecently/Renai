@@ -100,6 +100,7 @@ fun ChatScreen(
     val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
     val speakingMessageId by viewModel.speakingMessageId.collectAsStateWithLifecycle()
     val pendingImage by viewModel.pendingImageUri.collectAsStateWithLifecycle()
+    val pendingExternalShare by viewModel.pendingExternalShare.collectAsStateWithLifecycle()
     val pendingAudio by viewModel.pendingAudioUri.collectAsStateWithLifecycle()
     val pendingDocument by viewModel.pendingTextDocument.collectAsStateWithLifecycle()
     val documentError by viewModel.textDocumentError.collectAsStateWithLifecycle()
@@ -183,6 +184,16 @@ fun ChatScreen(
     }
 
     var inputText by remember { mutableStateOf("") }
+    LaunchedEffect(sessionId, pendingExternalShare) {
+        val pending = pendingExternalShare?.takeIf { it.targetSessionId == sessionId }
+            ?: return@LaunchedEffect
+        val consumed = viewModel.consumePendingExternalShare(sessionId) ?: return@LaunchedEffect
+        consumed.content.imageUri?.let(viewModel::setPendingImage)
+        consumed.content.text?.let { sharedText ->
+            inputText = if (inputText.isBlank()) sharedText else "$inputText\n\n$sharedText"
+        }
+        viewModel.showExternalShareError(consumed.imageError)
+    }
     var awaitingSproutForNextUserMessage by remember { mutableStateOf(false) }
     var sproutedUserMessageId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(dbMessages.firstOrNull()?.id) {
