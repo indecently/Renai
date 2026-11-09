@@ -3,17 +3,20 @@ package com.birkneo.Renai.ai.images
 import android.content.Context
 import android.graphics.Bitmap
 import com.birkneo.Renai.util.HuggingFaceClient
-import com.birkneo.Renai.util.MediaPersistenceManager
 import com.google.mediapipe.framework.image.BitmapExtractor
 import com.google.mediapipe.tasks.vision.imagegenerator.ImageGenerator
 import java.io.BufferedOutputStream
 import java.io.BufferedInputStream
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.zip.ZipInputStream
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -30,7 +33,14 @@ data class LocalImageGenerationState(
     val downloadProgress: Float = 0f,
     val isGenerating: Boolean = false,
     val generationProgress: Float = 0f,
+    val generatedImages: List<GeneratedImageRecord> = emptyList(),
     val error: String? = null
+)
+
+data class GeneratedImageRecord(
+    val imagePath: String,
+    val prompt: String,
+    val createdAt: Long
 )
 
 /** Runs Stable Diffusion locally through MediaPipe ImageGenerator; the network is used only to fetch weights. */
@@ -43,6 +53,8 @@ class LocalImageGenerator(private val context: Context) {
         const val DEFAULT_STEPS = 20
 
         private const val MODEL_DIRECTORY_NAME = "sd15_bins"
+        private const val MAX_GENERATED_IMAGES = 24
+        private val GENERATED_FILE_NAME = Regex("[0-9a-fA-F-]{36}\\.png")
     }
 
     private val applicationContext = context.applicationContext
@@ -50,7 +62,14 @@ class LocalImageGenerator(private val context: Context) {
     private val rootDirectory = File(applicationContext.filesDir, "image-generation")
     private val modelDirectory = File(rootDirectory, MODEL_DIRECTORY_NAME)
     private val archiveFile = File(rootDirectory, MODEL_ARCHIVE_NAME)
-    private val _state = MutableStateFlow(LocalImageGenerationState(modelInstalled = isMediaPipeImageModelDirectoryValid(modelDirectory)))
+    private val generatedDirectory = File(rootDirectory, "generated")
+    private val generatedHistoryFile = File(rootDirectory, "generated-images.json")
+    private val _state = MutableStateFlow(
+        LocalImageGenerationState(
+            modelInstalled = isMediaPipeImageModelDirectoryValid(modelDirectory),
+            generatedImages = readGeneratedImages()
+        )
+    )
     val state: StateFlow<LocalImageGenerationState> = _state.asStateFlow()
 
     fun isModelInstalled(): Boolean = isMediaPipeImageModelDirectoryValid(modelDirectory)
@@ -65,7 +84,10 @@ class LocalImageGenerator(private val context: Context) {
 
     suspend fun installModel() {
         if (isModelInstalled()) {
-            _state.value = LocalImageGenerationState(modelInstalled = true)
+            _state.value = LocalImageGenerationState(
+                modelInstalled = true,
+                generatedImages = _state.value.generatedImages
+            )
             return
         }
         withContext(Dispatchers.IO) {
@@ -73,19 +95,25 @@ class LocalImageGenerator(private val context: Context) {
                 rootDirectory.mkdirs()
                 val freeBytes = rootDirectory.usableSpace
                 if (freeBytes < MINIMUM_FREE_SPACE_BYTES) {
-                    throw IllegalStateException("Free at least 4.5 GB of storage before downloading this image model.")
+                    throw IllegalStateException("Free at least 6.5 GB of storage before downloading this image model.")
                 }
 
-                _state.value = LocalImageGenerationState(isDownloading = true)
+                _state.value = _state.value.copy(
+                    modelInstalled = false,
+                    isDownloading = true,
+                    isInstalling = false,
+                    downloadProgress = 0f,
+                    error = null
+                )
                 val downloaded = client.downloadModel(MODEL_REPOSITORY, MODEL_ARCHIVE_NAME, archiveFile) { progress ->
-                    _state.value = LocalImageGenerationState(isDownloading = true, downloadProgress = progress)
+                    _state.value = _state.value.copy(isDownloading = true, downloadProgress = progress)
                 }
                 currentCoroutineContext().ensureActive()
                 if (!downloaded || !archiveFile.isFile || archiveFile.length() < MODEL_ARCHIVE_SIZE_BYTES * 9 / 10) {
                     throw IllegalStateException("Image model download did not complete. Partial download data is kept so it can resume.")
                 }
 
-                _state.value = LocalImageGenerationState(modelInstalled = false, isInstalling = true)
+                _state.value = _state.value.copy(isDownloading = false, isInstalling = true)
                 val stagingDirectory = File(rootDirectory, ".image-model-staging-${UUID.randomUUID()}")
                 try {
                     extractArchiveSafely(archiveFile, stagingDirectory)
@@ -99,13 +127,26 @@ class LocalImageGenerator(private val context: Context) {
                 }
                 archiveFile.delete()
                 File(archiveFile.parentFile, "${archiveFile.name}.etag").delete()
-                _state.value = LocalImageGenerationState(modelInstalled = true)
+                _state.value = _state.value.copy(
+                    modelInstalled = true,
+                    isDownloading = false,
+                    isInstalling = false,
+                    downloadProgress = 0f,
+                    error = null
+                )
             } catch (cancelled: CancellationException) {
-                _state.value = LocalImageGenerationState(modelInstalled = isModelInstalled())
+                _state.value = _state.value.copy(
+                    modelInstalled = isModelInstalled(),
+                    isDownloading = false,
+                    isInstalling = false,
+                    downloadProgress = 0f
+                )
                 throw cancelled
             } catch (error: Exception) {
-                _state.value = LocalImageGenerationState(
+                _state.value = _state.value.copy(
                     modelInstalled = isModelInstalled(),
+                    isDownloading = false,
+                    isInstalling = false,
                     error = error.message ?: "Could not install the local image model."
                 )
             }
@@ -115,7 +156,12 @@ class LocalImageGenerator(private val context: Context) {
     suspend fun generate(prompt: String): String = withContext(Dispatchers.Default) {
         require(prompt.isNotBlank()) { "Enter a description for the image." }
         check(isModelInstalled()) { "Download the local image model in Settings before generating." }
-        _state.value = LocalImageGenerationState(modelInstalled = true, isGenerating = true)
+        _state.value = _state.value.copy(
+            modelInstalled = true,
+            isGenerating = true,
+            generationProgress = 0f,
+            error = null
+        )
         var generator: ImageGenerator? = null
         try {
             val options = ImageGenerator.ImageGeneratorOptions.builder()
@@ -128,26 +174,47 @@ class LocalImageGenerator(private val context: Context) {
             for (step in 1..DEFAULT_STEPS) {
                 currentCoroutineContext().ensureActive()
                 result = generator.execute(false)
-                _state.value = LocalImageGenerationState(
-                    modelInstalled = true,
-                    isGenerating = true,
-                    generationProgress = step.toFloat() / DEFAULT_STEPS
-                )
+                _state.value = _state.value.copy(generationProgress = step.toFloat() / DEFAULT_STEPS)
             }
             val bitmap = BitmapExtractor.extract(requireNotNull(result).generatedImage())
-            val output = try {
-                persistBitmap(bitmap)
+            val generatedImage = try {
+                withContext(Dispatchers.IO) { persistBitmap(bitmap, prompt.trim().take(2_000)) }
             } finally {
                 bitmap.recycle()
             }
-            _state.value = LocalImageGenerationState(modelInstalled = true)
-            output
+            val updatedHistory = (listOf(generatedImage) + _state.value.generatedImages)
+                .distinctBy { it.imagePath }
+                .take(MAX_GENERATED_IMAGES)
+            try {
+                withContext(Dispatchers.IO) { persistGeneratedImageIndex(updatedHistory) }
+            } catch (error: Exception) {
+                File(generatedImage.imagePath).delete()
+                throw error
+            }
+            val retainedPaths = updatedHistory.mapTo(mutableSetOf()) { it.imagePath }
+            _state.value.generatedImages
+                .filterNot { it.imagePath in retainedPaths }
+                .forEach { File(it.imagePath).delete() }
+            _state.value = _state.value.copy(
+                modelInstalled = true,
+                isGenerating = false,
+                generationProgress = 0f,
+                generatedImages = updatedHistory,
+                error = null
+            )
+            generatedImage.imagePath
         } catch (cancelled: CancellationException) {
-            _state.value = LocalImageGenerationState(modelInstalled = true)
+            _state.value = _state.value.copy(
+                modelInstalled = true,
+                isGenerating = false,
+                generationProgress = 0f
+            )
             throw cancelled
         } catch (error: Exception) {
-            _state.value = LocalImageGenerationState(
+            _state.value = _state.value.copy(
                 modelInstalled = isModelInstalled(),
+                isGenerating = false,
+                generationProgress = 0f,
                 error = error.message ?: "Local image generation failed."
             )
             throw error
@@ -164,20 +231,110 @@ class LocalImageGenerator(private val context: Context) {
         archiveFile.delete()
         File(archiveFile.parentFile, "${archiveFile.name}.etag").delete()
         File(archiveFile.parentFile, "${archiveFile.name}.download").delete()
-        _state.value = LocalImageGenerationState(modelInstalled = false)
+        _state.value = _state.value.copy(modelInstalled = false)
     }
 
-    private fun persistBitmap(bitmap: Bitmap): String {
-        val bytes = java.io.ByteArrayOutputStream().use { buffer ->
-            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, buffer)) { "Could not encode the generated image." }
-            buffer.toByteArray()
+    suspend fun deleteGeneratedImage(imagePath: String) = withContext(Dispatchers.IO) {
+        val record = _state.value.generatedImages.firstOrNull { it.imagePath == imagePath } ?: return@withContext
+        val imageFile = File(record.imagePath).canonicalFile
+        require(imageFile.parentFile == generatedDirectory.canonicalFile &&
+            GENERATED_FILE_NAME.matches(imageFile.name)
+        ) { "The selected image is not managed by RenAI." }
+        val updatedHistory = _state.value.generatedImages.filterNot { it.imagePath == imagePath }
+        persistGeneratedImageIndex(updatedHistory)
+        _state.value = _state.value.copy(generatedImages = updatedHistory)
+        imageFile.delete()
+    }
+
+    private fun persistBitmap(bitmap: Bitmap, prompt: String): GeneratedImageRecord {
+        generatedDirectory.mkdirs()
+        val imageFile = File(generatedDirectory, "${UUID.randomUUID()}.png")
+        val tempFile = File(generatedDirectory, "${imageFile.name}.tmp")
+        try {
+            FileOutputStream(tempFile).use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "Could not encode the generated image." }
+                output.fd.sync()
+            }
+            try {
+                Files.move(tempFile.toPath(), imageFile.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tempFile.toPath(), imageFile.toPath())
+            }
+        } finally {
+            tempFile.delete()
         }
-        val file = MediaPersistenceManager.copyStreamToManagedMedia(
-            input = ByteArrayInputStream(bytes),
-            mediaDirectory = File(applicationContext.filesDir, "media"),
-            extension = "png"
-        ) ?: error("Could not save the generated image to this device.")
-        return file.absolutePath
+        return GeneratedImageRecord(imageFile.absolutePath, prompt, System.currentTimeMillis())
+    }
+
+    private fun readGeneratedImages(): List<GeneratedImageRecord> {
+        val indexedImages = if (!generatedHistoryFile.isFile) emptyList() else runCatching {
+            val json = JSONArray(generatedHistoryFile.readText())
+            (0 until json.length()).mapNotNull { index ->
+                val item = json.optJSONObject(index) ?: return@mapNotNull null
+                val fileName = item.optString("file")
+                if (!GENERATED_FILE_NAME.matches(fileName)) return@mapNotNull null
+                val imageFile = File(generatedDirectory, fileName).canonicalFile
+                if (imageFile.parentFile != generatedDirectory.canonicalFile || !imageFile.isFile) return@mapNotNull null
+                GeneratedImageRecord(
+                    imagePath = imageFile.absolutePath,
+                    prompt = item.optString("prompt").take(2_000),
+                    createdAt = item.optLong("createdAt")
+                )
+            }
+        }.getOrDefault(emptyList())
+        val indexedPaths = indexedImages.mapTo(mutableSetOf()) { it.imagePath }
+        val recoveredImages = generatedDirectory.listFiles().orEmpty()
+            .filter { file ->
+                if (!file.isFile) return@filter false
+                if (file.name.endsWith(".tmp")) {
+                    file.delete()
+                    return@filter false
+                }
+                file.extension.equals("png", ignoreCase = true) &&
+                    GENERATED_FILE_NAME.matches(file.name) &&
+                    file.absolutePath !in indexedPaths && file.length() > 0
+            }
+            .map { file ->
+                GeneratedImageRecord(
+                    imagePath = file.canonicalPath,
+                    prompt = "Recovered image",
+                    createdAt = file.lastModified()
+                )
+            }
+        val allImages = (indexedImages + recoveredImages).distinctBy { it.imagePath }
+        val retained = allImages.sortedByDescending { it.createdAt }.take(MAX_GENERATED_IMAGES)
+        val retainedPaths = retained.mapTo(mutableSetOf()) { it.imagePath }
+        allImages.filterNot { it.imagePath in retainedPaths }.forEach { File(it.imagePath).delete() }
+        return retained
+    }
+
+    private fun persistGeneratedImageIndex(images: List<GeneratedImageRecord>) {
+        val json = JSONArray()
+        images.forEach { image ->
+            json.put(
+                JSONObject()
+                    .put("file", File(image.imagePath).name)
+                    .put("prompt", image.prompt)
+                    .put("createdAt", image.createdAt)
+            )
+        }
+        val tempFile = File(rootDirectory, "${generatedHistoryFile.name}.tmp")
+        FileOutputStream(tempFile).use { output ->
+            output.write(json.toString().toByteArray(Charsets.UTF_8))
+            output.fd.sync()
+        }
+        try {
+            Files.move(
+                tempFile.toPath(),
+                generatedHistoryFile.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(tempFile.toPath(), generatedHistoryFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            tempFile.delete()
+        }
     }
 
     private fun promoteDirectory(source: File, target: File) {

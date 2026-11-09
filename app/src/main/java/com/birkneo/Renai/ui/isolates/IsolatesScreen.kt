@@ -42,7 +42,8 @@ fun IsolatesScreen(
     viewModel: ChatViewModel,
     onSessionSelected: (String) -> Unit,
     onNavigateToSettings: () -> Unit,
-    onNavigateToWorkspace: () -> Unit = {}
+    onNavigateToWorkspace: () -> Unit = {},
+    onNavigateToImageGeneration: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -56,6 +57,7 @@ fun IsolatesScreen(
     val sortOrder by viewModel.sortOrder.collectAsState()
 
     val isGenerating by viewModel.isGenerating.collectAsState()
+    val localImageGeneration by viewModel.localImageGenerationState.collectAsState()
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
@@ -323,7 +325,9 @@ fun IsolatesScreen(
                     isGenerating = isGenerating,
                     bottomSearchBar = bottomSearchBar,
                     workspaceEnabled = workspaceEnabled,
+                    imageGenerationInProgress = localImageGeneration.isGenerating,
                     onOpenWorkspace = onNavigateToWorkspace,
+                    onOpenImageGeneration = onNavigateToImageGeneration,
                     onNewSession = { isIncognito, preallocatedSessionId ->
                         viewModel.createNewSession(
                             isIncognito = isIncognito,

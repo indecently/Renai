@@ -50,6 +50,7 @@ import com.birkneo.Renai.ui.chat.endVoiceCall
 import com.birkneo.Renai.ui.components.GlobalLoadingOverlay
 import com.birkneo.Renai.ui.components.LockScreen
 import com.birkneo.Renai.ui.isolates.IsolatesScreen
+import com.birkneo.Renai.ui.images.ImageGenerationScreen
 import com.birkneo.Renai.ui.navigation.Screen
 import com.birkneo.Renai.ui.onboarding.OnboardingScreen
 import com.birkneo.Renai.ui.settings.DeveloperScreen
@@ -332,6 +333,11 @@ fun MainApp(
                                     if (!isGenerating && backStack.last() !is Screen.Workspace) {
                                         backStack.add(Screen.Workspace)
                                     }
+                                },
+                                onNavigateToImageGeneration = {
+                                    if (!isGenerating && backStack.last() !is Screen.ImageGeneration) {
+                                        backStack.add(Screen.ImageGeneration)
+                                    }
                                 }
                             )
                         }
@@ -412,6 +418,16 @@ fun MainApp(
                         }
                         is Screen.Workspace -> NavEntry(key = key) {
                             WorkspaceScreen(
+                                viewModel = viewModel,
+                                onBack = {
+                                    if (backStack.size > 1) {
+                                        backStack.removeAt(backStack.size - 1)
+                                    }
+                                }
+                            )
+                        }
+                        is Screen.ImageGeneration -> NavEntry(key = key) {
+                            ImageGenerationScreen(
                                 viewModel = viewModel,
                                 onBack = {
                                     if (backStack.size > 1) {

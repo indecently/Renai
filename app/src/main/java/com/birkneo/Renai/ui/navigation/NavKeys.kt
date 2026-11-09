@@ -27,6 +27,9 @@ sealed interface Screen : NavKey {
     data object Workspace : Screen
 
     @Serializable
+    data object ImageGeneration : Screen
+
+    @Serializable
     data class VoiceCall(val sessionId: String) : Screen
 }
 

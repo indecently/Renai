@@ -23,9 +23,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.birkneo.Renai.ai.images.LocalImageGenerationState
 import com.birkneo.Renai.ui.chat.ChatViewModel
-import com.birkneo.Renai.ui.chat.cancelLocalImageModelDownload
-import com.birkneo.Renai.ui.chat.downloadLocalImageModel
-import com.birkneo.Renai.ui.chat.removeLocalImageModel
+import com.birkneo.Renai.ui.images.cancelLocalImageModelDownload
+import com.birkneo.Renai.ui.images.downloadLocalImageModel
+import com.birkneo.Renai.ui.images.removeLocalImageModel
 import com.birkneo.Renai.ui.theme.AppIcons
 import com.birkneo.Renai.ui.settings.components.SettingsSection
 
@@ -98,7 +98,8 @@ fun LocalImageGenerationSection(
                         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         viewModel.removeLocalImageModel()
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.isGenerating
                 ) { Text("Remove image model") }
             } else {
                 Button(

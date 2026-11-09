@@ -169,7 +169,6 @@ fun ChatInput(
     amplitude: Float,
     enabled: Boolean,
     hasAttachment: Boolean,
-    onGenerateImage: () -> Unit = {},
     onVoiceCallClick: (() -> Unit)? = null,
     sessionId: String = ""
 ) {
@@ -185,7 +184,6 @@ fun ChatInput(
     )
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    var addMenuExpanded by remember { mutableStateOf(false) }
 
     // Expulsion / Sprouting Impulse when pressing Send
     val sendSproutScaleY = remember { Animatable(1f) }
@@ -257,44 +255,23 @@ fun ChatInput(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // 1. Far Left: Plus (+) Button (40.dp circle)
-                Box {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .renaiElasticPress(0.88f, enabled = !isGenerating)
-                            .clip(CircleShape)
-                            .clickable(enabled = !isGenerating) {
-                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                                addMenuExpanded = true
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            AppIcons.Add,
-                            contentDescription = "Add photo or generate image",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = addMenuExpanded,
-                        onDismissRequest = { addMenuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Choose photo") },
-                            onClick = {
-                                addMenuExpanded = false
-                                onGalleryClick()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Generate image on device") },
-                            onClick = {
-                                addMenuExpanded = false
-                                onGenerateImage()
-                            }
-                        )
-                    }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .renaiElasticPress(0.88f, enabled = enabled && !isGenerating)
+                        .clip(CircleShape)
+                        .clickable(enabled = enabled && !isGenerating) {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            onGalleryClick()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        AppIcons.Add,
+                        contentDescription = "Add photo",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(4.dp))

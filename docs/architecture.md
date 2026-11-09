@@ -15,10 +15,13 @@ Renai is the Android app label; its Kotlin namespace and application ID are inte
 | `MediaOperations.kt` | Recording and pending attachments |
 | `VoiceCallOperations.kt` | Voice turns, streaming speech, interruption |
 | `WorkspaceOperations.kt` | Project selection, file operations, agent staging |
+| `ui/images/ImageGenerationOperations.kt` | Local model lifecycle, image generation, and private image history |
 
 Database messages and the active streaming response have separate flows. This keeps token updates independent from database-backed message collection updates.
 
 `ChatInput` shows Send when the composer has text or a pending image/audio attachment, allowing media-only messages to be submitted without placeholder text.
+
+`ImageGenerationScreen` is a separate destination opened from the home FAB menu. It owns the prompt, model setup, progress, and a private on-device history of generated images; image outputs are not added to chat transcripts.
 
 Message rendering is divided into focused components under `ui/chat/components/`: `MessageBubble` provides the message shell and actions; `RichMessageContent` coordinates the content; separate files parse Markdown and render prose, code, tables, and audio.
 

@@ -34,7 +34,9 @@ fun FabMenu(
     bottomSearchBar: Boolean,
     onNewSession: (isIncognito: Boolean, preallocatedSessionId: String) -> Unit,
     workspaceEnabled: Boolean = false,
-    onOpenWorkspace: () -> Unit = {}
+    imageGenerationInProgress: Boolean = false,
+    onOpenWorkspace: () -> Unit = {},
+    onOpenImageGeneration: () -> Unit = {}
 ) {
     val view = LocalView.current
     val context = LocalContext.current
@@ -111,6 +113,7 @@ fun FabMenu(
             ) {
                 var showSecond by remember { mutableStateOf(false) }
                 var showThird by remember { mutableStateOf(false) }
+                var showFourth by remember { mutableStateOf(false) }
 
                 LaunchedEffect(isFabExpanded) {
                     if (isFabExpanded) {
@@ -118,15 +121,18 @@ fun FabMenu(
                         showSecond = true
                         delay(55)
                         showThird = true
+                        delay(55)
+                        showFourth = true
                     } else {
                         showSecond = false
                         showThird = false
+                        showFourth = false
                     }
                 }
 
-                if (workspaceEnabled) {
+                if (workspaceEnabled && !imageGenerationInProgress) {
                     AnimatedVisibility(
-                        visible = showThird && launchingIncognito == null,
+                        visible = showFourth && launchingIncognito == null,
                         enter = cascadeEnter,
                         exit = cascadeExit
                     ) {
@@ -145,7 +151,25 @@ fun FabMenu(
                 }
 
                 AnimatedVisibility(
-                    visible = showSecond || launchingIncognito == true,
+                    visible = showThird && launchingIncognito == null,
+                    enter = cascadeEnter,
+                    exit = cascadeExit
+                ) {
+                    ExtendedFabItem(
+                        label = "Create Image",
+                        icon = AppIcons.Image,
+                        containerColor = menuColorScheme.tertiaryContainer,
+                        contentColor = menuColorScheme.onTertiaryContainer,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            isFabExpanded = false
+                            onOpenImageGeneration()
+                        }
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = !imageGenerationInProgress && (showSecond || launchingIncognito == true),
                     enter = cascadeEnter,
                     exit = cascadeExit
                 ) {
@@ -170,7 +194,7 @@ fun FabMenu(
                 }
 
                 AnimatedVisibility(
-                    visible = isFabExpanded || launchingIncognito == false,
+                    visible = !imageGenerationInProgress && (isFabExpanded || launchingIncognito == false),
                     enter = cascadeEnter,
                     exit = cascadeExit
                 ) {
@@ -213,7 +237,7 @@ fun FabMenu(
             ) {
                 Icon(
                     AppIcons.Add,
-                    contentDescription = "New Chat Options",
+                    contentDescription = "Create options",
                     modifier = Modifier.rotate(rotation)
                 )
             }

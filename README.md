@@ -9,11 +9,12 @@ An Android AI assistant with on-device models, conversational voice, memory, web
 - **Local model inference:** Run compatible `.litertlm` models through LiteRT or `.gguf` models through the native `llama.cpp` engine. Available acceleration depends on the model and device. GGUF inference requires the native engine to be built; without local `.local/llama.cpp` source, the build contains a stub bridge.
 - **Chat and memory:** Separate conversations, editable long-term memory, retrieval of relevant earlier exchanges, and rolling continuity summaries for long sessions.
 - **Voice:** Voice calls with speech detection, streaming replies, downloadable neural TTS, and Android speech service fallbacks.
+- **Image Studio:** Local Stable Diffusion image generation with a private, persistent gallery after a one-time model download.
 - **Web tools:** Optional search, page reading, and an integrated mini-browser with page-to-chat context.
 - **Coding workspace:** Template projects, file editing, code retrieval, and an agent that stages proposed file changes for review.
 - **Personalization:** Themes, backgrounds, and the animated Dreadmire mascot.
 
-Renai combines local processing with connected features. Model and voice downloads, web browsing, and some Android speech services can use the network. Availability and behavior depend on the installed models, Android services, and device. The application does not promise that every feature works offline or that no data leaves the device.
+Renai combines local processing with connected features. Model and voice downloads, web browsing, and some Android speech services can use the network. Image generation runs on-device after its model is downloaded. Availability and behavior depend on the installed models, Android services, and device. The application does not promise that every feature works offline or that no data leaves the device.
 
 ## Requirements and setup
 

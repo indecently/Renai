@@ -280,6 +280,14 @@
 - **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached, so full native model generation and runtime memory behavior have not been exercised here.
 - **Experiments / unsuccessful attempts:** None.
 
+## 2026-11-09 — Move image creation into Image Studio
+
+- **Finding:** Placing image prompts in the chat attachment menu made image creation look like a chat action and persisted generated images as assistant messages, mixing two workflows.
+- **Decision:** Make image creation a dedicated home-level destination, separate its outputs from transcripts, and retain generated work in a private local gallery.
+- **Implementation:** Added the Image Studio destination and cascaded Create Image option to the home FAB, restored the chat attachment button to photo picking only, and moved prompt, model setup, generation progress, error handling, preview, recent history, and deletion into the new screen. Generated PNGs and their bounded 24-item index are stored under the app's private image-generation directory and survive process restarts. Chat-model unload/reload still runs around image generation when needed.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached for visual navigation or native generation checks.
+- **Experiments / unsuccessful attempts:** The first screen compile used the wrong `rememberSaveable` package; corrected it and confirmed the full build and unit suite pass.
+
 ## 2026-11-09 — Bound and constrain optional web fetching
 
 - **Finding:** Model-requested page fetches accepted redirect destinations without revalidation, used unbounded response reads, and did not consistently close OkHttp responses. A redirect could reach a private device or LAN address, and oversized pages could consume unnecessary memory.

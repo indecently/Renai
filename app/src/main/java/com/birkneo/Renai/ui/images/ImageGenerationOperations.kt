@@ -1,11 +1,9 @@
-package com.birkneo.Renai.ui.chat
+package com.birkneo.Renai.ui.images
 
 import androidx.lifecycle.viewModelScope
 import com.birkneo.Renai.ai.ModelPersistenceService
 import com.birkneo.Renai.ai.ModelStatus
-import com.birkneo.Renai.data.ChatMessage
-import com.birkneo.Renai.data.MessageRole
-import com.birkneo.Renai.util.MediaPersistenceManager
+import com.birkneo.Renai.ui.chat.ChatViewModel
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -38,7 +36,6 @@ fun ChatViewModel.cancelLocalImageGeneration() {
 }
 
 fun ChatViewModel.generateLocalImage(prompt: String) {
-    val sessionId = currentSessionId ?: return
     if (localImageGenerationState.value.isGenerating) return
     if (_isGenerating.value) {
         localImageGenerator.reportError("Wait for the current chat response to finish before generating an image.")
@@ -62,19 +59,7 @@ fun ChatViewModel.generateLocalImage(prompt: String) {
                 ModelPersistenceService.stop(getApplication())
             }
 
-            val imagePath = localImageGenerator.generate(prompt)
-            if (repository.getSessionById(sessionId) == null) {
-                MediaPersistenceManager.deleteMedia(getApplication(), imagePath)
-                return@launch
-            }
-            repository.insertMessage(
-                sessionId,
-                ChatMessage(
-                    role = MessageRole.ASSISTANT,
-                    text = "Generated on this device from: ${prompt.trim().take(500)}",
-                    imageUri = imagePath
-                )
-            )
+            localImageGenerator.generate(prompt)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -86,6 +71,17 @@ fun ChatViewModel.generateLocalImage(prompt: String) {
             }
         }
     }
+}
+
+fun ChatViewModel.deleteGeneratedImage(imagePath: String) {
+    viewModelScope.launch {
+        runCatching { localImageGenerator.deleteGeneratedImage(imagePath) }
+            .onFailure { error -> clearOrSetLocalImageGenerationError(error.message ?: "Could not delete this image.") }
+    }
+}
+
+fun ChatViewModel.clearLocalImageGenerationError() {
+    localImageGenerator.clearError()
 }
 
 private fun ChatViewModel.clearOrSetLocalImageGenerationError(message: String) {
