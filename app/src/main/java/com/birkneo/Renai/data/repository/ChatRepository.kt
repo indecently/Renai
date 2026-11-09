@@ -275,33 +275,70 @@ class ChatRepository(private val chatDao: ChatDao) {
         }
     }
 
-    suspend fun convertIncognitoToRegular(sessionId: String) {
-        val volatileList = _volatileMessages.value[sessionId]
-        if (!volatileList.isNullOrEmpty()) {
-            volatileList.forEach { msg ->
-                chatDao.insertMessage(msg.toEntity(sessionId))
-            }
-            _volatileMessages.update { it - sessionId }
+    suspend fun updateSessionIncognito(id: String, incognito: Boolean) {
+        val session = chatDao.getSessionById(id) ?: return
+        if (session.isIncognito == incognito) return
+        if (incognito) {
+            moveRegularSessionToIncognito(session)
+        } else {
+            restoreIncognitoSession(id)
         }
-        val volatileFacts = _volatileLtmFacts.value[sessionId]
-        if (!volatileFacts.isNullOrEmpty()) {
-            chatDao.insertLtmFacts(volatileFacts)
-            val activeSummary = volatileFacts.filter { it.isActive() }
-                .joinToString("\n") { it.toTaggedLine() }
-                .ifBlank { null }
-            chatDao.updateSessionMemory(sessionId, activeSummary)
+    }
+
+    private suspend fun moveRegularSessionToIncognito(session: ChatSession) {
+        val sessionId = session.id
+        val messages = chatDao.getAllMessagesForSession(sessionId).map { it.toDomain() }
+        // Backfill legacy memory before moving the session's fact rows into RAM.
+        getActiveLtmFacts(sessionId)
+        val facts = chatDao.getAllLtmFactsForSession(sessionId)
+        val digest = ConversationContextDigest(
+            text = session.conversationDigest.orEmpty(),
+            throughTimestamp = session.conversationDigestThroughTimestamp,
+            throughMessageId = session.conversationDigestThroughMessageId.orEmpty()
+        )
+
+        _volatileMessages.update { it + (sessionId to messages) }
+        if (facts.isEmpty()) {
             _volatileLtmFacts.update { it - sessionId }
+        } else {
+            _volatileLtmFacts.update { it + (sessionId to facts) }
         }
-        val volatileDigest = _volatileConversationDigests.value[sessionId]
-        if (volatileDigest != null) {
-            chatDao.updateConversationDigest(
-                sessionId,
-                volatileDigest.text,
-                volatileDigest.throughTimestamp,
-                volatileDigest.throughMessageId
-            )
+        if (digest.text.isBlank()) {
             _volatileConversationDigests.update { it - sessionId }
+        } else {
+            _volatileConversationDigests.update { it + (sessionId to digest) }
         }
+
+        try {
+            chatDao.moveSessionToIncognito(sessionId)
+        } catch (error: Exception) {
+            _volatileMessages.update { it - sessionId }
+            _volatileLtmFacts.update { it - sessionId }
+            _volatileConversationDigests.update { it - sessionId }
+            throw error
+        }
+    }
+
+    private suspend fun restoreIncognitoSession(sessionId: String) {
+        val messages = _volatileMessages.value[sessionId].orEmpty()
+        val facts = _volatileLtmFacts.value[sessionId].orEmpty()
+        val digest = _volatileConversationDigests.value[sessionId] ?: ConversationContextDigest()
+        val activeSummary = facts.filter { it.isActive() }
+            .joinToString("\n") { it.toTaggedLine() }
+            .ifBlank { null }
+
+        chatDao.restoreIncognitoSession(
+            sessionId = sessionId,
+            messages = messages.map { it.toEntity(sessionId) },
+            facts = facts,
+            longTermMemory = activeSummary,
+            digest = digest.text.ifBlank { null },
+            digestThroughTimestamp = digest.throughTimestamp,
+            digestThroughMessageId = digest.throughMessageId.ifBlank { null }
+        )
+        _volatileMessages.update { it - sessionId }
+        _volatileLtmFacts.update { it - sessionId }
+        _volatileConversationDigests.update { it - sessionId }
     }
 
     // Proxy methods for DAO
@@ -384,7 +421,6 @@ class ChatRepository(private val chatDao: ChatDao) {
         }
     }
 
-    suspend fun updateSessionIncognito(id: String, incognito: Boolean) = chatDao.updateSessionIncognito(id, incognito)
     suspend fun updateSessionFavorite(id: String, favorite: Boolean) = chatDao.updateSessionFavorite(id, favorite)
     suspend fun updateSessionImage(id: String, imageUri: String?) = chatDao.updateSessionImage(id, imageUri)
     suspend fun updateSessionBackground(id: String, backgroundUri: String?) = chatDao.updateSessionBackground(id, backgroundUri)
@@ -392,8 +428,7 @@ class ChatRepository(private val chatDao: ChatDao) {
     suspend fun updateSessionReasoning(id: String, enabled: Boolean) = chatDao.updateSessionReasoning(id, enabled)
     suspend fun deleteIncognitoSessions() {
         try {
-            chatDao.deleteIncognitoLtmFacts()
-            chatDao.deleteIncognitoSessions()
+            chatDao.deleteAllIncognitoData()
         } finally {
             nukeVolatileMessages()
         }

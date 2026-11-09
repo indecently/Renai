@@ -93,8 +93,8 @@ fun ChatViewModel.updateSessionTitle(sessionId: String, title: String) {
 fun ChatViewModel.toggleIncognito(sessionId: String, isIncognito: Boolean) {
     viewModelScope.launch {
         repository.updateSessionIncognito(sessionId, isIncognito)
-        if (!isIncognito) {
-            repository.convertIncognitoToRegular(sessionId)
+        if (currentSessionId == sessionId) {
+            inferenceSessionId = null
         }
     }
 }

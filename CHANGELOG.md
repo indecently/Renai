@@ -13,6 +13,8 @@
 - Keep incognito message edits and recorded-audio transcript updates in the RAM-only conversation, and invalidate continuity digests only when an edited or deleted message is already covered by the digest cursor.
 - Read the last incognito message from volatile history for undo/regenerate, and clear volatile messages, facts, and digests when an incognito session is deleted or startup purges old sessions.
 - Remove unreferenced attachment files after message/chat deletion and reclaim orphaned media at startup while retaining files shared by regular chat messages.
+- Migrate existing messages, LTM facts, and continuity digests when changing a session between regular and incognito modes, with the mode flag and Room changes committed together.
+- Purge stale Room message rows from legacy incognito sessions along with their facts and session records at startup.
 
 ## v0.8.0.2: Cognitive Memory, Extended RAG, Agentic Workspace & Web Intelligence
 A massive architectural and UX milestone bringing state-of-the-art on-device cognitive memory consolidation, Small-to-Big Extended RAG, an autonomous ReAct coding workspace, opt-in web browsing, and a refined borderless chat hierarchy.

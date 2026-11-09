@@ -136,7 +136,7 @@ class ChatRepositoryIncognitoTest {
             when (method.name) {
                 "getSessionById" -> session
                 "getReferencedMediaPaths" -> emptyList<String>()
-                "deleteIncognitoLtmFacts", "deleteIncognitoSessions",
+                "deleteIncognitoLtmFacts", "deleteIncognitoSessions", "deleteAllIncognitoData",
                 "deleteLtmFactsForSession", "deleteSession" -> Unit
                 else -> error("Unexpected DAO call in incognito repository test: ${method.name}")
             }

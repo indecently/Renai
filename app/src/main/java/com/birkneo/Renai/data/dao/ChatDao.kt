@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.birkneo.Renai.data.entity.ChatMessageEntity
 import com.birkneo.Renai.data.entity.ChatSession
 import com.birkneo.Renai.data.entity.LtmFactEntity
@@ -33,6 +34,9 @@ interface ChatDao {
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestamp ASC")
     fun getMessagesForSession(sessionId: String): Flow<List<ChatMessageEntity>>
 
+    @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestamp ASC, id ASC")
+    suspend fun getAllMessagesForSession(sessionId: String): List<ChatMessageEntity>
+
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestamp DESC LIMIT :limit")
     suspend fun getRecentMessagesForSession(sessionId: String, limit: Int): List<ChatMessageEntity>
 
@@ -58,6 +62,9 @@ interface ChatDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: ChatMessageEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessages(messages: List<ChatMessageEntity>)
+
     @Query("UPDATE chat_sessions SET title = :newTitle WHERE id = :sessionId")
     suspend fun updateSessionTitle(sessionId: String, newTitle: String)
 
@@ -78,6 +85,37 @@ interface ChatDao {
 
     @Query("UPDATE chat_sessions SET isIncognito = :isIncognito WHERE id = :sessionId")
     suspend fun updateSessionIncognito(sessionId: String, isIncognito: Boolean)
+
+    @Transaction
+    suspend fun moveSessionToIncognito(sessionId: String) {
+        deleteMessagesForSession(sessionId)
+        deleteLtmFactsForSession(sessionId)
+        updateSessionMemory(sessionId, null)
+        updateConversationDigest(sessionId, null, 0L, null)
+        updateSessionIncognito(sessionId, true)
+    }
+
+    @Transaction
+    suspend fun restoreIncognitoSession(
+        sessionId: String,
+        messages: List<ChatMessageEntity>,
+        facts: List<LtmFactEntity>,
+        longTermMemory: String?,
+        digest: String?,
+        digestThroughTimestamp: Long,
+        digestThroughMessageId: String?
+    ) {
+        if (messages.isNotEmpty()) insertMessages(messages)
+        if (facts.isNotEmpty()) insertLtmFacts(facts)
+        updateSessionMemory(sessionId, longTermMemory)
+        updateConversationDigest(
+            sessionId,
+            digest,
+            digestThroughTimestamp,
+            digestThroughMessageId
+        )
+        updateSessionIncognito(sessionId, false)
+    }
 
     @Query("UPDATE chat_sessions SET isReasoningMode = :enabled WHERE id = :sessionId")
     suspend fun updateSessionReasoning(sessionId: String, enabled: Boolean)
@@ -120,6 +158,16 @@ interface ChatDao {
 
     @Query("DELETE FROM chat_sessions WHERE isIncognito = 1")
     suspend fun deleteIncognitoSessions()
+
+    @Query("DELETE FROM chat_messages WHERE sessionId IN (SELECT id FROM chat_sessions WHERE isIncognito = 1)")
+    suspend fun deleteIncognitoMessages()
+
+    @Transaction
+    suspend fun deleteAllIncognitoData() {
+        deleteIncognitoLtmFacts()
+        deleteIncognitoMessages()
+        deleteIncognitoSessions()
+    }
 
     // =========================================================================
     // Discrete Relational LTM Fact Operations (`session_ltm_facts`)
