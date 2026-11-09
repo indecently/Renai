@@ -16,6 +16,13 @@ class VadTurnDetectorTest {
         assertEquals(AudioReadResult.FAILURE, VoiceSttEngine.classifyAudioReadResult(-6))
     }
 
+    @Test
+    fun speechRecognitionNeverFallsBackToPotentiallyNetworkedRecognizer() {
+        assertTrue(VoiceSttEngine.shouldAttemptOnDeviceSpeechRecognition(available = true, failedForTurn = false))
+        assertFalse(VoiceSttEngine.shouldAttemptOnDeviceSpeechRecognition(available = false, failedForTurn = false))
+        assertFalse(VoiceSttEngine.shouldAttemptOnDeviceSpeechRecognition(available = true, failedForTurn = true))
+    }
+
     private fun VadTurnDetector.feed(prob: Float, frames: Int): List<VadTurnDetector.Event> =
         (0 until frames).map { process(prob) }.filter { it != VadTurnDetector.Event.NONE }
 

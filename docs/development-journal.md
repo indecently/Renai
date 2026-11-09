@@ -527,3 +527,11 @@
 - **Implementation:** The document picker now accepts Word files. The reader extracts paragraph text, tabs, and line breaks from `word/document.xml`, then stores it through the existing text-document message path. Text attachments remain capped at 128 KB; Word archives are capped at 8 MB and expanded archive data at 16 MB.
 - **Validation:** `testDebugUnitTest assembleDebug` passed. Added DOCX extraction, XML external-entity rejection, and extracted-text limit tests. No Android device was attached for picker and provider verification.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Keep voice-call transcription on-device
+
+- **Finding:** Live voice calls preferred Android's on-device recognizer, but after selected on-device failures they switched to the standard recognizer. Android permits recognizer implementations to ignore the offline preference, so this fallback could send speech to a network service without an in-app choice.
+- **Decision:** Use only `createOnDeviceSpeechRecognizer`. When it is unavailable or fails for a turn, preserve the captured PCM and let the existing local-model audio path handle it; never silently switch recognizers.
+- **Implementation:** Removed standard-recognizer creation and added per-turn on-device failure gating so the same failed recognizer is not retried repeatedly during one utterance. Documented the behavior and added policy tests.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No Android device was attached to exercise on-device recognizer failure and raw-audio fallback.
+- **Experiments / unsuccessful attempts:** None.

@@ -52,8 +52,8 @@ internal enum class AudioReadResult { DATA, RETRY, FAILURE }
  *        │                                              VadTurnDetector (hysteresis)
  *        ▼                                                               │
  *   300 ms pre-roll ring ──(on speech onset)──► pipe ──► SpeechRecognizer (EXTRA_AUDIO_SOURCE,
- *                                                         on-device preferred) → partials/final
- *   PCM accumulator ─────────(if STT unavailable/empty)──► WAV → Gemma native audio input
+ *                                                         on-device only) → partials/final
+ *   PCM accumulator ─────────(if on-device STT unavailable/empty)──► WAV → Gemma local audio input
  * ```
  * - The **VAD alone** decides when the user starts and finishes speaking. The recognizer only
  *   transcribes, so it never runs (or times out) during silence.
@@ -97,7 +97,7 @@ class VoiceSttEngine(
     // ---- Recognizer state (main thread only) ----
     private var recognizer: SpeechRecognizer? = null
     private var recognizerIsOnDevice = false
-    private var onDeviceRejected = false
+    private var onDeviceFailedForTurn = false
     private var recognizerUnavailable = false
     private var pipeRead: ParcelFileDescriptor? = null
     private var recognizerActive = false
@@ -127,6 +127,7 @@ class VoiceSttEngine(
             onUtteranceCommitted = onCommitted
             this@VoiceSttEngine.onMicrophoneError = onMicrophoneError
             committedInCurrentCycle = false
+            onDeviceFailedForTurn = false
             resetTurnState()
             _isListening.value = true
             startMicLoop()
@@ -402,18 +403,15 @@ class VoiceSttEngine(
 
     private fun obtainRecognizer(): SpeechRecognizer? {
         if (recognizerUnavailable) return null
-        val wantOnDevice = !onDeviceRejected && SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
-        recognizer?.let { if (recognizerIsOnDevice == wantOnDevice) return it else runCatching { it.destroy() } }
+        val onDeviceAvailable = SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+        if (!shouldAttemptOnDeviceSpeechRecognition(onDeviceAvailable, onDeviceFailedForTurn)) return null
+        recognizer?.let { if (recognizerIsOnDevice) return it else runCatching { it.destroy() } }
         recognizer = try {
-            when {
-                wantOnDevice -> SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
-                SpeechRecognizer.isRecognitionAvailable(appContext) -> SpeechRecognizer.createSpeechRecognizer(appContext)
-                else -> null
-            }
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
         } catch (e: Exception) {
             Log.w(TAG, "Recognizer creation failed", e); null
         }
-        recognizerIsOnDevice = wantOnDevice && recognizer != null
+        recognizerIsOnDevice = recognizer != null
         if (recognizer == null) recognizerUnavailable = true
         recognizer?.setRecognitionListener(listener)
         return recognizer
@@ -506,7 +504,9 @@ class VoiceSttEngine(
                 error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
                 error == SpeechRecognizer.ERROR_CLIENT
             if (recognizerIsOnDevice && retryable) {
-                onDeviceRejected = true // fall back to the standard recognizer next session
+                // Fall back to captured PCM and the local model for this turn. A standard
+                // recognizer may use a network service despite EXTRA_PREFER_OFFLINE.
+                onDeviceFailedForTurn = true
             } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                 recognizerUnavailable = true
             }
@@ -516,7 +516,9 @@ class VoiceSttEngine(
             }
             if (awaitingFinal) {
                 finalizeTurn()
-            } else if (detector.inSpeech && !recognizerUnavailable && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+            } else if (detector.inSpeech && !recognizerUnavailable && !onDeviceFailedForTurn &&
+                error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+            ) {
                 startRecognizerSession(emptyList())
             }
         }
@@ -567,6 +569,9 @@ class VoiceSttEngine(
 
         internal const val MICROPHONE_FAILURE_MESSAGE =
             "Microphone could not continue. Check its permission, then try again."
+
+        internal fun shouldAttemptOnDeviceSpeechRecognition(available: Boolean, failedForTurn: Boolean): Boolean =
+            available && !failedForTurn
 
         internal fun classifyAudioReadResult(sampleCount: Int): AudioReadResult = when {
             sampleCount > 0 -> AudioReadResult.DATA

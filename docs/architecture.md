@@ -53,7 +53,7 @@ On a cold session, `ConversationHistoryWindow` seeds the newest contiguous trans
 
 ## Voice and media
 
-`VoiceSttEngine` combines microphone capture, Silero voice activity detection, Android speech recognition, and raw-audio fallback. It prefers on-device recognition, but the standard Android recognizer may use a network service.
+`VoiceSttEngine` combines microphone capture, Silero voice activity detection, Android on-device speech recognition, and raw-audio fallback. It never falls back to the standard recognizer; if on-device transcription is unavailable or fails, captured audio stays on-device and can be passed to a local model with audio input support.
 
 `RecordedAudioTranscriber` handles submitted voice notes separately: when Android provides an on-device recognizer, it streams the saved 16 kHz mono PCM payload to that service and sends the resulting transcript to text-only models while keeping the original attachment available for playback. It uses the latest nonempty partial result if Android returns an empty final result. The chat shows a progress message during transcription and response preparation, with a bounded recognizer timeout. The manifest declares speech-recognition service visibility. Recording setup failures and empty WAV files do not become pending attachments.
 
