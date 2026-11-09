@@ -30,10 +30,10 @@ object LtmConsolidator {
     private val VALID_TAGS = listOf(TAG_PREF, TAG_FACT, TAG_PROJECT, TAG_GOAL)
 
     /**
-     * Maximum number of active atomic memory items retained per session to prevent unbounded LTM anchor growth
-     * on mobile devices.
+     * Bounded searchable fact pool per session. Larger context windows can retrieve more than the
+     * previous 28 anchors while old facts remain available to episodic recall after invalidation.
      */
-    const val MAX_ATOMIC_MEMORIES = 28
+    const val MAX_ATOMIC_MEMORIES = 64
 
     /**
      * Maximum character length per atomic memory line.
@@ -843,6 +843,20 @@ object LtmConsolidator {
         ATOMIC LONG-TERM MEMORY OPERATIONS:
     """.trimIndent()
 
+    fun buildBudgetedInitialExtractionPrompt(
+        conversationSegment: String,
+        maxTokens: Int,
+        estimateTokens: (String) -> Int
+    ): String {
+        val fittedSegment = fitRecentTextToPromptBudget(
+            text = conversationSegment,
+            promptTokenBudget = maxTokens,
+            estimateTokens = estimateTokens,
+            promptBuilder = ::buildInitialExtractionPrompt
+        )
+        return buildInitialExtractionPrompt(fittedSegment)
+    }
+
     /**
      * Builds the prompt for Recursive Memory Consolidation & Supersession (`distillMemoryInternal`)
      * using lightweight `ADD` / `UPDATE` / `DELETE` operations.
@@ -858,7 +872,7 @@ object LtmConsolidator {
 
         RULES:
         1. Output ONLY the reconciliation lines (one per line, max 15 lines, no preamble).
-        2. You may also emit still-valid existing lines as `ADD | [TAG] <fact>` to keep them anchored.
+        2. Do not repeat unchanged existing facts. They remain active automatically.
         3. Preserve exact filenames, versions, and technical identifiers.
 
         EXISTING MEMORY:
@@ -869,6 +883,77 @@ object LtmConsolidator {
 
         MEMORY RECONCILIATION OPERATIONS:
     """.trimIndent()
+
+    /**
+     * Fits the memory reconciliation prompt to the active model's available input tokens.
+     * Recent conversation text gets first claim on context; ranked memory facts are then packed
+     * whole, in relevance order, without splitting identifiers or individual facts.
+     */
+    fun buildBudgetedConsolidationPrompt(
+        rankedExistingFacts: List<String>,
+        newSegment: String,
+        maxTokens: Int,
+        estimateTokens: (String) -> Int
+    ): String {
+        if (maxTokens <= 0) return buildConsolidationPrompt("", "")
+
+        val segmentBudget = (maxTokens * 0.70).toInt().coerceAtLeast(1)
+        val fittedSegment = fitRecentTextToPromptBudget(
+            text = newSegment,
+            promptTokenBudget = segmentBudget,
+            estimateTokens = estimateTokens,
+            promptBuilder = { segment -> buildConsolidationPrompt("", segment) }
+        )
+        val selectedFacts = mutableListOf<String>()
+
+        for (fact in rankedExistingFacts) {
+            val normalizedFact = fact.trim()
+            if (normalizedFact.isBlank()) continue
+            val candidateFacts = (selectedFacts + normalizedFact).joinToString("\n")
+            val candidatePrompt = buildConsolidationPrompt(candidateFacts, fittedSegment)
+            if (estimateTokens(candidatePrompt).coerceAtLeast(0) <= maxTokens) {
+                selectedFacts.add(normalizedFact)
+            }
+        }
+
+        val prompt = buildConsolidationPrompt(selectedFacts.joinToString("\n"), fittedSegment)
+        if (estimateTokens(prompt).coerceAtLeast(0) <= maxTokens) return prompt
+
+        // Defensive fallback for a non-monotonic tokenizer: omit optional memory facts and
+        // reclaim the space for the newest conversation text.
+        val recentOnlySegment = fitRecentTextToPromptBudget(
+            text = newSegment,
+            promptTokenBudget = maxTokens,
+            estimateTokens = estimateTokens,
+            promptBuilder = { segment -> buildConsolidationPrompt("", segment) }
+        )
+        return buildConsolidationPrompt("", recentOnlySegment)
+    }
+
+    private fun fitRecentTextToPromptBudget(
+        text: String,
+        promptTokenBudget: Int,
+        estimateTokens: (String) -> Int,
+        promptBuilder: (String) -> String
+    ): String {
+        if (text.isBlank()) return text
+        if (estimateTokens(promptBuilder(text)).coerceAtLeast(0) <= promptTokenBudget) {
+            return text
+        }
+
+        var low = 0
+        var high = text.length
+        while (low < high) {
+            val mid = (low + high + 1) / 2
+            val candidate = "[Earlier conversation omitted]\n" + text.takeLast(mid)
+            if (estimateTokens(promptBuilder(candidate)).coerceAtLeast(0) <= promptTokenBudget) {
+                low = mid
+            } else {
+                high = mid - 1
+            }
+        }
+        return if (low == 0) "" else "[Earlier conversation omitted]\n" + text.takeLast(low)
+    }
 
     /**
      * Small-to-Big Episodic Chat Recall:

@@ -889,10 +889,27 @@ class GemmaInference(private val context: Context) {
         currentLtm: String,
         newSegment: String
     ): String? {
+        val promptTokenLimit = ConversationBudgetPolicy.inputTokenLimit(
+            contextLimit = currentMaxTokens,
+            generationReserve = ConversationBudgetPolicy.generationReserve(
+                contextLimit = currentMaxTokens,
+                configuredGenerationTokens = 512,
+                isGguf = activeEngineType == EngineType.GGUF
+            )
+        )
         val prompt = if (currentLtm.isNotBlank()) {
-            LtmConsolidator.buildConsolidationPrompt(currentLtm, newSegment)
+            LtmConsolidator.buildBudgetedConsolidationPrompt(
+                rankedExistingFacts = currentLtm.lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList(),
+                newSegment = newSegment,
+                maxTokens = promptTokenLimit,
+                estimateTokens = ::estimateTokens
+            )
         } else {
-            LtmConsolidator.buildInitialExtractionPrompt(newSegment)
+            LtmConsolidator.buildBudgetedInitialExtractionPrompt(
+                conversationSegment = newSegment,
+                maxTokens = promptTokenLimit,
+                estimateTokens = ::estimateTokens
+            )
         }
 
         if (activeEngineType == EngineType.GGUF) {

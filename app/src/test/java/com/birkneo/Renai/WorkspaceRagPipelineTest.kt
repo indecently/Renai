@@ -327,6 +327,49 @@ class WorkspaceRagPipelineTest {
     }
 
     @Test
+    fun ltmConsolidationPromptFitsBudgetAndKeepsRecentConversationAndRankedFacts() {
+        val facts = (1..30).map { "[PROJECT] Relevant project detail $it" }
+        val conversation = "Earlier discussion. ".repeat(500) + "\nNewest decision: keep RAG context expandable."
+        val tokenEstimator: (String) -> Int = { (it.length + 3) / 4 }
+
+        val prompt = com.birkneo.Renai.ai.LtmConsolidator.buildBudgetedConsolidationPrompt(
+            rankedExistingFacts = facts,
+            newSegment = conversation,
+            maxTokens = 450,
+            estimateTokens = tokenEstimator
+        )
+
+        assertTrue(tokenEstimator(prompt) <= 450)
+        assertTrue(prompt.contains("Newest decision: keep RAG context expandable."))
+        assertTrue(prompt.contains("[Earlier conversation omitted]"))
+        assertTrue(prompt.contains(facts.first()))
+    }
+
+    @Test
+    fun ltmRetainsExpandedActiveFactPoolAndArchivesOverflow() {
+        val facts = (1..70).map { index ->
+            com.birkneo.Renai.data.entity.LtmFactEntity.fromTaggedLine(
+                sessionId = "pool",
+                taggedLine = "[FACT] Distinct durable detail number $index",
+                now = index.toLong()
+            )
+        }
+
+        val result = com.birkneo.Renai.ai.LtmConsolidator.reconcileFactEntities(
+            sessionId = "pool",
+            existingActiveFacts = facts,
+            rawModelOutput = "NOOP | No new memory changes",
+            now = 100,
+            embedder = null
+        )
+
+        assertEquals(64, result.activeFacts.size)
+        assertEquals(6, result.invalidatedFacts.size)
+        assertTrue(result.activeFacts.any { it.content.contains("number 70") })
+        assertTrue(result.invalidatedFacts.all { it.invalidAt != null })
+    }
+
+    @Test
     fun testEpisodicExchangeChunking() {
         val messages = listOf(
             com.birkneo.Renai.data.ChatMessage(id = "1", role = com.birkneo.Renai.data.MessageRole.USER, text = "We should use SQLite FTS5 for code search."),

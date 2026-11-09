@@ -111,3 +111,11 @@
 - **Implementation:** Added `assistantScreenContextMaxChars` to the shared context budget, increased the extraction hard cap to 6,000, and apply the capacity-derived allowance when constructing the assistant's foreground-screen context block.
 - **Validation:** Added budget assertions at low, 8K, 16K, and capped capacities. Full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Capacity-aware long-term memory pool
+
+- **Finding:** Per-turn RAG could retrieve up to 20 semantic facts on large-context models, but each session retained at most 28 active facts. Background consolidation also sent the entire memory pool and recent transcript to a temporary inference prompt without a runtime token cap.
+- **Decision:** Keep a bounded pool of 64 active facts, use hybrid ranking against the recent conversation to select consolidation candidates, and pack recent transcript text plus whole ranked facts under the current engine's input budget. Preserve memory operations as deltas so unchanged facts remain active without being echoed back by the model.
+- **Implementation:** Raised the active fact cap to 64; selected up to twice the active RAG fact allowance for consolidation; added runtime-token-budgeted initial extraction and reconciliation prompts; changed prompt instructions to avoid replaying unchanged facts.
+- **Validation:** Added coverage for the 64-fact active cap with overflow archival and for prompt fitting with a retained recent suffix and ranked memory facts. `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

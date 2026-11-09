@@ -1,6 +1,8 @@
 package com.birkneo.Renai.ui.chat
 
 import androidx.lifecycle.viewModelScope
+import com.birkneo.Renai.ai.ExtendedContextBudget
+import com.birkneo.Renai.ai.LtmConsolidator
 import com.birkneo.Renai.ai.ModelPersistenceService
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.data.ChatMessage
@@ -182,15 +184,30 @@ fun ChatViewModel.generateLongTermMemory(sessionId: String, allowAfterTurn: Bool
                     if (textToSummarize.isBlank()) return@withLock
 
                     val existingFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
-                    val currentMemory = if (existingFacts.isNotEmpty()) {
-                        existingFacts.joinToString("\n") { it.toTaggedLine() }
+                    val factCandidateLimit = (ExtendedContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
+                        .ltmFactTopK * 2).coerceAtMost(LtmConsolidator.MAX_ATOMIC_MEMORIES)
+                    val relevantMemoryLines = if (existingFacts.isNotEmpty()) {
+                        embeddingInference.rankLtmFacts(
+                            query = textToSummarize,
+                            facts = existingFacts,
+                            topK = factCandidateLimit
+                        ).map { it.toTaggedLine() }
                     } else {
-                        session?.longTermMemory ?: ""
+                        val legacyLines = session?.longTermMemory.orEmpty()
+                            .lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList()
+                        embeddingInference.rankFragments(
+                            query = textToSummarize,
+                            fragments = legacyLines,
+                            topK = factCandidateLimit
+                        )
                     }
                     
                     android.util.Log.d("ChatViewModel", "Starting structured LTM reconciliation (ADD/UPDATE/DELETE)...")
                     val rawModelOps = kotlinx.coroutines.withContext(gemmaInference.backgroundTaskDispatcher) {
-                        gemmaInference.generateRawLtmOperationsInternal(currentMemory, textToSummarize)
+                        gemmaInference.generateRawLtmOperationsInternal(
+                            currentLtm = relevantMemoryLines.joinToString("\n"),
+                            newSegment = textToSummarize
+                        )
                     }
                     
                     if (!rawModelOps.isNullOrBlank()) {
