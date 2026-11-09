@@ -8,15 +8,31 @@ import org.junit.Test
 class AgentContextBudgetTest {
     @Test
     fun keepsExistingPromptAllowanceAtAndBelowFourThousandTokens() {
-        assertEquals(AgentContextBudget(6_600, 2, 900), AgentContextBudget.forTokenCapacity(2_048))
-        assertEquals(AgentContextBudget(6_600, 2, 900), AgentContextBudget.forTokenCapacity(4_096))
+        assertEquals(AgentContextBudget(6_600, 963, 2, 900), AgentContextBudget.forTokenCapacity(2_048))
+        assertEquals(AgentContextBudget(6_600, 1_925, 2, 900), AgentContextBudget.forTokenCapacity(4_096))
     }
 
     @Test
     fun expandsRagAndPromptAllowancesForLargerEnginesWithCaps() {
-        assertEquals(AgentContextBudget(14_792, 4, 1_412), AgentContextBudget.forTokenCapacity(8_192))
-        assertEquals(AgentContextBudget(31_176, 8, 2_436), AgentContextBudget.forTokenCapacity(16_384))
-        assertEquals(AgentContextBudget(32_768, 8, 2_600), AgentContextBudget.forTokenCapacity(Int.MAX_VALUE))
+        assertEquals(AgentContextBudget(14_792, 3_850, 4, 1_412), AgentContextBudget.forTokenCapacity(8_192))
+        assertEquals(AgentContextBudget(31_176, 7_700, 8, 2_436), AgentContextBudget.forTokenCapacity(16_384))
+        val huge = AgentContextBudget.forTokenCapacity(Int.MAX_VALUE)
+        assertEquals(32_768, huge.promptMaxChars)
+        assertEquals(8, huge.ragChunkCount)
+        assertEquals(2_600, huge.ragChunkMaxChars)
+        assertTrue(huge.promptMaxTokens > 0)
+    }
+
+    @Test
+    fun promptTokenAllowanceAccountsForEngineSpecificGenerationReserve() {
+        assertEquals(
+            655,
+            AgentContextBudget.forTokenCapacity(2_048, generationReserveTokens = 1_024).promptMaxTokens
+        )
+        assertEquals(
+            1_310,
+            AgentContextBudget.forTokenCapacity(4_096, generationReserveTokens = 2_048).promptMaxTokens
+        )
     }
 
     @Test
@@ -60,5 +76,22 @@ class AgentContextBudgetTest {
 
         assertEquals(maxChars, prompt.length)
         assertTrue(prompt.endsWith(userTaskAndInstructions))
+    }
+
+    @Test
+    fun promptUsesRuntimeTokenEstimatorWhenCharacterAllowanceIsTooLarge() {
+        val basePrompt = "Instructions and retrieved code.\n" + "RAG ".repeat(200) +
+            "\nUSER TASK: Finish the cache fix\n\nRespond with a brief action."
+        val prompt = AgentPromptArchitect.buildBudgetedPrompt(
+            basePrompt = basePrompt,
+            turnHistory = listOf("<observation>${"old context ".repeat(100)}</observation>"),
+            maxChars = 1_000,
+            maxTokens = 140,
+            estimateTokens = String::length
+        )
+
+        assertTrue(prompt.length <= 140)
+        assertTrue(prompt.contains("USER TASK: Finish the cache fix"))
+        assertTrue(prompt.endsWith("Respond with a brief action."))
     }
 }

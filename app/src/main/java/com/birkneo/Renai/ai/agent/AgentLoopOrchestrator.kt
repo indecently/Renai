@@ -47,7 +47,12 @@ class AgentLoopOrchestrator(
             },
             workspaceRagPipeline = workspaceRagPipeline
         )
-        val contextBudget = AgentContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
+        val maxContextTokens = gemmaInference.currentMaxTokens
+        val generationReserve = when (gemmaInference.getActiveEngineType()) {
+            com.birkneo.Renai.ai.engine.EngineType.GGUF -> (maxContextTokens / 2).coerceIn(128, 2_048)
+            com.birkneo.Renai.ai.engine.EngineType.LITERT -> (maxContextTokens * 0.35).toInt().coerceAtLeast(512)
+        }
+        val contextBudget = AgentContextBudget.forTokenCapacity(maxContextTokens, generationReserve)
 
         // Workspace RAG Extended Context Pre-pass
         val extendedChunks = if (workspaceRagPipeline != null) {
@@ -92,7 +97,9 @@ class AgentLoopOrchestrator(
             val fullPrompt = AgentPromptArchitect.buildBudgetedPrompt(
                 basePrompt = basePrompt,
                 turnHistory = turnHistory,
-                maxChars = contextBudget.promptMaxChars
+                maxChars = contextBudget.promptMaxChars,
+                maxTokens = contextBudget.promptMaxTokens,
+                estimateTokens = gemmaInference::estimateTokens
             )
 
             val turnStartMs = System.currentTimeMillis()

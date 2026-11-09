@@ -77,37 +77,62 @@ RULES:
         append("\n</observation>\n")
     }
 
-    /** Joins the initial task and newest tool turns without exceeding the prompt character cap. */
-    fun buildBudgetedPrompt(basePrompt: String, turnHistory: List<String>, maxChars: Int): String {
+    /** Joins the task and newest tool turns within both character and runtime-token limits. */
+    fun buildBudgetedPrompt(
+        basePrompt: String,
+        turnHistory: List<String>,
+        maxChars: Int,
+        maxTokens: Int = Int.MAX_VALUE,
+        estimateTokens: ((String) -> Int)? = null
+    ): String {
         if (maxChars <= 0) return ""
-        if (turnHistory.isEmpty() || basePrompt.length >= maxChars) return fitBasePrompt(basePrompt, maxChars)
+        var fittingBase = fitBasePrompt(basePrompt, maxChars)
+        val selectedTurns = mutableListOf<String>()
 
         val separator = "\n"
         val footer = "\nNext <thought> and <action>:\n"
-        val availableWithHistory = maxChars - basePrompt.length - separator.length - footer.length
-        if (availableWithHistory <= 0) return fitBasePrompt(basePrompt, maxChars)
-
-        val recentTurns = mutableListOf<String>()
-        var remaining = availableWithHistory
-        for (turn in turnHistory.asReversed()) {
-            val delimiterCost = if (recentTurns.isEmpty()) 0 else 1
-            val turnBudget = remaining - delimiterCost
-            if (turn.length <= turnBudget) {
-                recentTurns.add(0, turn)
-                remaining -= turn.length + delimiterCost
-            } else {
-                if (recentTurns.isEmpty() && turnBudget > 0) {
-                    recentTurns.add(fitObservationTurn(turn, turnBudget))
+        if (turnHistory.isNotEmpty() && fittingBase.length < maxChars) {
+            val availableWithHistory = maxChars - fittingBase.length - separator.length - footer.length
+            if (availableWithHistory > 0) {
+                var remaining = availableWithHistory
+                for (turn in turnHistory.asReversed()) {
+                    val delimiterCost = if (selectedTurns.isEmpty()) 0 else 1
+                    val turnBudget = remaining - delimiterCost
+                    if (turn.length <= turnBudget) {
+                        selectedTurns.add(0, turn)
+                        remaining -= turn.length + delimiterCost
+                    } else {
+                        if (selectedTurns.isEmpty() && turnBudget > 0) {
+                            selectedTurns.add(fitObservationTurn(turn, turnBudget))
+                        }
+                        break
+                    }
                 }
-                break
             }
         }
 
-        return buildString {
-            append(basePrompt).append(separator)
-            append(recentTurns.joinToString("\n"))
-            append(footer)
-        }.take(maxChars)
+        fun assemble(): String = if (selectedTurns.isEmpty()) {
+            fittingBase
+        } else {
+            buildString {
+                append(fittingBase).append(separator)
+                append(selectedTurns.joinToString("\n"))
+                append(footer)
+            }.take(maxChars)
+        }
+
+        var result = assemble()
+        val tokenEstimator = estimateTokens ?: return result
+        val tokenLimit = maxTokens.coerceAtLeast(0)
+        while (selectedTurns.isNotEmpty() && tokenEstimator(result) > tokenLimit) {
+            selectedTurns.removeAt(0)
+            result = assemble()
+        }
+        if (tokenEstimator(result) > tokenLimit) {
+            fittingBase = fitBasePromptToTokenBudget(fittingBase, tokenLimit, tokenEstimator)
+            result = fittingBase.take(maxChars)
+        }
+        return result
     }
 
     private fun fitObservationTurn(turn: String, maxChars: Int): String {
@@ -138,6 +163,79 @@ RULES:
         if (taskAndInstructions.length >= maxChars) return basePrompt.take(maxChars)
 
         return basePrompt.take(maxChars - taskAndInstructions.length) + taskAndInstructions
+    }
+
+    private fun fitBasePromptToTokenBudget(
+        basePrompt: String,
+        maxTokens: Int,
+        estimateTokens: (String) -> Int
+    ): String {
+        if (estimateTokens(basePrompt) <= maxTokens) return basePrompt
+        val taskMarker = "\nUSER TASK: "
+        val taskStart = basePrompt.lastIndexOf(taskMarker)
+        if (taskStart < 0) return fitPrefixToTokenBudget(basePrompt, maxTokens, estimateTokens)
+
+        val taskAndInstructions = basePrompt.substring(taskStart)
+        if (estimateTokens(taskAndInstructions) <= maxTokens) {
+            val prefix = basePrompt.substring(0, taskStart)
+            var low = 0
+            var high = prefix.length
+            var best = ""
+            while (low <= high) {
+                val length = low + (high - low) / 2
+                val candidate = prefix.take(length) + taskAndInstructions
+                if (estimateTokens(candidate) <= maxTokens) {
+                    best = candidate
+                    low = length + 1
+                } else {
+                    high = length - 1
+                }
+            }
+            return best
+        }
+
+        val responseStart = basePrompt.indexOf("\n\nRespond with a brief", taskStart)
+        if (responseStart >= 0) {
+            val taskHeader = basePrompt.substring(taskStart, taskStart + taskMarker.length)
+            val taskText = basePrompt.substring(taskStart + taskMarker.length, responseStart)
+            val instructions = basePrompt.substring(responseStart)
+            var low = 0
+            var high = taskText.length
+            var best = ""
+            while (low <= high) {
+                val length = low + (high - low) / 2
+                val candidate = taskHeader + taskText.take(length) + "\n[task clipped to fit context]" + instructions
+                if (estimateTokens(candidate) <= maxTokens) {
+                    best = candidate
+                    low = length + 1
+                } else {
+                    high = length - 1
+                }
+            }
+            if (best.isNotEmpty()) return best
+        }
+        return fitPrefixToTokenBudget(basePrompt, maxTokens, estimateTokens)
+    }
+
+    private fun fitPrefixToTokenBudget(
+        text: String,
+        maxTokens: Int,
+        estimateTokens: (String) -> Int
+    ): String {
+        var low = 0
+        var high = text.length
+        var best = ""
+        while (low <= high) {
+            val length = low + (high - low) / 2
+            val candidate = text.take(length)
+            if (estimateTokens(candidate) <= maxTokens) {
+                best = candidate
+                low = length + 1
+            } else {
+                high = length - 1
+            }
+        }
+        return best
     }
 
     // Retained for backward-compatibility if referenced elsewhere

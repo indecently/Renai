@@ -58,8 +58,8 @@
 
 ## 2026-11-09 — Coding-agent context scaling and prompt cap enforcement
 
-- **Finding:** Coding-agent prompts capped at 6,600 characters and two 900-character RAG chunks regardless of model capacity. The turn-history builder could exceed its configured cap when a single observation did not fit.
-- **Decision:** Scale the overall agent prompt and retrieved chunk allowances above 4K, retain the 3,200-character active-file cap and 1,800-character tool-observation cap, and make prompt assembly strictly honor its limit.
-- **Implementation:** Added `AgentContextBudget`; retrieval and prompt construction use it. Shared `CodeChunk.toPromptSection(maxChars)` now preserves whole source lines and accurate line ranges for agent RAG excerpts. Prompt assembly retains the newest tool turn and clips its observation with balanced tags when needed. List-file, read-file, and semantic-search observations are capped at 1,800 characters.
+- **Finding:** Coding-agent prompts capped at 6,600 characters and two 900-character RAG chunks regardless of model capacity. The turn-history builder could exceed its configured cap when a single observation did not fit. Review also showed that scaling characters alone did not guarantee the actual engine-token budget.
+- **Decision:** Scale overall prompt and retrieved chunk allowances above 4K, then enforce the runtime token estimate within the 82% context ceiling and reserve generation capacity according to the active engine. Retain the 3,200-character active-file cap and 1,800-character tool-observation cap.
+- **Implementation:** Added `AgentContextBudget`; retrieval and prompt construction use it. Prompt assembly now fits the engine token estimator, drops older observations first, and preserves the user task when trimming oversized context. GGUF reserves the output limit used by stateless generation; LiteRT uses the shared 35% generation reserve. Shared `CodeChunk.toPromptSection(maxChars)` preserves whole source lines and accurate line ranges for agent RAG excerpts. List-file, read-file, and semantic-search observations are capped at 1,800 characters.
 - **Validation:** Targeted `AgentContextBudgetTest` and `WorkspaceRagPipelineTest` passed; full `testDebugUnitTest assembleDebug` passed.
-- **Experiments / unsuccessful attempts:** None.
+- **Experiments / unsuccessful attempts:** Character-only prompt scaling was insufficient as a context guarantee; replaced it with runtime token-estimate enforcement.
