@@ -127,3 +127,11 @@
 - **Implementation:** Removed the small-set early return; the standard sparse/dense ranking, fusion, and optional parent expansion now handle all candidate counts.
 - **Validation:** Added a regression test showing an unrelated query returns no chunks from a one-file workspace. Full `testDebugUnitTest assembleDebug` passed.
 - **Experiments / unsuccessful attempts:** None.
+
+## 2026-11-09 — Large-project workspace index cleanup
+
+- **Finding:** Workspace RAG removed stale persisted chunks with one `NOT IN` query containing every active chunk key. Large projects can exceed SQLite's bound-variable limit; the exception was swallowed, leaving old FTS/vector rows behind.
+- **Decision:** Compute stale chunk keys from the project's loaded index and delete them in small bounded batches.
+- **Implementation:** Replaced the unbounded `NOT IN` DAO query with key-based deletion and 400-key batches. The normal upsert and stale-row cleanup path now scales beyond SQLite's per-statement parameter limit.
+- **Validation:** Added a 1,500-key regression covering active-key exclusion and the 400-key maximum. Full `testDebugUnitTest assembleDebug` passed.
+- **Experiments / unsuccessful attempts:** None.

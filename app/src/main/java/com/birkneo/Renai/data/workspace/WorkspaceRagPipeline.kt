@@ -98,6 +98,7 @@ class WorkspaceRagPipeline(
         private const val SPARSE_WEIGHT = 1.15
         private const val DENSE_WEIGHT = 1.0
         private const val MIN_SEMANTIC_SIMILARITY = 0.22f
+        private const val STALE_KEY_DELETE_BATCH_SIZE = 400
     }
 
     // In-memory L1 cache backed by persistent Room L2 vector cache
@@ -525,15 +526,27 @@ class WorkspaceRagPipeline(
                 if (entitiesToUpsert.isNotEmpty()) {
                     dao.insertChunks(entitiesToUpsert)
                 }
-                val activeKeys = chunkByKey.keys.toList()
-                if (activeKeys.isNotEmpty()) {
-                    dao.deleteStaleChunksForProject(projectId, activeKeys)
+                val staleKeyBatches = staleChunkKeyBatches(
+                    existingChunkKeys = existingEntitiesByKey.keys,
+                    activeChunkKeys = chunkByKey.keys
+                )
+                for (batch in staleKeyBatches) {
+                    dao.deleteChunksByKeys(projectId, batch)
                 }
             } catch (_: Throwable) {}
         }
 
         return resultVectors
     }
+
+    internal fun staleChunkKeyBatches(
+        existingChunkKeys: Collection<String>,
+        activeChunkKeys: Set<String>,
+        batchSize: Int = STALE_KEY_DELETE_BATCH_SIZE
+    ): List<List<String>> = existingChunkKeys.asSequence()
+        .filterNot(activeChunkKeys::contains)
+        .toList()
+        .chunked(batchSize.coerceAtLeast(1))
 
     private fun buildChunkEntity(
         chunkKey: String,

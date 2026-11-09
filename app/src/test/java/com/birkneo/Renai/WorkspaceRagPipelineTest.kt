@@ -217,6 +217,22 @@ class WorkspaceRagPipelineTest {
     }
 
     @Test
+    fun staleWorkspaceIndexKeysAreDeletedInSqliteSafeBatches() {
+        val existingKeys = (1..1_500).map { "chunk-$it" }
+        val activeKeys = (1..20).map { "chunk-$it" }.toSet()
+
+        val batches = WorkspaceRagPipeline().staleChunkKeyBatches(
+            existingChunkKeys = existingKeys,
+            activeChunkKeys = activeKeys
+        )
+
+        assertEquals(4, batches.size)
+        assertEquals(1_480, batches.sumOf { it.size })
+        assertTrue(batches.all { it.size <= 400 })
+        assertTrue(batches.flatten().none(activeKeys::contains))
+    }
+
+    @Test
     fun testVectorBlobRoundTripAndKvCacheTurnFormatting() {
         val original = floatArrayOf(0.25f, -0.5f, 0.75f, 0.125f)
         val entity = com.birkneo.Renai.data.entity.WorkspaceChunkEntity(

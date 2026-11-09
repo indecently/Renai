@@ -27,8 +27,8 @@ interface WorkspaceRagDao {
     @Query("DELETE FROM workspace_chunks WHERE projectId = :projectId AND filePath = :filePath")
     suspend fun deleteChunksForFile(projectId: String, filePath: String)
 
-    @Query("DELETE FROM workspace_chunks WHERE projectId = :projectId AND chunkKey NOT IN (:activeChunkKeys)")
-    suspend fun deleteStaleChunksForProject(projectId: String, activeChunkKeys: List<String>)
+    @Query("DELETE FROM workspace_chunks WHERE projectId = :projectId AND chunkKey IN (:staleChunkKeys)")
+    suspend fun deleteChunksByKeys(projectId: String, staleChunkKeys: List<String>)
 
     @Query("DELETE FROM workspace_chunks WHERE projectId = :projectId")
     suspend fun deleteChunksForProject(projectId: String)
