@@ -79,6 +79,7 @@ class RecordedAudioTranscriber(context: Context) {
             var writer: OutputStream? = null
             var writerJob: Job? = null
             var timeoutJob: Job? = null
+            var latestPartialTranscript: String? = null
 
             fun cleanup() {
                 writerJob?.cancel()
@@ -114,12 +115,26 @@ class RecordedAudioTranscriber(context: Context) {
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
                     override fun onEndOfSpeech() = Unit
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit
-                    override fun onPartialResults(partialResults: Bundle?) = Unit
-
-                    override fun onResults(results: Bundle?) {
-                        val transcript = results
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        latestPartialTranscript = partialResults
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
+                            ?.trim()
+                            ?.ifBlank { null }
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        val candidates = results
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        val transcript = candidates
+                            ?.firstOrNull()
+                            ?.takeIf { it.isNotBlank() }
+                            ?: latestPartialTranscript
+                        Log.i(
+                            TAG,
+                            "On-device recognition returned ${candidates?.size ?: 0} candidates; " +
+                                "usableTranscript=${!transcript.isNullOrBlank()}"
+                        )
                         complete(transcript)
                     }
 
