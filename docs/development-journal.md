@@ -287,3 +287,11 @@
 - **Implementation:** Added URL/DNS address policy for private, loopback, link-local, reserved, transition, and documentation ranges; manually validate up to five redirects; added bounded charset-aware response reading and focused policy tests.
 - **Validation:** `testDebugUnitTest assembleDebug` passed, including IPv4/IPv6 range checks, a private-loopback fetch rejection, and body-size enforcement. Live browsing and redirect behavior were not exercised against external servers.
 - **Experiments / unsuccessful attempts:** The first compile caught Kotlin's non-SAM `Dns` interface and byte-array literal typing; switched to an explicit implementation and byte conversions, then reran successfully.
+
+## 2026-11-09 — Serialize neural voice deletion with inference
+
+- **Finding:** Kokoro/Kitten synthesis and model loading use a mutex, but session release did not. Removing a downloaded voice could close an ONNX session during native inference and delete a mapped model file while it was still in use.
+- **Decision:** Use the same session mutex for release. Close the session and delete its model while holding that lock so active inference completes before disk mutation and new inference sees the post-delete state.
+- **Implementation:** Made ONNX session release suspendable and added a serialized release-and-mutate operation. Neural voice deletion now stops playback and closes/deletes through that operation. TTS manager shutdown waits on the inference lock before closing ONNX resources.
+- **Validation:** `testDebugUnitTest assembleDebug` passed. No device was attached for native ONNX concurrency validation.
+- **Experiments / unsuccessful attempts:** None.

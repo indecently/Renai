@@ -398,10 +398,11 @@ class TtsManager(
         return res
     }
 
-    fun deleteNeuralModel(tier: TtsEngineTier) {
+    suspend fun deleteNeuralModel(tier: TtsEngineTier) {
         stop()
-        onnxEngine.release()
-        modelManager.deleteTierModel(tier)
+        onnxEngine.releaseAndRun {
+            modelManager.deleteTierModel(tier)
+        }
     }
 
     fun updateEngineLabel(tier: TtsEngineTier) {
@@ -605,12 +606,14 @@ class TtsManager(
         systemTts?.stop()
     }
 
-    fun release() {
+    suspend fun release() {
         stop()
         onnxEngine.release()
-        systemTts?.shutdown()
-        systemTts = null
-        isSystemTtsInitialized = false
+        withContext(Dispatchers.Main) {
+            systemTts?.shutdown()
+            systemTts = null
+            isSystemTtsInitialized = false
+        }
         scope.cancel()
     }
 }

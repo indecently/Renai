@@ -193,8 +193,14 @@ class KokoroOnnxEngine {
         return trimmed
     }
 
-    fun release() {
+    suspend fun release() = sessionMutex.withLock {
         closeSessionLocked()
+    }
+
+    /** Excludes model load and inference while closing the active session and mutating its model files. */
+    suspend fun releaseAndRun(block: () -> Unit) = sessionMutex.withLock {
+        closeSessionLocked()
+        block()
     }
 
     private fun closeSessionLocked() {
