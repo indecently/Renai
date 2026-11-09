@@ -8,10 +8,12 @@ import com.birkneo.Renai.data.dao.ChatDao
 import com.birkneo.Renai.data.entity.ChatMessageEntity
 import com.birkneo.Renai.data.entity.ChatSession
 import com.birkneo.Renai.data.entity.LtmFactEntity
+import com.birkneo.Renai.data.search.MessageSearchSnippet
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
@@ -221,6 +223,31 @@ class ChatRepository(private val chatDao: ChatDao) {
             _volatileMessages.value[sessionId].orEmpty()
         } else {
             chatDao.getAllMessagesForSession(sessionId).map { it.toDomain() }
+        }
+    }
+
+    fun getMessageSearchMatches(query: String, limit: Int = 500): Flow<Map<String, String>> {
+        val normalizedQuery = query.trim()
+        if (normalizedQuery.length < 2) return flowOf(emptyMap())
+
+        return combine(chatDao.searchMessageMatches(normalizedQuery, limit), _volatileMessages) { dbHits, volatile ->
+            val matches = LinkedHashMap<String, String>()
+            dbHits.forEach { hit ->
+                if (hit.sessionId !in matches) {
+                    matches[hit.sessionId] = MessageSearchSnippet.fromDatabaseSnippet(hit.snippet)
+                }
+            }
+            volatile.forEach { (sessionId, messages) ->
+                if (sessionId !in matches) {
+                    val snippet = messages.asReversed().firstNotNullOfOrNull { message ->
+                        MessageSearchSnippet.excerpt(message.text, normalizedQuery)
+                            ?: message.documentName?.let { MessageSearchSnippet.excerpt(it, normalizedQuery) }
+                            ?: message.documentText?.let { MessageSearchSnippet.excerpt(it, normalizedQuery) }
+                    }
+                    if (snippet != null) matches[sessionId] = snippet
+                }
+            }
+            matches
         }
     }
 

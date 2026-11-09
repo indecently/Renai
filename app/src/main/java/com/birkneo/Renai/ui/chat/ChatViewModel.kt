@@ -38,6 +38,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -161,6 +163,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val messageSearchMatches: StateFlow<Map<String, String>> = combine(_searchQuery, sessions) { query, _ ->
+        query.trim()
+    }
+        .flatMapLatest { query ->
+            if (query.length < 2) kotlinx.coroutines.flow.flowOf(emptyMap())
+            else flow {
+                emit(emptyMap())
+                delay(180)
+                emitAll(repository.getMessageSearchMatches(query))
+            }
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    val searchMatchPreviews: StateFlow<Map<String, String>> = messageSearchMatches
+
     private val _sortOrder = MutableStateFlow(SessionSortOrder.DATE_NEWEST)
     val sortOrder: StateFlow<SessionSortOrder> = _sortOrder.asStateFlow()
 
@@ -170,12 +189,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * rapid search or scroll.
      */
     val filteredSessions: StateFlow<List<ChatSession>> = combine(
-        sessions, _searchQuery, _sortOrder
-    ) { sessionsList, query, order ->
-        if (query.isEmpty()) {
+        sessions, _searchQuery, _sortOrder, messageSearchMatches
+    ) { sessionsList, query, order, messageMatches ->
+        if (query.isBlank()) {
             sortSessions(sessionsList, order)
         } else {
-            val filtered = sessionsList.filter { it.title.contains(query, ignoreCase = true) }
+            val normalizedQuery = query.trim()
+            val filtered = sessionsList.filter { session ->
+                session.title.contains(normalizedQuery, ignoreCase = true) || session.id in messageMatches
+            }
             sortSessions(filtered, order)
         }
     }

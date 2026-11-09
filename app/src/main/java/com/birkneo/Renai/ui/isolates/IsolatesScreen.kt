@@ -53,6 +53,7 @@ fun IsolatesScreen(
     val workspaceEnabled by settingsManager.workspaceEnabled.collectAsState(initial = false)
     val sessions by viewModel.sessions.collectAsState()
     val filteredSessions by viewModel.filteredSessions.collectAsState()
+    val searchMatchPreviews by viewModel.searchMatchPreviews.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val sortOrder by viewModel.sortOrder.collectAsState()
 
@@ -156,7 +157,7 @@ fun IsolatesScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (favoriteSessions.isNotEmpty() && searchQuery.isEmpty()) {
+                if (favoriteSessions.isNotEmpty() && searchQuery.isBlank()) {
                     item(key = "favorites_section") {
                         Column(
                             modifier = Modifier.animateItem(
@@ -193,7 +194,7 @@ fun IsolatesScreen(
 
                 item(key = "recent_header") {
                     Text(
-                        if (searchQuery.isEmpty()) "Recent Chats" else "Search Results",
+                        if (searchQuery.isBlank()) "Recent Chats" else "Search Results",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.outline,
                         modifier = Modifier
@@ -227,6 +228,7 @@ fun IsolatesScreen(
                         IsolateItem(
                             session = session,
                             isSelected = isSelected.value,
+                            searchMatchPreview = searchMatchPreviews[session.id],
                             modifier = Modifier.animateItem(
                                 fadeInSpec = RenaiMotion.ItemFadeInSpec,
                                 placementSpec = RenaiMotion.ItemPlacementSpring,

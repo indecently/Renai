@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.birkneo.Renai.data.entity.ChatMessageEntity
+import com.birkneo.Renai.data.entity.ChatMessageSearchHit
 import com.birkneo.Renai.data.entity.ChatSession
 import com.birkneo.Renai.data.entity.LtmFactEntity
 import kotlinx.coroutines.flow.Flow
@@ -36,6 +37,28 @@ interface ChatDao {
 
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestamp ASC, id ASC")
     suspend fun getAllMessagesForSession(sessionId: String): List<ChatMessageEntity>
+
+    @Query("""
+        SELECT sessionId,
+               CASE
+                   WHEN instr(lower(text), lower(:query)) > 0 THEN
+                       substr(text, max(1, instr(lower(text), lower(:query)) - 48), 120)
+                   WHEN instr(lower(ifnull(documentName, '')), lower(:query)) > 0 THEN documentName
+                   ELSE substr(
+                       ifnull(documentText, ''),
+                       max(1, instr(lower(ifnull(documentText, '')), lower(:query)) - 48),
+                       120
+                   )
+               END AS snippet,
+               timestamp
+        FROM chat_messages
+        WHERE instr(lower(text), lower(:query)) > 0
+           OR instr(lower(ifnull(documentName, '')), lower(:query)) > 0
+           OR instr(lower(ifnull(documentText, '')), lower(:query)) > 0
+        ORDER BY timestamp DESC
+        LIMIT :limit
+    """)
+    fun searchMessageMatches(query: String, limit: Int): Flow<List<ChatMessageSearchHit>>
 
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestamp DESC LIMIT :limit")
     suspend fun getRecentMessagesForSession(sessionId: String, limit: Int): List<ChatMessageEntity>

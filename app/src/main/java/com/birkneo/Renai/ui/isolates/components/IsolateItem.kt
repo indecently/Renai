@@ -47,6 +47,7 @@ import java.util.Locale
 fun IsolateItem(
     session: ChatSession,
     isSelected: Boolean = false,
+    searchMatchPreview: String? = null,
     onClick: () -> Unit,
     onDelete: () -> Unit,
     onFavoriteToggle: () -> Unit,
@@ -205,7 +206,7 @@ fun IsolateItem(
                     }
                 }
                 Text(
-                    text = dateString,
+                    text = searchMatchPreview?.let { "Match: $it" } ?: dateString,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                 )
