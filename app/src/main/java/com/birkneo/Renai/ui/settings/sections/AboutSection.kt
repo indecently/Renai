@@ -14,8 +14,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.birkneo.Renai.BuildConfig
 import com.birkneo.Renai.settings.SettingsManager
-import com.birkneo.Renai.ui.mascot.DreadmireInteractivePlayground
 import com.birkneo.Renai.ui.settings.components.SettingsSection
 import com.birkneo.Renai.ui.theme.AppIcons
 import kotlinx.coroutines.CoroutineScope
@@ -94,20 +94,13 @@ fun AboutSection(
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            DreadmireInteractivePlayground(
-                title = "Meet Dreadmire",
-                subtitle = "Your in-app AI companion • Tap to interact or test states"
-            )
-
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(text = "Version", style = MaterialTheme.typography.bodySmall)
-                Text(text = "0.8.0.2 (Samantabrain)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                Text(text = "${BuildConfig.VERSION_NAME} (Your Phone's Tiny Overachiever)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
             }
 
             Spacer(modifier = Modifier.height(16.dp))

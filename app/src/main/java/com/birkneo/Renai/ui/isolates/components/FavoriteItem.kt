@@ -18,7 +18,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.birkneo.Renai.data.entity.ChatSession
 import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.ui.theme.RenaiPillIconBadge
 import com.birkneo.Renai.ui.theme.renaiElasticPress
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 
 @Composable
 fun FavoriteItem(
@@ -27,28 +29,37 @@ fun FavoriteItem(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val favPhase = androidx.compose.runtime.remember(session.id) {
+        ((session.id.hashCode() and 0x7FFFFFFF) % 360).toFloat()
+    }
     Surface(
         onClick = {
             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             onClick()
         },
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
         tonalElevation = 2.dp,
+        shadowElevation = 2.dp,
         modifier = modifier
             .padding(vertical = 4.dp)
             .renaiElasticPress(pressedScale = 0.94f)
+            .renaiOrbitalBorder(
+                isPill = true,
+                borderWidth = 1.dp,
+                baseAlpha = 0.16f,
+                glowAlpha = 0.36f,
+                phaseOffsetDegrees = favPhase
+            )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(start = 7.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
+            RenaiPillIconBadge(
+                size = 32.dp,
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                orbitalEnabled = false
             ) {
                 if (session.imageUri != null) {
                     AsyncImage(
@@ -61,13 +72,13 @@ fun FavoriteItem(
                     Icon(
                         AppIcons.Person,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
                         tint = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Text(
                 text = session.title,
@@ -80,12 +91,20 @@ fun FavoriteItem(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            Icon(
-                imageVector = AppIcons.Star,
-                contentDescription = "Favorite",
-                modifier = Modifier.size(14.dp),
-                tint = Color(0xFFFFD700)
-            )
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFFFD54F).copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = AppIcons.Star,
+                    contentDescription = "Favorite",
+                    modifier = Modifier.size(13.dp),
+                    tint = Color(0xFFFFC107)
+                )
+            }
         }
     }
 }

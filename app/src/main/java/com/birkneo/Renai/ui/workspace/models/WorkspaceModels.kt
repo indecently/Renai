@@ -74,7 +74,7 @@ if __name__ == "__main__":
         defaultFileName = "README.md",
         defaultContent = """# Custom Coding Workspace
 
-Use local Gemma AI inference to design, build, refactor, and test code on device.
+Use local AI inference to design, build, refactor, and test code on device.
 """.trimIndent(),
         language = "markdown"
     )

@@ -503,7 +503,20 @@ class ChatRepository(private val chatDao: ChatDao) {
         _volatileMessages.update { emptyMap() }
         _volatileLtmFacts.update { emptyMap() }
         _volatileConversationDigests.update { emptyMap() }
+        com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.emit(
+            subsystem = "db",
+            name = "incognito_nuked",
+            message = "Cleared volatile incognito RAM store"
+        )
     }
+
+    internal fun getVolatileDebugSnapshot(): Map<String, String> = mapOf(
+        "volatileMessageSessions" to _volatileMessages.value.size.toString(),
+        "volatileMessageCount" to _volatileMessages.value.values.sumOf { it.size }.toString(),
+        "volatileLtmSessions" to _volatileLtmFacts.value.size.toString(),
+        "volatileLtmFactCount" to _volatileLtmFacts.value.values.sumOf { it.size }.toString(),
+        "volatileDigestSessions" to _volatileConversationDigests.value.size.toString()
+    )
 
     suspend fun getLastMessage(sessionId: String): ChatMessage? {
         val session = chatDao.getSessionById(sessionId)

@@ -1,5 +1,19 @@
 # Experimental Renai Development Journal
 
+## 2026-12-02 — Add authenticated debug tooling
+
+- **Finding:** Runtime prompt, retrieval, lock, and subsystem state needed a structured path from a connected debug app to a workstation, while release builds must remain free of debug sockets and overlays.
+- **Decision:** Keep a shared bridge contract in the main source set, provide debug and release implementations in variant source sets, and connect a separate desktop companion through loopback and ADB forwarding with a per-install token.
+- **Implementation:** Added structured events, lock spans, prompt and RAG diagnostics, an in-app HUD, authenticated RPC/event transports, a Kotlin/JVM CLI and local web workbench, and device-side verification and WAV-staging commands. Documented setup and the private-data/state-mutation boundaries in the [DevTools guide](../tooling/renai-devtools/README.md).
+- **Validation:** Not run during this documentation and commit review. The branch includes JVM tests for bridge core behavior and the desktop client.
+
+## 2026-12-02 — Coordinate startup with UI readiness
+
+- **Finding:** Loading native model resources while the cold-start UI was still laying out could make the first visible screen feel stalled, and a saved model must not load before the app-lock state is known.
+- **Decision:** Make startup an observable sequence that waits for the lock surface or main UI to render before model initialization and briefly stabilizes after loading.
+- **Implementation:** Added `AppStartupPolicy`, startup state in `ChatViewModel`, the `AppBootLoadingScreen`, and shared capsule/motion helpers used by refreshed app surfaces. Documented the sequence in the architecture and developer guides.
+- **Validation:** Not run during this documentation and commit review. The branch includes JVM tests for startup policy decisions.
+
 ## 2026-11-09 — Add a local model assessment suite
 
 - **Finding:** Developer Options exposed live inference vitals but offered no repeatable way to check whether the loaded on-device model could follow exact instructions.

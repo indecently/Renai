@@ -5,6 +5,7 @@ import com.birkneo.Renai.ai.agent.AgentLoopOrchestrator
 import com.birkneo.Renai.data.workspace.WorkspaceAgentProposal
 import com.birkneo.Renai.data.workspace.WorkspaceProjectArchive
 import com.birkneo.Renai.data.workspace.WorkspaceProjectArchiveCodec
+import com.birkneo.Renai.debug.withDebugLock
 import com.birkneo.Renai.di.GemmaContainer
 import com.birkneo.Renai.ui.workspace.models.AgentStep
 import com.birkneo.Renai.ui.workspace.models.ProjectTemplate
@@ -549,7 +550,7 @@ fun ChatViewModel.runWorkspaceAgentPrompt(userPrompt: String) {
 
     activeAgentJob = viewModelScope.launch(Dispatchers.Default) {
         try {
-            modelOperationMutex.withLock {
+            modelOperationMutex.withDebugLock("modelOperationMutex", "runWorkspaceAgentPrompt") {
                 orchestrator.executeTask(
                     project = project,
                     activeFile = activeFile,

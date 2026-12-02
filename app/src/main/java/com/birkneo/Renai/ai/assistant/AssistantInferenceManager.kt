@@ -152,6 +152,11 @@ class AssistantInferenceManager(
 
     fun showInAppOverlay() {
         _isInAppOverlayVisible.value = true
+        com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.emit(
+            subsystem = "assistant",
+            name = "overlay_shown",
+            message = "In-app assistant overlay opened"
+        )
         onOverlayShown(forceNewSession = false)
     }
 

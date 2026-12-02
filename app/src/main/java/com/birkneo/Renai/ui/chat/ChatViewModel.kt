@@ -23,8 +23,14 @@ import com.birkneo.Renai.data.MessageRole
 import com.birkneo.Renai.data.TextDocumentAttachment
 import com.birkneo.Renai.data.entity.ChatSession
 import com.birkneo.Renai.data.search.ConversationSearchMatch
+import com.birkneo.Renai.debug.withDebugLock
 import com.birkneo.Renai.di.GemmaContainer
 import com.birkneo.Renai.ui.isolates.SessionSortOrder
+import com.birkneo.Renai.ui.mascot.DreadmireSpriteSheetCache
+import com.birkneo.Renai.ui.startup.AppStartupPhase
+import com.birkneo.Renai.ui.startup.AppStartupPolicy
+import com.birkneo.Renai.ui.startup.AppStartupState
+import com.birkneo.Renai.ui.startup.StartupUiTarget
 import com.birkneo.Renai.util.HuggingFaceClient
 import com.birkneo.Renai.util.AppLockThrottlePolicy
 import com.birkneo.Renai.util.AppLockUnlockResult
@@ -38,6 +44,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
@@ -96,6 +103,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val modelStatus: StateFlow<ModelStatus> = _modelStatus.asStateFlow()
     internal val modelOperationGeneration = AtomicLong(0L)
     internal val modelOperationMutex = Mutex()
+
+    private val _startupState = MutableStateFlow(AppStartupState())
+    val startupState: StateFlow<AppStartupState> = _startupState.asStateFlow()
+    private val uiTargetRenderTicks = MutableStateFlow<Map<StartupUiTarget, Long>>(emptyMap())
+    private val postModelFramesSettledSignal = MutableStateFlow(0L)
+
+    fun notifyStartupUiSettled(target: StartupUiTarget) {
+        uiTargetRenderTicks.update { current ->
+            current + (target to ((current[target] ?: 0L) + 1L))
+        }
+    }
+
+    fun notifyPostModelFramesSettled() {
+        postModelFramesSettledSignal.update { it + 1L }
+    }
 
     internal val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
@@ -315,8 +337,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _localModelAssessment.value = LocalModelAssessmentState.Running
             try {
-                val results = gemmaInference.loadMutex.withLock {
-                    engineMutex.withLock {
+                val results = gemmaInference.loadMutex.withDebugLock("loadMutex", "runLocalModelAssessment") {
+                    engineMutex.withDebugLock("engineMutex", "runLocalModelAssessment") {
                         buildList {
                             for (check in LocalModelAssessment.checks) {
                                 val generation = gemmaInference.sendAgenticMessage(
@@ -642,10 +664,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshDownloadedModels() {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch {
+            refreshDownloadedModelsInternal()
+        }
+    }
+
+    private suspend fun refreshDownloadedModelsInternal() {
+        withContext(Dispatchers.IO) {
             val modelsDir = File(getApplication<Application>().filesDir, "models")
             if (modelsDir.exists()) {
-                val files = modelsDir.listFiles { file -> 
+                val files = modelsDir.listFiles { file ->
                     file.isFile && (
                         file.name.endsWith(".litertlm", ignoreCase = true) ||
                             file.name.endsWith(".gguf", ignoreCase = true) ||
@@ -831,69 +859,218 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
-        gemmaInference.cleanupMediaCache()
-        refreshDownloadedModels()
-        val internalModelFile = File(getApplication<Application>().filesDir, "model.litertlm")
-        val hasLocalModel = internalModelFile.exists()
-
         viewModelScope.launch {
-            // OPTIMIZATION: Move blocking DB/IO operations to background dispatcher
-            withContext(Dispatchers.IO) {
-                repository.deleteIncognitoSessions()
-                try {
-                    val referencedMedia = repository.getReferencedMediaPaths()
-                    MediaPersistenceManager.cleanupOrphanedMedia(
-                        getApplication(),
-                        referencedMedia
-                    )
-                    AssistantScreenshotStorage.cleanupUnreferencedLegacyScreenshots(
-                        File(getApplication<Application>().filesDir, "media"),
-                        referencedMedia
-                    )
-                } catch (error: Exception) {
-                    if (error is kotlinx.coroutines.CancellationException) throw error
-                    android.util.Log.w("ChatViewModel", "Unable to clean orphaned media", error)
-                }
-            }
-
-            val lockEnabled = settingsManager.appLockEnabled.first()
-            if (lockEnabled) {
-                combine(_isUnlocked, _isTransientUnlock) { unlocked, transient ->
-                    unlocked || transient
-                }.first { it }
-            }
-
-            if (_isTransientUnlock.value) {
-                delay(500)
-            }
-
-            var path = settingsManager.modelPath.first()
-            if (path.isNullOrEmpty() && hasLocalModel) {
-                path = internalModelFile.absolutePath
-            }
-
-            if (!path.isNullOrEmpty() && _modelStatus.value !is ModelStatus.Ready) {
-                loadModel(path)
-            }
-
-            // AUTO-RELOAD on hardware settings change
-            combine(
-                settingsManager.computeAccelerator,
-                settingsManager.ggufAccelerator,
-                settingsManager.cpuThreadCount,
-                settingsManager.ggufContextLength
-            ) { acc, ggufAcc, threads, ctxLen ->
-                "$acc|$ggufAcc|$threads|$ctxLen"
-            }
-                .drop(1) // Skip initial value
-                .distinctUntilChanged()
-                .collect {
-                    val currentPath = settingsManager.modelPath.first()
-                    if (!currentPath.isNullOrEmpty()) {
-                        loadModel(currentPath)
-                    }
-                }
+            runStartupSequence()
+            observeHardwareSettingsForReload()
         }
+    }
+
+    private suspend fun runStartupSequence() {
+        val appContext = getApplication<Application>()
+
+        // Phase 1: Initialize underlying storage, cleanup, preferences, DB, and visual assets off main thread.
+        _startupState.value = AppStartupState(
+            phase = AppStartupPhase.INITIALIZING_SYSTEM,
+            progress = AppStartupPolicy.SYSTEM_INIT_BASE_PROGRESS
+        )
+
+        var lockEnabled = false
+        var initialModelPath: String? = null
+        withContext(Dispatchers.IO) {
+            gemmaInference.cleanupMediaCache()
+            refreshDownloadedModelsInternal()
+            repository.deleteIncognitoSessions()
+            try {
+                val referencedMedia = repository.getReferencedMediaPaths()
+                MediaPersistenceManager.cleanupOrphanedMedia(
+                    appContext,
+                    referencedMedia
+                )
+                AssistantScreenshotStorage.cleanupUnreferencedLegacyScreenshots(
+                    File(appContext.filesDir, "media"),
+                    referencedMedia
+                )
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                android.util.Log.w("ChatViewModel", "Unable to clean orphaned media", error)
+            }
+
+            // Hydrate DataStore & Room caches before UI renders its first interactive screens.
+            lockEnabled = settingsManager.appLockEnabled.first()
+            settingsManager.onboardingCompleted.first()
+            settingsManager.personalizationConfig.first()
+            settingsManager.bottomSearchBar.first()
+            settingsManager.workspaceEnabled.first()
+            initialModelPath = resolveBootModelPath()
+            runCatching { repository.getAllSessionsFlow().first() }
+        }
+
+        val hasModelToPreload = AppStartupPolicy.shouldAutoLoadModelAtBoot(
+            lockEnabled = lockEnabled,
+            isUnlocked = _isUnlocked.value,
+            isTransientUnlock = _isTransientUnlock.value,
+            resolvedModelPath = initialModelPath,
+            alreadyLoadedPath = gemmaInference.getLoadedModelPath()
+        )
+
+        _startupState.value = AppStartupState(
+            phase = AppStartupPhase.INITIALIZING_SYSTEM,
+            progress = AppStartupPolicy.SYSTEM_INIT_ASSETS_PROGRESS,
+            statusDetail = "Loading mascot sprites and retrieval engine…",
+            hasModelToPreload = hasModelToPreload
+        )
+
+        withContext(Dispatchers.IO) {
+            runCatching { DreadmireSpriteSheetCache.getOrLoad(appContext) }
+            runCatching { embeddingInference.ensureLoaded() }
+        }
+
+        _startupState.value = AppStartupState(
+            phase = AppStartupPhase.INITIALIZING_SYSTEM,
+            progress = AppStartupPolicy.SYSTEM_INIT_DONE_PROGRESS,
+            statusDetail = "Core services ready.",
+            hasModelToPreload = hasModelToPreload
+        )
+
+        // Phase 2: Mount and settle the underlying Compose UI BEFORE heavy model allocation starts.
+        val startLocked = lockEnabled && !_isUnlocked.value && !_isTransientUnlock.value
+        val initialUiTarget = if (startLocked) StartupUiTarget.LOCK_SCREEN else StartupUiTarget.MAIN_APP
+
+        _startupState.value = AppStartupState(
+            phase = AppStartupPhase.WARMING_UI,
+            progress = AppStartupPolicy.UI_WARMUP_START_PROGRESS,
+            hasModelToPreload = hasModelToPreload
+        )
+
+        withTimeoutOrNull(AppStartupPolicy.UI_RENDER_WAIT_TIMEOUT_MS) {
+            uiTargetRenderTicks.first { (it[initialUiTarget] ?: 0L) > 0L }
+        }
+
+        _startupState.value = AppStartupState(
+            phase = AppStartupPhase.WARMING_UI,
+            progress = AppStartupPolicy.UI_WARMUP_SETTLING_PROGRESS,
+            statusDetail = "Stabilizing interface frames before model load…",
+            hasModelToPreload = hasModelToPreload
+        )
+        delay(AppStartupPolicy.UI_SETTLE_WINDOW_MS)
+
+        _startupState.value = AppStartupState(
+            phase = AppStartupPhase.WARMING_UI,
+            progress = AppStartupPolicy.UI_WARMUP_DONE_PROGRESS,
+            statusDetail = "Interface ready.",
+            hasModelToPreload = hasModelToPreload
+        )
+
+        if (startLocked) {
+            // Reveal the settled LockScreen; model remains unloaded until user unlocks.
+            val preUnlockMainTick = uiTargetRenderTicks.value[StartupUiTarget.MAIN_APP] ?: 0L
+            _startupState.value = AppStartupState(
+                phase = AppStartupPhase.READY,
+                progress = 1f,
+                hasModelToPreload = false
+            )
+
+            combine(_isUnlocked, _isTransientUnlock) { unlocked, transient ->
+                unlocked || transient
+            }.first { it }
+
+            // Let MainApp finish its unlock morph & initial frame layout before loading the model.
+            withTimeoutOrNull(AppStartupPolicy.UI_RENDER_WAIT_TIMEOUT_MS) {
+                uiTargetRenderTicks.first { (it[StartupUiTarget.MAIN_APP] ?: 0L) > preUnlockMainTick }
+            }
+            delay(AppStartupPolicy.POST_UNLOCK_UI_SETTLE_WINDOW_MS)
+
+            val unlockedPath = resolveBootModelPath()
+            val loadedPath = gemmaInference.getLoadedModelPath()
+            if (AppStartupPolicy.isModelAlreadyLoaded(unlockedPath, loadedPath)) {
+                _modelStatus.value = ModelStatus.Ready
+            } else if (AppStartupPolicy.shouldAutoLoadModelAtBoot(
+                    lockEnabled = lockEnabled,
+                    isUnlocked = _isUnlocked.value,
+                    isTransientUnlock = _isTransientUnlock.value,
+                    resolvedModelPath = unlockedPath,
+                    alreadyLoadedPath = loadedPath
+                )
+            ) {
+                loadModel(unlockedPath!!)
+            }
+            return
+        }
+
+        // Phase 3: Load configured model now that the underlying system and UI are settled.
+        val resolvedPath = resolveBootModelPath() ?: initialModelPath
+        val alreadyLoadedPath = gemmaInference.getLoadedModelPath()
+        if (AppStartupPolicy.isModelAlreadyLoaded(resolvedPath, alreadyLoadedPath)) {
+            _modelStatus.value = ModelStatus.Ready
+        } else if (AppStartupPolicy.shouldAutoLoadModelAtBoot(
+                lockEnabled = lockEnabled,
+                isUnlocked = _isUnlocked.value,
+                isTransientUnlock = _isTransientUnlock.value,
+                resolvedModelPath = resolvedPath,
+                alreadyLoadedPath = alreadyLoadedPath
+            )
+        ) {
+            _startupState.value = AppStartupState(
+                phase = AppStartupPhase.LOADING_MODEL,
+                progress = AppStartupPolicy.MODEL_LOAD_START_PROGRESS,
+                statusDetail = AppStartupPolicy.modelLoadDetail(0f),
+                modelProgress = 0f,
+                hasModelToPreload = true
+            )
+            val operation = modelOperationGeneration.incrementAndGet()
+            modelOperationMutex.withLock {
+                loadModelLocked(
+                    path = resolvedPath!!,
+                    operation = operation,
+                    reportStartupProgress = true
+                )
+            }
+        }
+
+        // Phase 4: Brief post-load stabilization beat so RenderThread/GC settle before reveal.
+        val beforeSettleTick = postModelFramesSettledSignal.value
+        _startupState.value = AppStartupState(
+            phase = AppStartupPhase.STABILIZING,
+            progress = AppStartupPolicy.STABILIZING_PROGRESS,
+            hasModelToPreload = hasModelToPreload
+        )
+        withTimeoutOrNull(AppStartupPolicy.POST_MODEL_FRAME_WAIT_TIMEOUT_MS) {
+            postModelFramesSettledSignal.first { it > beforeSettleTick }
+        }
+        delay(AppStartupPolicy.POST_MODEL_SETTLE_WINDOW_MS)
+
+        _startupState.value = AppStartupState(
+            phase = AppStartupPhase.READY,
+            progress = 1f,
+            hasModelToPreload = hasModelToPreload
+        )
+    }
+
+    private suspend fun resolveBootModelPath(): String? {
+        val persisted = settingsManager.modelPath.first()
+        if (!persisted.isNullOrEmpty()) return persisted
+        val internalModelFile = File(getApplication<Application>().filesDir, "model.litertlm")
+        return if (internalModelFile.exists()) internalModelFile.absolutePath else null
+    }
+
+    private suspend fun observeHardwareSettingsForReload() {
+        // AUTO-RELOAD on hardware settings change
+        combine(
+            settingsManager.computeAccelerator,
+            settingsManager.ggufAccelerator,
+            settingsManager.cpuThreadCount,
+            settingsManager.ggufContextLength
+        ) { acc, ggufAcc, threads, ctxLen ->
+            "$acc|$ggufAcc|$threads|$ctxLen"
+        }
+            .drop(1) // Skip initial value
+            .distinctUntilChanged()
+            .collect {
+                val currentPath = settingsManager.modelPath.first()
+                if (!currentPath.isNullOrEmpty()) {
+                    loadModel(currentPath)
+                }
+            }
     }
 
     fun loadModel(path: String) {
@@ -903,7 +1080,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun loadModelLocked(path: String, operation: Long) {
+    private suspend fun loadModelLocked(
+        path: String,
+        operation: Long,
+        reportStartupProgress: Boolean = false
+    ) {
         if (modelOperationGeneration.get() != operation) return
         _modelStatus.value = ModelStatus.Loading(0f)
         val temperature = settingsManager.temperature.first()
@@ -936,6 +1117,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ) { progress ->
             if (modelOperationGeneration.get() == operation) {
                 _modelStatus.value = ModelStatus.Loading(progress)
+                if (reportStartupProgress) {
+                    _startupState.update { current ->
+                        if (current.phase == AppStartupPhase.LOADING_MODEL) {
+                            current.copy(
+                                progress = AppStartupPolicy.mapModelProgressToBootProgress(progress),
+                                modelProgress = progress,
+                                statusDetail = AppStartupPolicy.modelLoadDetail(progress)
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                }
             }
         }
         if (modelOperationGeneration.get() != operation) return
@@ -1045,7 +1239,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ttsManager.updateEngineLabel(tier)
     }
 
-    fun previewTtsVoice(sampleText: String = "Hello! I am Dreadmire, speaking with on-device neural synthesis.") {
+    fun previewTtsVoice(sampleText: String = "Hello! I am Renai, speaking with on-device neural synthesis.") {
         _speakingMessageId.value = "tts_preview"
         ttsManager.speak(sampleText)
     }

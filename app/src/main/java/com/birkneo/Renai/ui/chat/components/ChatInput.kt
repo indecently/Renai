@@ -54,7 +54,10 @@ import coil.compose.AsyncImage
 import com.birkneo.Renai.ui.theme.AppIcons
 import com.birkneo.Renai.ui.theme.RenaiMotion
 import com.birkneo.Renai.ui.theme.RenaiSharedKeys
+import com.birkneo.Renai.ui.theme.renaiActiveCapsuleBorder
+import com.birkneo.Renai.ui.theme.renaiCelebrationSheen
 import com.birkneo.Renai.ui.theme.renaiElasticPress
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import com.birkneo.Renai.ui.theme.renaiSharedCapsuleBounds
 import kotlinx.coroutines.launch
 
@@ -242,6 +245,12 @@ fun ChatInput(
             }
     ) {
         // The "Big Pill" Shell (original full size 36.dp rounded pill)
+        val activeShellColor = when {
+            isRecording -> MaterialTheme.colorScheme.error
+            isGenerating -> MaterialTheme.colorScheme.tertiary
+            isReasoningMode -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.outlineVariant
+        }
         Surface(
             shape = RoundedCornerShape(36.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -249,7 +258,22 @@ fun ChatInput(
             tonalElevation = 4.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(animationSpec = RenaiMotion.FluidSizeSpring),
+                .animateContentSize(animationSpec = RenaiMotion.FluidSizeSpring)
+                .renaiOrbitalBorder(
+                    cornerRadius = 36.dp,
+                    borderWidth = 1.dp,
+                    baseAlpha = 0f,
+                    glowAlpha = 0.28f,
+                    phaseOffsetDegrees = 160f,
+                    enabled = !(isGenerating || isRecording || isReasoningMode)
+                )
+                .renaiActiveCapsuleBorder(
+                    active = isGenerating || isRecording || isReasoningMode,
+                    primaryColor = activeShellColor,
+                    secondaryColor = activeShellColor.copy(alpha = 0.25f),
+                    cornerRadius = 36.dp,
+                    borderWidth = 1.5.dp
+                ),
             border = androidx.compose.foundation.BorderStroke(
                 width = 1.dp,
                 color = if (isRecording) {
@@ -387,7 +411,7 @@ fun ChatInput(
                                                 view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                                 onReasoningToggle(!isReasoningMode)
                                             },
-                                            shape = RoundedCornerShape(16.dp),
+                                            shape = CircleShape,
                                             color = thinkingBgColor,
                                             border = if (isReasoningMode)
                                                 androidx.compose.foundation.BorderStroke(
@@ -402,11 +426,16 @@ fun ChatInput(
                                                     scaleX = thinkingScale
                                                     scaleY = thinkingScale
                                                 }
+                                                .renaiCelebrationSheen(
+                                                    triggered = isReasoningMode,
+                                                    sheenColor = MaterialTheme.colorScheme.primary,
+                                                    cornerRadius = 16.dp
+                                                )
                                                 .renaiElasticPress(0.92f)
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.padding(horizontal = 6.dp)
+                                                modifier = Modifier.padding(horizontal = 8.dp)
                                             ) {
                                                 Icon(
                                                     AppIcons.Psychology,
@@ -431,7 +460,7 @@ fun ChatInput(
                                             }
                                         }
 
-                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
 
                                         // Camera Button (32.dp Box inside the 52.dp text pill)
                                         Box(

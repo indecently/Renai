@@ -23,8 +23,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -36,16 +34,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,7 +87,7 @@ fun DreadmireSprite(
     interactiveTap: Boolean = false,
     animate: Boolean = true,
     cropFocusUpperBody: Boolean = false,
-    contentDescriptionLabel: String = "Dreadmire AI Companion",
+    contentDescriptionLabel: String = "Renai AI Companion",
     onTap: (() -> Unit)? = null
 ) {
     val assets by rememberDreadmireAssets()
@@ -357,148 +351,6 @@ fun DreadmireHeroShowcase(
                         color = accentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Interactive Dreadmire companion studio card for `AboutSection` and `DeveloperScreen`.
- * Lets the user or developer preview all 9 animation states and test the 16-direction gaze system
- * (`0°`–`337.5°`) live.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun DreadmireInteractivePlayground(
-    modifier: Modifier = Modifier,
-    title: String = "Dreadmire Companion Studio",
-    subtitle: String = "Interactive 8x11 sprite sheet • 9 states + 16-angle gaze"
-) {
-    var selectedState by remember { mutableStateOf(DreadmireAnimationState.WAVING) }
-    var useLookGaze by remember { mutableStateOf(false) }
-    var lookAngle by remember { mutableFloatStateOf(0f) }
-
-    val assets by rememberDreadmireAssets()
-    val manifest = assets.second
-
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                DreadmireHeroShowcase(
-                    state = selectedState,
-                    lookAngleDegrees = if (useLookGaze) lookAngle else null,
-                    spriteSize = 88.dp,
-                    statusBadgeText = if (useLookGaze) {
-                        val snapped = manifest.getLookDirectionSpec(lookAngle)
-                        "Gaze ${snapped.degrees}° (r${snapped.rowIndex}:c${snapped.columnIndex})"
-                    } else {
-                        "${selectedState.displayLabel} (row ${selectedState.row}, ${selectedState.frameCount}f)"
-                    }
-                )
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Grid: ${manifest.columns}×${manifest.rows} (${manifest.cellWidth}×${manifest.cellHeight}px) • Tap Dreadmire to wave/jump",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                    )
-                }
-            }
-
-            // Animation State Selector Chips
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                DreadmireAnimationState.entries.forEach { animState ->
-                    val isSelected = !useLookGaze && selectedState == animState
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            useLookGaze = false
-                            selectedState = animState
-                        },
-                        label = {
-                            Text(
-                                text = animState.displayLabel,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    )
-                }
-
-                FilterChip(
-                    selected = useLookGaze,
-                    onClick = { useLookGaze = !useLookGaze },
-                    label = {
-                        Text(
-                            text = "16-Way Gaze",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer
-                    )
-                )
-            }
-
-            if (useLookGaze) {
-                val snappedCell = manifest.getLookDirectionSpec(lookAngle)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Look Direction Angle",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "${snappedCell.degrees}° → cell (row ${snappedCell.rowIndex}, col ${snappedCell.columnIndex})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
-                    Slider(
-                        value = lookAngle,
-                        onValueChange = { lookAngle = it },
-                        valueRange = 0f..337.5f,
-                        steps = 14
                     )
                 }
             }

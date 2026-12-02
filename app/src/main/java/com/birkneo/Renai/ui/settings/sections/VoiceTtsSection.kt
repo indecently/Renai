@@ -471,7 +471,7 @@ fun VoiceTtsSection(
                         viewModel.stopSpeaking()
                     } else {
                         viewModel.previewTtsVoice(
-                            "Yo! I am Dreadmire, speaking with ${selectedVoice.displayName} at twenty four kilohertz."
+                            "Hello! I am Renai, speaking with ${selectedVoice.displayName} at twenty four kilohertz."
                         )
                     }
                 },

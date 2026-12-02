@@ -27,6 +27,7 @@ import com.birkneo.Renai.ui.images.cancelLocalImageModelDownload
 import com.birkneo.Renai.ui.images.downloadLocalImageModel
 import com.birkneo.Renai.ui.images.removeLocalImageModel
 import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import com.birkneo.Renai.ui.settings.components.SettingsSection
 
 @Composable
@@ -48,9 +49,17 @@ fun LocalImageGenerationSection(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .renaiOrbitalBorder(
+                        cornerRadius = 28.dp,
+                        borderWidth = 1.dp,
+                        baseAlpha = 0.14f,
+                        glowAlpha = 0.34f,
+                        phaseOffsetDegrees = 200f
+                    ),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(28.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),

@@ -967,6 +967,68 @@ class GemmaInference(private val context: Context) {
         }
     }
 
+    internal suspend fun runStatelessPromptForDebug(
+        prompt: String,
+        temperature: Double = 0.2,
+        topK: Int = 20,
+        topP: Double = 0.9,
+        maxOutputTokens: Int = 256
+    ): Map<String, String> = withContext(userInferenceDispatcher) {
+        val startedAt = System.currentTimeMillis()
+        if (currentModelPath == null) {
+            return@withContext mapOf("ok" to "false", "error" to "No model loaded")
+        }
+        if (activeEngineType == EngineType.GGUF) {
+            return@withContext try {
+                val flow = ggufInference.statelessGenerate(
+                    StatelessGenerationRequest(
+                        prompt = prompt,
+                        samplingParams = SamplingParams(
+                            temperature = temperature,
+                            topK = topK,
+                            topP = topP,
+                            maxTokens = maxOutputTokens
+                        )
+                    )
+                ) ?: return@withContext mapOf("ok" to "false", "error" to "GGUF statelessGenerate returned null")
+                val out = StringBuilder()
+                flow.collect { out.append(it) }
+                mapOf(
+                    "ok" to "true",
+                    "engine" to "GGUF",
+                    "durationMs" to (System.currentTimeMillis() - startedAt).toString(),
+                    "output" to out.toString()
+                )
+            } catch (e: Exception) {
+                mapOf("ok" to "false", "error" to (e.message ?: "GGUF generation failed"))
+            }
+        }
+        val currentEngine = engine ?: return@withContext mapOf("ok" to "false", "error" to "LiteRT engine null")
+        var tempConversation: Conversation? = null
+        try {
+            tempConversation = currentEngine.createConversation(
+                ConversationConfig(
+                    samplerConfig = SamplerConfig(temperature = temperature, topK = topK, topP = topP, seed = 0)
+                )
+            )
+            val out = StringBuilder()
+            tempConversation.sendMessageAsync(prompt).collect { msg ->
+                for (content in msg.contents.contents) {
+                    if (content is Content.Text) out.append(content.text)
+                }
+            }
+            mapOf(
+                "ok" to "true",
+                "engine" to "LITERT",
+                "durationMs" to (System.currentTimeMillis() - startedAt).toString(),
+                "output" to out.toString()
+            )
+        } catch (e: Exception) {
+            mapOf("ok" to "false", "error" to (e.message ?: "LiteRT generation failed"))
+        } finally {
+            tempConversation?.close()
+        }
+    }
 
     fun getLoadedModelPath(): String? = currentModelPath
 

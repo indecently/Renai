@@ -120,11 +120,16 @@ class AgentLoopOrchestrator(
             var firstTokenMs = 0L
             var inferenceFailed = false
             try {
-                val flow = gemmaInference.sendAgenticMessage(
-                    fullPrompt = fullPrompt,
-                    temperature = 0.2,
-                    topK = 1
-                ) ?: gemmaInference.sendMessage(fullPrompt)
+                val scriptedTurn = com.birkneo.Renai.debug.DebugFaultHooks.pollScriptedAgentResponse()
+                val flow = if (scriptedTurn != null) {
+                    kotlinx.coroutines.flow.flowOf(scriptedTurn)
+                } else {
+                    gemmaInference.sendAgenticMessage(
+                        fullPrompt = fullPrompt,
+                        temperature = 0.2,
+                        topK = 1
+                    ) ?: gemmaInference.sendMessage(fullPrompt)
+                }
 
                 if (flow == null) {
                     inferenceFailed = true

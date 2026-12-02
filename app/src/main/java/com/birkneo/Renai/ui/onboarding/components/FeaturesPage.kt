@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.sp
 import com.birkneo.Renai.ui.mascot.DreadmireAnimationState
 import com.birkneo.Renai.ui.mascot.DreadmireHeroShowcase
 import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.ui.theme.RenaiPillIconBadge
 
 @Composable
 fun FeaturesPage() {
@@ -78,20 +79,15 @@ private fun FeatureItem(
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            modifier = Modifier.size(48.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
+        RenaiPillIconBadge(
+            icon = icon,
+            contentDescription = null,
+            size = 46.dp,
+            iconSize = 22.dp,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+            iconTint = MaterialTheme.colorScheme.primary,
+            phaseOffsetDegrees = (kotlin.math.abs(title.hashCode()) % 360).toFloat()
+        )
         Spacer(modifier = Modifier.width(16.dp))
         Column {
             Text(

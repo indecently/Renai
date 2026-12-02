@@ -1,6 +1,8 @@
 package com.birkneo.Renai.ui.workspace.components
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -23,6 +25,10 @@ import androidx.compose.ui.window.PopupProperties
 import com.birkneo.Renai.ui.mascot.DreadmireAnimationState
 import com.birkneo.Renai.ui.mascot.DreadmireAvatarBadge
 import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.ui.theme.RenaiNeuralWave
+import com.birkneo.Renai.ui.theme.renaiActiveCapsuleBorder
+import com.birkneo.Renai.ui.theme.renaiElasticPress
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import com.birkneo.Renai.ui.workspace.models.WorkspaceProject
 
 enum class WorkspacePane(val title: String) {
@@ -69,33 +75,42 @@ fun WorkspaceFloatingHeader(
             // Left Floating Island: Back + Project Switcher
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
                 tonalElevation = 3.dp,
-                border = androidx.compose.foundation.BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                modifier = Modifier.renaiOrbitalBorder(
+                    isPill = true,
+                    borderWidth = 1.dp,
+                    baseAlpha = 0.15f,
+                    glowAlpha = 0.36f,
+                    phaseOffsetDegrees = 20f
                 )
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                    modifier = Modifier.padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
+                    Surface(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             onBack()
                         },
-                        modifier = Modifier.size(34.dp)
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .renaiElasticPress(0.88f)
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
 
                     Box {
                         Surface(
@@ -104,12 +119,10 @@ fun WorkspaceFloatingHeader(
                                 showProjectMenu = true
                             },
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                            ),
-                            modifier = Modifier.height(34.dp)
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .renaiElasticPress(0.95f)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -300,6 +313,11 @@ fun WorkspaceFloatingHeader(
             }
 
             // Right Floating Island: Agent Status & Pending Diff Pill (Clean status dot without top-bar mascot)
+            val statusBorderColor = when {
+                pendingDiffCount > 0 -> MaterialTheme.colorScheme.tertiary
+                isGenerating -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
             Surface(
                 onClick = {
                     if (pendingDiffCount > 0) {
@@ -311,35 +329,50 @@ fun WorkspaceFloatingHeader(
                 color = when {
                     pendingDiffCount > 0 -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
                     isGenerating -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                    else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
                 },
-                border = androidx.compose.foundation.BorderStroke(
-                    width = 1.dp,
-                    color = when {
-                        pendingDiffCount > 0 -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
-                        isGenerating -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                    }
-                ),
-                modifier = Modifier.height(42.dp)
+                modifier = Modifier
+                    .height(42.dp)
+                    .renaiElasticPress(0.94f, enabled = pendingDiffCount > 0)
+                    .renaiOrbitalBorder(
+                        cornerRadius = 21.dp,
+                        borderWidth = 1.dp,
+                        baseAlpha = 0.14f,
+                        glowAlpha = 0.34f,
+                        phaseOffsetDegrees = 290f,
+                        enabled = !isGenerating && pendingDiffCount == 0
+                    )
+                    .renaiActiveCapsuleBorder(
+                        active = isGenerating || pendingDiffCount > 0,
+                        primaryColor = statusBorderColor,
+                        secondaryColor = statusBorderColor.copy(alpha = 0.25f),
+                        cornerRadius = 21.dp,
+                        borderWidth = 1.4.dp
+                    )
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(
-                                when {
-                                    pendingDiffCount > 0 -> MaterialTheme.colorScheme.tertiary
-                                    isGenerating -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.secondary
-                                },
-                                CircleShape
-                            )
-                    )
+                    if (isGenerating) {
+                        RenaiNeuralWave(
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(width = 13.dp, height = 10.dp),
+                            barCount = 3,
+                            isActive = true
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(
+                                    if (pendingDiffCount > 0) MaterialTheme.colorScheme.tertiary
+                                    else MaterialTheme.colorScheme.secondary,
+                                    CircleShape
+                                )
+                        )
+                    }
                     Text(
                         text = when {
                             pendingDiffCount > 0 -> "$pendingDiffCount Review"
@@ -388,19 +421,28 @@ fun WorkspaceFloatingHeader(
                         else -> pane.title
                     }
 
+                    val pillColor by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        animationSpec = tween(220),
+                        label = "WorkspaceTabBg"
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(220),
+                        label = "WorkspaceTabFg"
+                    )
+
                     Surface(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             onSelectPane(pane)
                         },
                         shape = CircleShape,
-                        color = if (isSelected)
-                            MaterialTheme.colorScheme.primary
-                        else
-                            Color.Transparent,
+                        color = pillColor,
                         modifier = Modifier
                             .weight(1f)
                             .height(34.dp)
+                            .renaiElasticPress(0.94f)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
@@ -411,14 +453,14 @@ fun WorkspaceFloatingHeader(
                                 icon,
                                 contentDescription = null,
                                 modifier = Modifier.size(14.dp),
-                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = contentColor
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = labelText,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = contentColor,
                                 maxLines = 1
                             )
                         }

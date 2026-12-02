@@ -5,7 +5,9 @@ internal object AppLockLifecyclePolicy {
 
     fun shouldRelock(backgroundedAtMillis: Long?, nowMillis: Long): Boolean {
         val backgroundedAt = backgroundedAtMillis ?: return false
+        val graceMillis = com.birkneo.Renai.debug.DebugFaultHooks.appLockGracePeriodOverrideMs()
+            ?: BACKGROUND_GRACE_PERIOD_MILLIS
         return nowMillis >= backgroundedAt &&
-            nowMillis - backgroundedAt >= BACKGROUND_GRACE_PERIOD_MILLIS
+            nowMillis - backgroundedAt >= graceMillis
     }
 }

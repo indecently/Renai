@@ -19,8 +19,8 @@ android {
         // Required for 64-bit memory mapping of 1.5GB–4GB .litertlm models and modern LiteRT GPU/NPU delegation.
         minSdk = 35
         targetSdk = 37
-        versionCode = 12
-        versionName = "0.8.0.2"
+        versionCode = 13
+        versionName = "0.8.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         

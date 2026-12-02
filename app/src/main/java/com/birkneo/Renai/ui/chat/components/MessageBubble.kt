@@ -46,25 +46,15 @@ import com.birkneo.Renai.ui.mascot.DreadmireAnimationState
 import com.birkneo.Renai.ui.mascot.DreadmireSprite
 import com.birkneo.Renai.ui.theme.AppIcons
 import com.birkneo.Renai.ui.theme.RenaiMotion
+import com.birkneo.Renai.ui.theme.RenaiNeuralWave
+import com.birkneo.Renai.ui.theme.renaiActiveCapsuleBorder
+import com.birkneo.Renai.ui.theme.renaiCelebrationSheen
 import com.birkneo.Renai.ui.theme.renaiElasticPress
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 fun StreamingPlaceholder() {
-    val transition = rememberInfiniteTransition(label = "dots")
-    val dotColor = MaterialTheme.colorScheme.primary
-
-    val animValue by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "dot_animation"
-    )
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -79,30 +69,22 @@ fun StreamingPlaceholder() {
         )
         Spacer(modifier = Modifier.width(10.dp))
 
-        Canvas(
-            modifier = Modifier.size(width = 32.dp, height = 8.dp)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+            border = BorderStroke(
+                width = 0.8.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+            )
         ) {
-            val dotRadius = 3.5.dp.toPx()
-            val dotSpacing = 5.dp.toPx()
-
-            for (i in 0..2) {
-                val phase = (animValue - i * 0.2f).let { if (it < 0) it + 1f else it }
-                val alphaValue = if (phase < 0.5f) {
-                    0.3f + (phase / 0.5f) * 0.7f
-                } else {
-                    1f - ((phase - 0.5f) / 0.5f) * 0.7f
-                }.coerceIn(0.3f, 1f)
-
-                drawCircle(
-                    color = dotColor,
-                    radius = dotRadius,
-                    center = androidx.compose.ui.geometry.Offset(
-                        x = dotRadius + i * (dotRadius * 2 + dotSpacing),
-                        y = size.height / 2f
-                    ),
-                    alpha = alphaValue
-                )
-            }
+            RenaiNeuralWave(
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .size(width = 20.dp, height = 12.dp),
+                barCount = 4,
+                isActive = true
+            )
         }
     }
 }
@@ -145,16 +127,11 @@ fun MessageBubble(
         }
     }
 
-    // Fluid Token Reveal for streaming chunks
-    val streamingRevealAlpha = remember(message.id) { Animatable(if (message.isStreaming) 0.78f else 1f) }
-    LaunchedEffect(message.text.length, message.isStreaming) {
-        if (message.isStreaming) {
-            launch {
-                streamingRevealAlpha.snapTo(0.88f)
-                streamingRevealAlpha.animateTo(1f, tween(90))
-            }
-        } else {
-            streamingRevealAlpha.snapTo(1f)
+    // Single-shot gentle reveal on message appearance (avoids per-token coroutine churn during inference)
+    val streamingRevealAlpha = remember(message.id) { Animatable(if (message.isStreaming) 0.75f else 1f) }
+    LaunchedEffect(message.id) {
+        if (streamingRevealAlpha.value < 1f) {
+            streamingRevealAlpha.animateTo(1f, tween(220, easing = RenaiMotion.ExpressiveSpatialEasing))
         }
     }
 
@@ -213,6 +190,11 @@ fun MessageBubble(
                 Surface(
                     modifier = Modifier
                         .widthIn(max = 300.dp, min = 44.dp)
+                        .renaiCelebrationSheen(
+                            triggered = copiedFeedback,
+                            sheenColor = MaterialTheme.colorScheme.onPrimary,
+                            cornerRadius = 22.dp
+                        )
                         .renaiElasticPress(0.96f)
                         .animateContentSize(animationSpec = RenaiMotion.FluidSizeSpring),
                     shape = bubbleShape,
@@ -365,14 +347,25 @@ fun MessageBubble(
                             color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
                             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f))
                         ) {
-                            Text(
-                                text = "Streaming",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.tertiary,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                RenaiNeuralWave(
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(width = 10.dp, height = 8.dp),
+                                    barCount = 3,
+                                    isActive = true
+                                )
+                                Text(
+                                    text = "Streaming",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    fontSize = 10.sp
+                                )
+                            }
                         }
                     }
                 }
@@ -409,6 +402,13 @@ fun MessageBubble(
                                 border = BorderStroke(
                                     width = 1.dp,
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f)
+                                ),
+                                modifier = Modifier.renaiActiveCapsuleBorder(
+                                    active = true,
+                                    primaryColor = MaterialTheme.colorScheme.primary,
+                                    secondaryColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f),
+                                    cornerRadius = 18.dp,
+                                    borderWidth = 1.25.dp
                                 )
                             ) {
                                 Row(
@@ -416,10 +416,11 @@ fun MessageBubble(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary
+                                    RenaiNeuralWave(
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(width = 16.dp, height = 12.dp),
+                                        barCount = 3,
+                                        isActive = true
                                     )
                                     Text(
                                         text = thinkingLabel,

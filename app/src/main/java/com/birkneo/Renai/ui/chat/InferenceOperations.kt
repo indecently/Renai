@@ -10,6 +10,7 @@ import com.birkneo.Renai.ai.ConversationBudgetPolicy
 import com.birkneo.Renai.ai.WorkspaceContextQueryPolicy
 import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
+import com.birkneo.Renai.debug.withDebugLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -103,7 +104,8 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
         runtimeTokenCount = gemmaInference.currentConversationTokenCount(),
         estimatedTokenCount = sessionWarmTokens[sessionId] ?: 0
     )
-    val warmCandidate = inferenceSessionId == sessionId &&
+    val warmCandidate = !com.birkneo.Renai.debug.DebugFaultHooks.shouldForceColdKvReset() &&
+        inferenceSessionId == sessionId &&
         cachedSystemPrompt == staticSystemPrompt &&
         cachedTemperature == temp &&
         cachedTopK == topK &&
@@ -151,6 +153,35 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     if (isKvCacheWarm) {
         val turnTokens = gemmaInference.estimateTokens(activeTurnPreview)
         val baseTokens = gemmaInference.estimateTokens(staticSystemPrompt)
+        com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.recordPromptWaterfall(
+            com.birkneo.Renai.debug.DebugPromptWaterfall(
+                sessionId = sessionId,
+                timestampMs = System.currentTimeMillis(),
+                engineType = gemmaInference.getActiveEngineType().name,
+                accelerator = runtimeBridgeDesc,
+                kvWarm = true,
+                kvResetReason = "Warm KV reused",
+                maxTokens = maxTokensTotal,
+                generationReserveTokens = maxGenTokens,
+                inputContextLimitTokens = inputContextLimit,
+                staticSystemTokens = baseTokens,
+                digestTokens = gemmaInference.estimateTokens(conversationDigest.text),
+                seededHistoryTokens = 0,
+                seededHistoryCount = 0,
+                ltmTokens = gemmaInference.estimateTokens(relevantLtmFragments.joinToString("\n")),
+                ltmCount = relevantLtmFragments.size,
+                episodicTokens = gemmaInference.estimateTokens(episodicFragments.joinToString("\n")),
+                episodicCount = episodicFragments.size,
+                workspaceTokens = gemmaInference.estimateTokens(precalculatedWorkspaceContext),
+                workspaceChunkCount = precalculatedWorkspaceChunks?.size ?: 0,
+                attachedDocTokens = gemmaInference.estimateTokens(attachedDocumentText.orEmpty()),
+                userTurnTokens = turnTokens,
+                totalEstimatedInputTokens = baseTokens + turnTokens,
+                warmOccupancyTokens = currentWarmTokens,
+                ragDurationMs = ragDuration,
+                rawPromptPreview = activeTurnPreview.take(4000)
+            )
+        )
         updateInspectionData(
             prompt = "$staticSystemPrompt\n\n--- ACTIVE USER TURN (KV Cache Warm) ---\n$activeTurnPreview",
             summary = """
@@ -193,6 +224,43 @@ internal suspend fun ChatViewModel.prepareInferenceForSession(
     )
 
     val totalEstimatedTokens = gemmaInference.estimateTokens(seededSystemPrompt) + turnOverheadTokens
+    val kvResetReason = when {
+        com.birkneo.Renai.debug.DebugFaultHooks.shouldForceColdKvReset() -> "DebugFaultHooks.forceColdKvReset"
+        inferenceSessionId != sessionId -> "Session switch/cold start"
+        cachedSystemPrompt != staticSystemPrompt -> "Static system prompt or digest changed"
+        cachedTemperature != temp || cachedTopK != topK || cachedTopP != topP || cachedMaxTokens != maxTokensTotal -> "Sampler or context config changed"
+        !gemmaInference.isConversationActive() -> "Engine conversation inactive"
+        else -> "Insufficient KV headroom ($currentWarmTokens + $turnOverheadTokens)"
+    }
+    com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.recordPromptWaterfall(
+        com.birkneo.Renai.debug.DebugPromptWaterfall(
+            sessionId = sessionId,
+            timestampMs = System.currentTimeMillis(),
+            engineType = gemmaInference.getActiveEngineType().name,
+            accelerator = runtimeBridgeDesc,
+            kvWarm = false,
+            kvResetReason = kvResetReason,
+            maxTokens = maxTokensTotal,
+            generationReserveTokens = maxGenTokens,
+            inputContextLimitTokens = inputContextLimit,
+            staticSystemTokens = gemmaInference.estimateTokens(staticSystemPrompt),
+            digestTokens = gemmaInference.estimateTokens(conversationDigest.text),
+            seededHistoryTokens = gemmaInference.estimateTokens(recentHistoryText),
+            seededHistoryCount = historyToInclude.size,
+            ltmTokens = gemmaInference.estimateTokens(relevantLtmFragments.joinToString("\n")),
+            ltmCount = relevantLtmFragments.size,
+            episodicTokens = gemmaInference.estimateTokens(episodicFragments.joinToString("\n")),
+            episodicCount = episodicFragments.size,
+            workspaceTokens = gemmaInference.estimateTokens(precalculatedWorkspaceContext),
+            workspaceChunkCount = precalculatedWorkspaceChunks?.size ?: 0,
+            attachedDocTokens = gemmaInference.estimateTokens(attachedDocumentText.orEmpty()),
+            userTurnTokens = turnOverheadTokens,
+            totalEstimatedInputTokens = totalEstimatedTokens,
+            warmOccupancyTokens = currentWarmTokens,
+            ragDurationMs = ragDuration,
+            rawPromptPreview = "$seededSystemPrompt\n\n--- ACTIVE USER TURN ---\n$activeTurnPreview".take(4000)
+        )
+    )
 
     // Capture inspection data for the Developer Screen
     updateInspectionData(
@@ -349,9 +417,9 @@ internal fun ChatViewModel.retriggerInference(
 
             // Serialize against model replacement and temporary Image Studio suspension first,
             // then follow the engine lock order for inference and background memory work.
-            modelOperationMutex.withLock {
-            gemmaInference.loadMutex.withLock {
-                engineMutex.withLock {
+            modelOperationMutex.withDebugLock("modelOperationMutex", "retriggerInference") {
+            gemmaInference.loadMutex.withDebugLock("loadMutex", "retriggerInference") {
+                engineMutex.withDebugLock("engineMutex", "retriggerInference") {
                 var retryCount = 0
                 val maxRetries = 2
                 
@@ -550,9 +618,21 @@ internal fun ChatViewModel.retriggerInference(
                                 if (finalResponseToSave.isNotBlank()) {
                                     val endTime = System.currentTimeMillis()
                                     val totalDuration = (endTime - firstTokenTime) / 1000f
+                                    val tps = if (totalDuration > 0) tokenCount / totalDuration else 0f
                                     if (totalDuration > 0) {
-                                        updateVitals(firstTokenTime - startTime, tokenCount / totalDuration)
+                                        updateVitals(firstTokenTime - startTime, tps)
                                     }
+                                    com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.emit(
+                                        subsystem = "inference",
+                                        name = "turn_complete",
+                                        message = "Turn completed: $tokenCount tokens, TTFT=${firstTokenTime - startTime}ms, speed=${"%.1f".format(tps)} t/s",
+                                        attributes = mapOf(
+                                            "sessionId" to sessionId,
+                                            "tokens" to tokenCount.toString(),
+                                            "ttftMs" to (firstTokenTime - startTime).toString(),
+                                            "tps" to "%.2f".format(tps)
+                                        )
+                                    )
 
                                     repository.insertMessage(sessionId, ChatMessage(
                                         id = assistantMessageId,
@@ -582,7 +662,7 @@ internal fun ChatViewModel.retriggerInference(
                                     // digest cursor, so a process restart cannot lose the cadence.
                                     compactConversationContext(sessionId)
                                 }
-                                return@withLock
+                                return@withDebugLock
                             } else {
                                 throw IllegalStateException("AI Engine is not ready.")
                             }

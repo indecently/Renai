@@ -21,6 +21,8 @@ Renai is the Android app label; its Kotlin namespace and application ID are inte
 
 Database messages and the active streaming response have separate flows. This keeps token updates independent from database-backed message collection updates.
 
+Cold start is coordinated by `ChatViewModel` through `AppStartupState`. `MainActivity` keeps the boot loading surface visible while preferences, runtime assets, and the root UI settle, then loads the saved model and gives the UI a short stabilization window. A saved model is not loaded behind an unresolved app lock; when the lock is enabled, the startup flow waits for the lock screen to unlock and the main UI to render before beginning heavy inference initialization. `AppStartupPolicy` owns the phase and progress mapping, and `AppBootLoadingScreen` renders it.
+
 The home search filters session titles and searches persisted message text, text-document names/content, and RAM-only incognito messages. Database search returns a bounded match excerpt so large attached documents are not loaded into the session-list UI; opening a content result scrolls to the matching message.
 
 When App Screen Lock is enabled, the root waits for its persisted setting before rendering app content, avoiding a brief unlocked frame during cold start. The activity suppresses task snapshots while paused and relocks after a 30-second background grace period. The passcode protects access to the UI; it does not encrypt Room database contents.
@@ -44,6 +46,8 @@ Chat sends set an in-flight state before asynchronous media copying begins. The 
 Text, Markdown, source-code, JSON, CSV, YAML, XML, and HTML documents are read locally through the Android document picker, capped at 128 KB, and stored as part of the user message. HTML attachments are converted to readable text after removing script and style blocks. DOCX files are parsed on-device with secure XML settings, an 8 MB archive limit, and 128 KB extracted-text limit. Text-based PDFs are parsed locally with PDFBox Android, capped at 16 MB and 200 pages, limited to 128 KB of extracted text, and bounded to 8 MB of parser memory and 64 MB of total parser buffering in the app cache; scanned PDFs without selectable text are reported as unsupported. The active turn labels document content as untrusted reference data and fits an excerpt to the remaining input-token budget while preserving both the beginning and end. Incognito documents remain in the repository's volatile message state.
 
 `ImageGenerationScreen` is a separate destination opened from the home FAB menu. It owns the prompt, model setup, progress, and a private on-device history of generated images; image outputs are not added to chat transcripts. History stores each generation seed so a selected image can be recreated with the same prompt and seed. Model install/removal share a lifecycle mutex, removal coordinates with in-flight generation, generation requests are serialized at the local model boundary, and history index writes are serialized with image deletion. Sharing an image uses a scoped `FileProvider` URI and grants read access only through the Android share intent.
+
+The visual system keeps shared capsule borders, sheen effects, and draw-phase motion helpers in `ui/theme/RenaiPillDesign.kt` and `ui/theme/Motion.kt`. Root-provided animation state is shared by components so animated pill lists do not each create an independent orbital clock.
 
 Branching from a user message creates an independent session and regenerates a response to that copied prompt. Branching from an assistant message creates the prefix without automatically sending another turn.
 
@@ -90,6 +94,12 @@ The ReAct loop accumulates streamed output in a mutable buffer and incrementally
 `WorkspaceRagPipeline` combines available SQLite full-text search, lexical and dense retrieval, rank fusion, diversity selection, and expanded parent context. FTS5 is detected at runtime; fallback paths remain necessary.
 
 Web browsing is optional. `WebBrowsingManager` fetches public HTTP/HTTPS pages, validates each redirect and resolved address, rejects HTTPS downgrade redirects, and bounds page bodies to 2 MB and 25 seconds. DuckDuckGo search responses are capped at 1 MB. Search and page caches expire by TTL and retain at most 64 least-recently-used entries each; search cache keys include the requested result count. `HtmlToMarkdownConverter` extracts budgeted text, and `MiniBrowserSheet` displays pages and can send page context to chat. Download and web features are connected paths even when model inference runs locally.
+
+## Debug runtime and desktop tools
+
+The main source set defines `DebugRuntimeBridge` and its host-inspector contract. The debug source set supplies the event store, HUD, fault hooks, command dispatcher, and dual-transport RPC server; the release source set supplies an inert implementation. Debug telemetry can include prompt previews and conversation-derived diagnostics, so treat bridge output as private development data.
+
+The app-side server binds only to `127.0.0.1` and Android's abstract socket `renai_debug_v1`. It supports authenticated HTTP RPC, WebSocket events, and newline-delimited JSON RPC; a random per-install token is stored in the app's private files and is retrieved by the companion through ADB `run-as`. `tooling/renai-devtools/` is a separate Kotlin/JVM CLI and loopback web workbench. It handles device discovery and ADB forwarding, runtime snapshots, subsystem inspection, event streaming, and verification suites. Some RPC methods intentionally mutate debug app state, so use a disposable debug profile for those workflows. Setup and commands are in the [DevTools guide](../tooling/renai-devtools/README.md).
 
 ## Persistence and compatibility
 

@@ -105,7 +105,7 @@ fun ModelSetupPage(
                         }
                     } else {
                         Text(
-                            text = "Device meets all Android 15+ NPU/GPU and storage requirements for Gemma 4 E2B.",
+                            text = "Device meets all Android 15+ NPU/GPU and storage requirements for local models.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

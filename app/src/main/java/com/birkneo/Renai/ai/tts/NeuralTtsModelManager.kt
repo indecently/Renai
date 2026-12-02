@@ -464,7 +464,7 @@ class NeuralTtsModelManager(context: Context) {
             ensureDownloadNotCancelled(cancellationSignal)
             val requestBuilder = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Renai-Android/0.8.0.2")
+                .header("User-Agent", "Renai-Android/0.8.1.0")
             if (existingBytes > 0L) {
                 requestBuilder.header("Range", "bytes=$existingBytes-")
                 savedValidator?.let { requestBuilder.header("If-Range", it) }

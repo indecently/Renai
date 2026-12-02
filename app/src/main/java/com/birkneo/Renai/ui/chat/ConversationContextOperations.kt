@@ -46,6 +46,16 @@ internal fun ChatViewModel.compactConversationContext(sessionId: String) {
                 "ConversationContext",
                 "Updated continuity digest for session=$sessionId through=${lastCompactedMessage.timestamp}/${lastCompactedMessage.id}"
             )
+            com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.emit(
+                subsystem = "compaction",
+                name = "digest_updated",
+                message = "Compacted ${messages.size} turns into ${compacted.length} chars for $sessionId",
+                attributes = mapOf(
+                    "sessionId" to sessionId,
+                    "throughMessageId" to lastCompactedMessage.id,
+                    "digestChars" to compacted.length.toString()
+                )
+            )
         } catch (error: Exception) {
             android.util.Log.w("ConversationContext", "Unable to compact older conversation turns", error)
         } finally {

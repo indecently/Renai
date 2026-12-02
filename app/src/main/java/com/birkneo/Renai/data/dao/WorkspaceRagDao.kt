@@ -59,7 +59,9 @@ interface WorkspaceRagDao {
         limit: Int
     ): List<WorkspaceChunkEntity> {
         if (ftsQuery.isBlank()) return emptyList()
-        if (com.birkneo.Renai.data.database.ChatDatabase.isFts5Available) {
+        if (com.birkneo.Renai.data.database.ChatDatabase.isFts5Available &&
+            !com.birkneo.Renai.debug.DebugFaultHooks.shouldForceFts5Unavailable()
+        ) {
             try {
                 val sql = """
                     SELECT c.* FROM workspace_chunks c

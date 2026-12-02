@@ -1,5 +1,7 @@
 package com.birkneo.Renai.ai.images
 
+import com.google.mediapipe.tasks.vision.imagegenerator.CompatibleImageGeneratorOptions
+import com.google.mediapipe.tasks.vision.imagegenerator.proto.ImageGeneratorGraphOptionsProto.ImageGeneratorGraphOptions
 import java.io.File
 import java.nio.file.Files
 import java.util.zip.ZipEntry
@@ -11,6 +13,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalImageModelArchiveTest {
+
+    @Test
+    fun compatibleOptionsBuildAnyProtoWithProtobufLiteRuntime() {
+        val modelDir = "/data/user/0/com.birkneo.Renai/files/image-generation/sd15_bins"
+        val options = CompatibleImageGeneratorOptions(modelDir)
+
+        val anyProto = options.convertToAnyProto()
+
+        assertEquals(
+            "type.googleapis.com/mediapipe.tasks.vision.image_generator.proto.ImageGeneratorGraphOptions",
+            anyProto.typeUrl
+        )
+        assertTrue(anyProto.value.size() > 0)
+
+        val graphOptions = ImageGeneratorGraphOptions.parseFrom(anyProto.value)
+        assertEquals(modelDir, graphOptions.text2ImageModelDirectory)
+        assertEquals(modelDir, graphOptions.stableDiffusionIterateOptions.fileFolder)
+        assertEquals(
+            CompatibleImageGeneratorOptions.DEFAULT_OUTPUT_WIDTH,
+            graphOptions.stableDiffusionIterateOptions.outputImageWidth
+        )
+        assertEquals(
+            CompatibleImageGeneratorOptions.DEFAULT_OUTPUT_HEIGHT,
+            graphOptions.stableDiffusionIterateOptions.outputImageHeight
+        )
+    }
 
     @Test
     fun extractsAndRecognizesMediaPipeModelDirectory() = runBlocking {

@@ -47,7 +47,7 @@ fun WelcomeScreen(
             DreadmireHeroShowcase(
                 state = DreadmireAnimationState.WAVING,
                 spriteSize = 112.dp,
-                statusBadgeText = "Dreadmire • Ready to Assist"
+                statusBadgeText = "Ready to Assist"
             )
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -63,7 +63,7 @@ fun WelcomeScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Fast, multimodal on-device AI chat powered by Google's Gemma model.",
+                text = "Fast, multimodal on-device AI chat running locally on your device.",
                 style = MaterialTheme.typography.bodyLarge,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)

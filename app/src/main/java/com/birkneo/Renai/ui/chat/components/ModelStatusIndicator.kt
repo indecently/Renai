@@ -2,10 +2,17 @@ package com.birkneo.Renai.ui.chat.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -14,9 +21,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.birkneo.Renai.ai.ModelStatus
+import com.birkneo.Renai.ui.theme.RenaiNeuralWave
 
 @Composable
 fun ModelStatusIndicator(
@@ -66,12 +76,80 @@ fun ModelStatusIndicator(
     )
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
+        when {
+            status is ModelStatus.Loading -> {
+                val progress = status.progress.coerceIn(0.05f, 1f)
+                Canvas(modifier = Modifier.size(11.dp)) {
+                    val strokePx = 1.6.dp.toPx()
+                    drawCircle(
+                        color = color.copy(alpha = 0.22f),
+                        style = Stroke(width = strokePx)
+                    )
+                    drawArc(
+                        color = color,
+                        startAngle = -90f,
+                        sweepAngle = 360f * progress,
+                        useCenter = false,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                }
+            }
+            isRecording -> {
+                val transition = rememberInfiniteTransition(label = "StatusRecordPulse")
+                val pulse by transition.animateFloat(
+                    initialValue = 0.55f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(680, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "RecordPulse"
+                )
+                Canvas(modifier = Modifier.size(10.dp)) {
+                    drawCircle(color = color.copy(alpha = 0.28f * pulse), radius = size.minDimension * 0.5f)
+                    drawCircle(color = color, radius = size.minDimension * 0.28f)
+                }
+            }
+            isSearchingWeb || isReadingWebPage -> {
+                val transition = rememberInfiniteTransition(label = "StatusWebOrbit")
+                val angle by transition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(1100, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "WebOrbitAngle"
+                )
+                Canvas(modifier = Modifier.size(11.dp)) {
+                    val strokePx = 1.5.dp.toPx()
+                    drawArc(
+                        color = color,
+                        startAngle = angle,
+                        sweepAngle = 210f,
+                        useCenter = false,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                    drawCircle(color = color.copy(alpha = 0.7f), radius = 1.8.dp.toPx())
+                }
+            }
+            isGenerating || isCompressing || isSpeaking -> {
+                RenaiNeuralWave(
+                    color = color,
+                    modifier = Modifier.size(width = 13.dp, height = 10.dp),
+                    barCount = 3,
+                    isActive = true
+                )
+            }
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(color)
+                )
+            }
+        }
         Spacer(modifier = Modifier.width(6.dp))
         AnimatedContent(
             targetState = text,

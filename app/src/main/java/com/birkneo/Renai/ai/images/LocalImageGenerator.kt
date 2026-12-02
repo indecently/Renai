@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import com.birkneo.Renai.util.HuggingFaceClient
 import com.google.mediapipe.framework.image.BitmapExtractor
+import com.google.mediapipe.tasks.vision.imagegenerator.CompatibleImageGeneratorOptions
 import com.google.mediapipe.tasks.vision.imagegenerator.ImageGenerator
 import java.io.BufferedOutputStream
 import java.io.BufferedInputStream
@@ -194,9 +195,11 @@ class LocalImageGenerator(private val context: Context) {
         )
         var generator: ImageGenerator? = null
         try {
-            val options = ImageGenerator.ImageGeneratorOptions.builder()
-                .setImageGeneratorModelDirectory(modelDirectory.absolutePath)
-                .build()
+            // Reclaim any unreferenced heap/native buffers before initializing the ~3.5 GB
+            // MediaPipe Stable Diffusion OpenCL graph.
+            System.gc()
+            System.runFinalization()
+            val options = CompatibleImageGeneratorOptions(modelDirectory.absolutePath)
             generator = ImageGenerator.createFromOptions(applicationContext, options)
             val generationSeed = seed ?: UUID.randomUUID().hashCode()
             generator.setInputs(prompt.trim().take(2_000), DEFAULT_STEPS, generationSeed)
@@ -235,6 +238,12 @@ class LocalImageGenerator(private val context: Context) {
                     error = null
                 )
             }
+            com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.emit(
+                subsystem = "image_gen",
+                name = "generated",
+                message = "Image generated (${generatedImage.imagePath})",
+                attributes = mapOf("seed" to generationSeed.toString(), "steps" to DEFAULT_STEPS.toString())
+            )
             generatedImage.imagePath
         } catch (cancelled: CancellationException) {
             _state.value = _state.value.copy(

@@ -186,10 +186,10 @@ fun OnboardingScreen(
                 0 -> OnboardingPage(
                     icon = AppIcons.Welcome,
                     title = "Yo! Welcome.",
-                    description = "Meet Dreadmire, your on-device AI companion. Fast, capable, and running directly on your phone.",
+                    description = "Meet Renai, your on-device AI companion. Fast, capable, and running directly on your phone.",
                     warning = "Hardware-accelerated intelligence ready for action.",
                     mascotState = DreadmireAnimationState.WAVING,
-                    statusBadgeText = "Dreadmire • Saying Hello"
+                    statusBadgeText = "Ready to Help"
                 )
                 1 -> FeaturesPage()
                 2 -> PermissionsPage()
@@ -215,7 +215,7 @@ fun OnboardingScreen(
                     title = "You're all set!",
                     description = "Time to experience AI the way it was meant to be. Fast, capable, and yours. Let's get to work.",
                     mascotState = DreadmireAnimationState.JUMPING,
-                    statusBadgeText = "Dreadmire • Ready to Launch!"
+                    statusBadgeText = "Ready to Launch!"
                 )
             }
         }

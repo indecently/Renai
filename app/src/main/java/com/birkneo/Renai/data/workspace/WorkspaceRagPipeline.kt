@@ -249,7 +249,7 @@ class WorkspaceRagPipeline(
         }
 
         // 6. Small-to-Big (Parent-Child) Context Expansion & Adjacent Chunk Merging
-        if (enableParentExpansion) {
+        val result = if (enableParentExpansion) {
             expandAndMergeParentContexts(
                 chunks = baseSelected,
                 fileByPath = fileByPath,
@@ -260,6 +260,88 @@ class WorkspaceRagPipeline(
         } else {
             mergeOverlappingChunks(baseSelected).take(topK)
         }
+        result
+    }
+
+    /**
+     * Explains workspace hybrid retrieval (FTS5/FTS4 sparse + dense + RRF + MMR) for debuggers.
+     */
+    suspend fun explainRetrieve(
+        query: String,
+        files: List<WorkspaceFile>,
+        topK: Int = 3
+    ): com.birkneo.Renai.debug.DebugRagBreakdown = withContext(Dispatchers.Default) {
+        val started = System.currentTimeMillis()
+        if (query.isBlank() || files.isEmpty()) {
+            return@withContext com.birkneo.Renai.debug.DebugRagBreakdown(
+                source = "workspace_rag",
+                query = query,
+                timestampMs = System.currentTimeMillis(),
+                retrievalMode = embeddingInference?.getRetrievalModeDescription() ?: "Lexical Only",
+                semanticVerified = embeddingInference?.isSemanticVerified == true,
+                fts5Available = com.birkneo.Renai.data.database.ChatDatabase.isFts5Available &&
+                    !com.birkneo.Renai.debug.DebugFaultHooks.shouldForceFts5Unavailable(),
+                durationMs = 0L
+            )
+        }
+        val projectId = files.firstOrNull()?.projectId?.ifBlank { "default" } ?: "default"
+        val allChunks = files.flatMap { chunkFile(it) }.map { markQueryMatchLine(it, query) }
+        val index = buildChunkIndex(projectId, allChunks)
+        val chunkByKey = index.chunksByKey
+        val persistedVectors = syncAndLoadPersistentChunks(
+            projectId = projectId,
+            chunkByKey = chunkByKey,
+            hashByKey = index.contentHashByKey,
+            legacyKeyByChunkKey = index.legacyKeyByChunkKey
+        )
+        val limit = (topK * 4).coerceAtLeast(12)
+        val sparseKeys = performSparseLexicalSearch(projectId, query, chunkByKey, limit)
+        val denseKeys = performDenseVectorSearch(query, chunkByKey, persistedVectors, MIN_SEMANTIC_SIMILARITY, limit)
+        val selectedChunks = retrieveExtendedContext(query, files, topK = topK)
+        val selectedKeys = selectedChunks.map { "${it.filePath}:${it.startLine}" }.toSet()
+
+        val rrfMap = HashMap<String, Double>()
+        sparseKeys.forEachIndexed { idx, key ->
+            rrfMap[key] = (rrfMap[key] ?: 0.0) + (SPARSE_WEIGHT / (RRF_K + idx + 1))
+        }
+        denseKeys.forEachIndexed { idx, key ->
+            rrfMap[key] = (rrfMap[key] ?: 0.0) + (DENSE_WEIGHT / (RRF_K + idx + 1))
+        }
+        val bm25Ranked = computeInMemoryBm25Ranking(query, chunkByKey, limit)
+        val bm25RankIndex = bm25Ranked.withIndex().associate { it.value to (1f - (it.index.toFloat() / bm25Ranked.size.coerceAtLeast(1))) }
+
+        val candidates = chunkByKey.entries.mapNotNull { (key, chunk) ->
+            val rrf = rrfMap[key] ?: 0.0
+            val bm25 = bm25RankIndex[key] ?: 0f
+            if (rrf == 0.0 && bm25 == 0f) return@mapNotNull null
+            val selected = selectedChunks.any { sel ->
+                sel.filePath == chunk.filePath &&
+                    chunk.startLine >= sel.startLine && chunk.endLine <= sel.endLine
+            }
+            com.birkneo.Renai.debug.DebugRagCandidateScore(
+                id = key,
+                label = "${chunk.filePath}:${chunk.startLine}-${chunk.endLine} (${chunk.headerHint ?: "block"})",
+                lexicalBm25 = bm25,
+                ftsScore = sparseKeys.indexOf(key).takeIf { it >= 0 }?.let { 1f / (it + 1) },
+                rrfScore = rrf.toFloat(),
+                mmrScore = rrf.toFloat(),
+                selected = selected,
+                rejectionReason = if (selected || selectedKeys.isEmpty()) null else "Outranked or deduplicated by MMR"
+            )
+        }.sortedByDescending { if (it.selected) 1f + it.rrfScore else it.rrfScore }
+
+        com.birkneo.Renai.debug.DebugRagBreakdown(
+            source = "workspace_rag",
+            query = query,
+            timestampMs = System.currentTimeMillis(),
+            retrievalMode = embeddingInference?.getRetrievalModeDescription() ?: "Lexical BM25",
+            semanticVerified = embeddingInference?.isSemanticVerified == true &&
+                !com.birkneo.Renai.debug.DebugFaultHooks.shouldForceSemanticUnverified(),
+            fts5Available = com.birkneo.Renai.data.database.ChatDatabase.isFts5Available &&
+                !com.birkneo.Renai.debug.DebugFaultHooks.shouldForceFts5Unavailable(),
+            durationMs = (System.currentTimeMillis() - started).coerceAtLeast(0L),
+            candidates = candidates.take(25)
+        )
     }
 
     /**
@@ -677,7 +759,9 @@ class WorkspaceRagPipeline(
         limit: Int
     ): List<String> {
         val embedder = embeddingInference ?: return emptyList()
-        if (!embedder.isSemanticVerified) return emptyList()
+        if (!embedder.isSemanticVerified || com.birkneo.Renai.debug.DebugFaultHooks.shouldForceSemanticUnverified()) {
+            return emptyList()
+        }
         val queryVector = embedder.embedText(
             text = query,
             role = TextRole.QUERY,

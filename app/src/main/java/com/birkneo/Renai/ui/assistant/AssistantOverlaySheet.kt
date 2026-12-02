@@ -91,6 +91,7 @@ import com.birkneo.Renai.data.MessageRole
 import com.birkneo.Renai.ui.theme.AppIcons
 import com.birkneo.Renai.ui.theme.RenaiMotion
 import com.birkneo.Renai.ui.theme.renaiElasticPress
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import com.birkneo.Renai.ui.theme.renaiStaggeredCapsuleEntrance
 
 /**
@@ -659,17 +660,20 @@ private fun QuickChipPill(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.90f),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
         tonalElevation = 2.dp,
         shadowElevation = 6.dp,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-        ),
         modifier = Modifier
             .height(36.dp)
             .renaiElasticPress()
+            .renaiOrbitalBorder(
+                isPill = true,
+                borderWidth = 0.95.dp,
+                baseAlpha = 0.14f,
+                glowAlpha = 0.36f,
+                phaseOffsetDegrees = (kotlin.math.abs(label.hashCode()) % 360).toFloat()
+            )
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 14.dp),

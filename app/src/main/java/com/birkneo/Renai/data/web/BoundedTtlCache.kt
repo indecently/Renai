@@ -41,6 +41,11 @@ internal class BoundedTtlCache<K : Any, V : Any>(
         return entries.size
     }
 
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+
     private fun removeExpired(now: Long) {
         val iterator = entries.entries.iterator()
         while (iterator.hasNext()) {

@@ -45,6 +45,19 @@ class WebBrowsingManager(
     private data class SearchCacheKey(val query: String, val maxResults: Int)
     private data class PageCacheKey(val url: String, val maxTokens: Int)
 
+    internal fun getDebugCacheStats(): Map<String, String> = mapOf(
+        "searchCacheSize" to searchCache.size().toString(),
+        "pageCacheSize" to pageCache.size().toString(),
+        "maxEntries" to MAX_CACHE_ENTRIES.toString(),
+        "searchTtlMs" to SEARCH_CACHE_TTL_MS.toString(),
+        "pageTtlMs" to PAGE_CACHE_TTL_MS.toString()
+    )
+
+    internal fun clearCachesForDebug() {
+        searchCache.clear()
+        pageCache.clear()
+    }
+
     /**
      * Executes DuckDuckGo web search with caching.
      */
@@ -52,14 +65,42 @@ class WebBrowsingManager(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return Result.success(emptyList())
 
+        com.birkneo.Renai.debug.DebugFaultHooks.current().mockWebSearchJson?.takeIf { it.isNotBlank() }?.let { mock ->
+            com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.emit(
+                subsystem = "web",
+                name = "mock_search",
+                message = "Returned debug mock search payload for '$trimmed'"
+            )
+            return Result.success(listOf(WebSearchResult(title = "Debug Mock Result", url = "https://example.invalid/mock", snippet = mock)))
+        }
+
         val cacheKey = SearchCacheKey(trimmed, maxResults)
-        searchCache.get(cacheKey)?.let { return Result.success(it) }
+        searchCache.get(cacheKey)?.let {
+            com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.emit(
+                subsystem = "web",
+                name = "search_cache_hit",
+                message = "Search cache hit for '$trimmed'"
+            )
+            return Result.success(it)
+        }
 
         val result = scraper.search(trimmed, maxResults)
         result.onSuccess { list ->
             if (list.isNotEmpty()) {
                 searchCache.put(cacheKey, list)
             }
+            com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.emit(
+                subsystem = "web",
+                name = "search_complete",
+                message = "Search '${trimmed}' returned ${list.size} results"
+            )
+        }.onFailure { err ->
+            com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.emit(
+                subsystem = "web",
+                name = "search_error",
+                message = err.message ?: "Search failed",
+                level = "WARN"
+            )
         }
         return result
     }

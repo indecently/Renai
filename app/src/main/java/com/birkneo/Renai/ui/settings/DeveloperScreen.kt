@@ -22,7 +22,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.birkneo.Renai.ui.chat.ChatViewModel
 import com.birkneo.Renai.ai.LocalModelAssessmentState
-import com.birkneo.Renai.ui.mascot.DreadmireInteractivePlayground
 import com.birkneo.Renai.ui.settings.components.InferenceParameterRow
 import com.birkneo.Renai.ui.theme.AppIcons
 import kotlinx.coroutines.launch
@@ -142,11 +141,6 @@ fun DeveloperScreen(
                 generationSpeed = generationSpeed
             )
 
-            DreadmireInteractivePlayground(
-                title = "Dreadmire Sprite & Gaze Inspector",
-                subtitle = "Extended 8×11 sheet (1536×2288) • 9 action rows + 16-angle look matrix"
-            )
-
             DeveloperInfoCard(
                 title = "Device Information",
                 items = listOf(
@@ -164,6 +158,9 @@ fun DeveloperScreen(
                     "Processors" to Runtime.getRuntime().availableProcessors().toString()
                 )
             )
+
+            com.birkneo.Renai.di.GemmaContainer.getDebugBridge(androidx.compose.ui.platform.LocalContext.current)
+                .DeveloperScreenSection()
 
             Text(
                 text = "Advanced developer tools will appear here in future updates.",

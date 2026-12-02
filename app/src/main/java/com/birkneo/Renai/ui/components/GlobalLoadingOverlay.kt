@@ -29,14 +29,22 @@ import androidx.compose.ui.unit.dp
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.ui.mascot.DreadmireAnimationState
 import com.birkneo.Renai.ui.mascot.DreadmireHeroShowcase
+import com.birkneo.Renai.ui.startup.AppStartupState
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun GlobalLoadingOverlay(
-    statusFlow: StateFlow<ModelStatus>
+    statusFlow: StateFlow<ModelStatus>,
+    startupStateFlow: StateFlow<AppStartupState>? = null
 ) {
     val status by statusFlow.collectAsState()
-    val isLoading = status is ModelStatus.Loading
+    val isBootActive = if (startupStateFlow != null) {
+        val startupState by startupStateFlow.collectAsState()
+        startupState.isBootActive
+    } else {
+        false
+    }
+    val isLoading = !isBootActive && status is ModelStatus.Loading
     
     AnimatedVisibility(
         visible = isLoading,

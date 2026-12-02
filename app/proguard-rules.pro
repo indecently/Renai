@@ -24,5 +24,8 @@
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
 
+# Keep MediaPipe ImageGenerator and CompatibleImageGeneratorOptions for JNI/Protobuf interop
+-keep class com.google.mediapipe.tasks.vision.imagegenerator.** { *; }
+
 # PDFBox Android treats its JPX decoder as optional; this app extracts text and does not decode JPX images.
 -dontwarn com.gemalto.jp2.JP2Decoder

@@ -33,8 +33,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.birkneo.Renai.data.entity.ChatSession
 import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.ui.theme.RenaiPillIconBadge
 import com.birkneo.Renai.ui.theme.RenaiSharedKeys
 import com.birkneo.Renai.ui.theme.renaiElasticPress
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import com.birkneo.Renai.ui.theme.renaiSharedCapsuleBounds
 import com.birkneo.Renai.ui.theme.renaiSharedElement
 import com.birkneo.Renai.ui.theme.renaiSkipToLookaheadSize
@@ -69,9 +71,16 @@ fun IsolateItem(
     var showMenu by remember { mutableStateOf(false) }
     val view = LocalView.current
 
+    val sessionPhase = remember(session.id) {
+        ((session.id.hashCode() and 0x7FFFFFFF) % 360).toFloat()
+    }
+
     val backgroundColorState by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceVariant,
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f)
+        },
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
@@ -88,7 +97,7 @@ fun IsolateItem(
         label = "SelectionScale"
     )
 
-    val itemShape = RoundedCornerShape(40.dp)
+    val itemShape = CircleShape
 
     Surface(
         modifier = modifier
@@ -104,6 +113,13 @@ fun IsolateItem(
                 zIndexInOverlay = 1f
             )
             .renaiElasticPress(pressedScale = 0.96f)
+            .renaiOrbitalBorder(
+                isPill = true,
+                borderWidth = if (isSelected) 1.35.dp else 1.05.dp,
+                baseAlpha = if (isSelected) 0.24f else 0.14f,
+                glowAlpha = if (isSelected) 0.62f else 0.34f,
+                phaseOffsetDegrees = sessionPhase
+            )
             .clip(itemShape)
             .combinedClickable(
                 onClick = {
@@ -118,24 +134,23 @@ fun IsolateItem(
         shape = itemShape,
         color = backgroundColorState,
         shadowElevation = 2.dp,
-        tonalElevation = 0.dp
+        tonalElevation = 1.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (isSelected) MaterialTheme.colorScheme.primary
-                        else if (session.isIncognito) MaterialTheme.colorScheme.secondaryContainer
-                        else MaterialTheme.colorScheme.primaryContainer
-                    ),
-                contentAlignment = Alignment.Center
+            RenaiPillIconBadge(
+                size = 48.dp,
+                containerColor = if (isSelected) MaterialTheme.colorScheme.primary
+                else if (session.isIncognito) MaterialTheme.colorScheme.secondaryContainer
+                else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                borderWidth = 1.35.dp,
+                baseAlpha = 0.20f,
+                glowAlpha = if (isSelected) 0.65f else 0.50f,
+                phaseOffsetDegrees = (sessionPhase + 90f) % 360f
             ) {
                 AnimatedContent(
                     targetState = isSelected,
@@ -162,7 +177,7 @@ fun IsolateItem(
                         Icon(
                             if (session.isIncognito) AppIcons.VisibilityOff else AppIcons.ChatOutline,
                             contentDescription = null,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                             tint = if (session.isIncognito) MaterialTheme.colorScheme.onSecondaryContainer
                             else MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -170,10 +185,16 @@ fun IsolateItem(
                 }
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(14.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
                         text = session.title,
                         style = MaterialTheme.typography.titleMedium,
@@ -182,6 +203,7 @@ fun IsolateItem(
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .renaiSharedElement(
                                 key = RenaiSharedKeys.sessionTitle(session.id),
                                 zIndexInOverlay = 2f
@@ -189,38 +211,111 @@ fun IsolateItem(
                             .renaiSkipToLookaheadSize()
                     )
                     if (session.isFavorite) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(
-                            AppIcons.Star,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = Color(0xFFFFD700)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFFFD54F).copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                AppIcons.Star,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                                tint = Color(0xFFFFC107)
+                            )
+                        }
                     }
                     if (session.isIncognito) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(
-                            AppIcons.Shield,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.secondary
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                AppIcons.Shield,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+                if (searchMatchPreview != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "Match",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                            )
+                        }
+                        Text(
+                            text = searchMatchPreview,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (session.isIncognito) MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                )
+                        )
+                        Text(
+                            text = dateString,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Text(
-                    text = searchMatchPreview?.let { "Match: $it" } ?: dateString,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                )
             }
+
+            Spacer(modifier = Modifier.width(6.dp))
 
             Box {
                 if (!isSelected) {
-                    IconButton(onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        showMenu = true
-                    }) {
-                        Icon(AppIcons.More, contentDescription = "More")
+                    Surface(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            showMenu = true
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .size(36.dp)
+                            .renaiElasticPress(0.90f)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                AppIcons.More,
+                                contentDescription = "More",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
@@ -271,7 +366,7 @@ fun IsolateItem(
                                     Triple("Select Multiple", AppIcons.Check, onEnterSelectionMode)
                                 )
 
-                                menuItems.forEach { (text, icon, action) ->
+                                menuItems.forEachIndexed { index, (text, icon, action) ->
                                     Surface(
                                         onClick = {
                                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -281,20 +376,24 @@ fun IsolateItem(
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 4.dp)
+                                            .padding(vertical = 3.dp)
                                             .renaiElasticPress(0.96f)
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                icon,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp),
-                                                tint = MaterialTheme.colorScheme.primary
+                                            RenaiPillIconBadge(
+                                                icon = icon,
+                                                size = 28.dp,
+                                                iconSize = 15.dp,
+                                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                                iconTint = MaterialTheme.colorScheme.primary,
+                                                borderWidth = 0.9.dp,
+                                                glowAlpha = 0.36f,
+                                                phaseOffsetDegrees = (index * 45f) % 360f
                                             )
-                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Spacer(modifier = Modifier.width(10.dp))
                                             Text(
                                                 text,
                                                 style = MaterialTheme.typography.bodyMedium,
@@ -310,23 +409,29 @@ fun IsolateItem(
                                         onDelete(); showMenu = false
                                     },
                                     shape = RoundedCornerShape(24.dp),
-                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.24f),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 4.dp)
+                                        .padding(vertical = 3.dp)
                                         .renaiElasticPress(0.96f)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            AppIcons.Delete,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.error
+                                        RenaiPillIconBadge(
+                                            icon = AppIcons.Delete,
+                                            size = 28.dp,
+                                            iconSize = 15.dp,
+                                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                                            iconTint = MaterialTheme.colorScheme.error,
+                                            primaryColor = MaterialTheme.colorScheme.error,
+                                            secondaryColor = MaterialTheme.colorScheme.error.copy(alpha = 0.5f),
+                                            tertiaryColor = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
+                                            borderWidth = 0.9.dp,
+                                            glowAlpha = 0.36f
                                         )
-                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Spacer(modifier = Modifier.width(10.dp))
                                         Text(
                                             "Delete",
                                             color = MaterialTheme.colorScheme.error,

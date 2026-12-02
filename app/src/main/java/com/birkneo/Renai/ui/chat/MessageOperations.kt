@@ -7,6 +7,7 @@ import com.birkneo.Renai.ai.ModelPersistenceService
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.data.ChatMessage
 import com.birkneo.Renai.data.MessageRole
+import com.birkneo.Renai.debug.withDebugLock
 import com.birkneo.Renai.util.MediaPersistenceManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -280,21 +281,21 @@ fun ChatViewModel.generateLongTermMemory(sessionId: String, allowAfterTurn: Bool
         if (isGenerating.value || isRecording.value || isCompressingContext.value) return@launch
 
         // Serialize with model replacement / Image Studio before acquiring engine locks.
-        modelOperationMutex.withLock {
-        gemmaInference.loadMutex.withLock {
-            engineMutex.withLock {
-                if (isGenerating.value || isRecording.value) return@withLock
+        modelOperationMutex.withDebugLock("modelOperationMutex", "generateLongTermMemory") {
+        gemmaInference.loadMutex.withDebugLock("loadMutex", "generateLongTermMemory") {
+            engineMutex.withDebugLock("engineMutex", "generateLongTermMemory") {
+                if (isGenerating.value || isRecording.value) return@withDebugLock
                 val session = repository.getSessionById(sessionId)
                 val msgList = repository.getRecentMessages(sessionId, 12)
                 
-                if (msgList.size < 2) return@withLock 
+                if (msgList.size < 2) return@withDebugLock
                 
                 _isCompressingContext.value = true
                 try {
                     val textToSummarize = msgList.filter { it.text.isNotBlank() }
                         .joinToString("\n") { "${it.role}: ${it.text.take(400)}" }
 
-                    if (textToSummarize.isBlank()) return@withLock
+                    if (textToSummarize.isBlank()) return@withDebugLock
 
                     val existingFacts = repository.getActiveLtmFacts(sessionId, embeddingInference::embedDocumentForLtm)
                     val factCandidateLimit = (ExtendedContextBudget.forTokenCapacity(gemmaInference.currentMaxTokens)
@@ -333,6 +334,16 @@ fun ChatViewModel.generateLongTermMemory(sessionId: String, allowAfterTurn: Bool
                         android.util.Log.d(
                             "ChatViewModel",
                             "LTM reconciled: ${reconciled.activeFacts.size} active, ${reconciled.invalidatedFacts.size} invalidated (KV cache preserved)."
+                        )
+                        com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.emit(
+                            subsystem = "ltm",
+                            name = "reconciled",
+                            message = "LTM reconciled for $sessionId: ${reconciled.activeFacts.size} active, ${reconciled.invalidatedFacts.size} invalidated, ${reconciled.operations.size} ops",
+                            attributes = mapOf(
+                                "sessionId" to sessionId,
+                                "active" to reconciled.activeFacts.size.toString(),
+                                "invalidated" to reconciled.invalidatedFacts.size.toString()
+                            )
                         )
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {

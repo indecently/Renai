@@ -11,7 +11,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.birkneo.Renai.ui.theme.RenaiPillIconBadge
 import com.birkneo.Renai.ui.theme.renaiElasticPress
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import com.birkneo.Renai.ui.theme.renaiSkipToLookaheadSize
 
 @Composable
@@ -20,37 +22,45 @@ fun ExtendedFabItem(
     icon: ImageVector,
     containerColor: Color,
     contentColor: Color = MaterialTheme.colorScheme.contentColorFor(containerColor),
+    phaseOffsetDegrees: Float = 0f,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    // CONSOLIDATED SINGLE PILL: Unified background for both icon and text
     Surface(
         onClick = onClick,
-        modifier = modifier.renaiElasticPress(0.91f),
-        shape = CircleShape, // 100% Full-Capsule Geometry
+        modifier = modifier
+            .renaiElasticPress(0.91f)
+            .renaiOrbitalBorder(
+                isPill = true,
+                borderWidth = 1.15.dp,
+                baseAlpha = 0.18f,
+                glowAlpha = 0.44f,
+                phaseOffsetDegrees = phaseOffsetDegrees
+            ),
+        shape = CircleShape,
         color = containerColor,
         contentColor = contentColor,
         shadowElevation = 6.dp,
-        tonalElevation = 4.dp,
-        border = androidx.compose.foundation.BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
-        )
+        tonalElevation = 4.dp
     ) {
         Row(
             modifier = Modifier
                 .renaiSkipToLookaheadSize()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(start = 8.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = icon,
+            RenaiPillIconBadge(
+                icon = icon,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp)
+                size = 32.dp,
+                iconSize = 17.dp,
+                containerColor = contentColor.copy(alpha = 0.14f),
+                iconTint = contentColor,
+                orbitalEnabled = false
             )
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Text(
                 text = label,

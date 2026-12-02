@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.dp
 import com.birkneo.Renai.ui.mascot.DreadmireAnimationState
 import com.birkneo.Renai.ui.mascot.DreadmireAvatarBadge
 import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.ui.theme.RenaiPillIconBadge
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import com.birkneo.Renai.ui.workspace.models.WorkspaceFile
 
 enum class WorkflowType(
@@ -78,32 +80,29 @@ fun AgenticWorkflowsPane(
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-            border = androidx.compose.foundation.BorderStroke(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
-            ),
-            modifier = Modifier.fillMaxWidth()
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .renaiOrbitalBorder(
+                    cornerRadius = 24.dp,
+                    borderWidth = 1.dp,
+                    baseAlpha = 0.14f,
+                    glowAlpha = 0.32f,
+                    phaseOffsetDegrees = 25f
+                )
         ) {
             Row(
                 modifier = Modifier.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = AppIcons.Build,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                RenaiPillIconBadge(
+                    icon = AppIcons.Build,
+                    contentDescription = null,
+                    size = 40.dp,
+                    iconSize = 20.dp,
+                    phaseOffsetDegrees = 75f
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Agentic Workflows & Presets",
@@ -121,35 +120,32 @@ fun AgenticWorkflowsPane(
             }
         }
 
-        WorkflowType.entries.forEach { workflow ->
+        WorkflowType.entries.forEachIndexed { wfIndex, workflow ->
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                border = androidx.compose.foundation.BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
-                ),
-                modifier = Modifier.fillMaxWidth()
+                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .renaiOrbitalBorder(
+                        cornerRadius = 24.dp,
+                        borderWidth = 1.dp,
+                        baseAlpha = 0.12f,
+                        glowAlpha = 0.30f,
+                        phaseOffsetDegrees = (wfIndex * 85f) + 60f
+                    )
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    workflow.icon,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
+                        RenaiPillIconBadge(
+                            icon = workflow.icon,
+                            contentDescription = null,
+                            size = 42.dp,
+                            iconSize = 21.dp,
+                            phaseOffsetDegrees = (wfIndex * 85f) + 140f
+                        )
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

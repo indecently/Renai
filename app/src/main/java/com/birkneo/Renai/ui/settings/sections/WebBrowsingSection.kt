@@ -2,6 +2,7 @@ package com.birkneo.Renai.ui.settings.sections
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Public
@@ -18,6 +19,8 @@ import com.birkneo.Renai.settings.SettingsManager
 import com.birkneo.Renai.ui.chat.ChatViewModel
 import com.birkneo.Renai.ui.settings.components.InferenceParameterRow
 import com.birkneo.Renai.ui.settings.components.SettingsSection
+import com.birkneo.Renai.ui.theme.RenaiPillIconBadge
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -45,7 +48,15 @@ fun WebBrowsingSection(
         ) {
             // Master Opt-In Card
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .renaiOrbitalBorder(
+                        cornerRadius = 28.dp,
+                        borderWidth = 1.dp,
+                        baseAlpha = 0.14f,
+                        glowAlpha = if (webBrowsingEnabled) 0.42f else 0.28f,
+                        phaseOffsetDegrees = 120f
+                    ),
                 colors = CardDefaults.cardColors(
                     containerColor = if (webBrowsingEnabled) {
                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
@@ -53,7 +64,7 @@ fun WebBrowsingSection(
                         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                     }
                 ),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(28.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -93,21 +104,33 @@ fun WebBrowsingSection(
                     )
 
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .renaiOrbitalBorder(
+                                cornerRadius = 24.dp,
+                                borderWidth = 0.9.dp,
+                                baseAlpha = 0.12f,
+                                glowAlpha = 0.26f,
+                                phaseOffsetDegrees = 240f
+                            )
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Rounded.Shield,
+                            RenaiPillIconBadge(
+                                icon = Icons.Rounded.Shield,
                                 contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.secondary
+                                size = 22.dp,
+                                iconSize = 12.dp,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                iconTint = MaterialTheme.colorScheme.secondary,
+                                borderWidth = 0.85.dp,
+                                phaseOffsetDegrees = 260f
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Available strictly in Main Chat. Off by default.",
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),

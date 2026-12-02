@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.birkneo.Renai.ui.chat.VoiceCallState
@@ -97,15 +99,17 @@ fun VoiceOrbVisualizer(
         label = "orb_smoothed_energy"
     )
 
+    val colorScheme = MaterialTheme.colorScheme
+
     val primaryColor by animateColorAsState(
         targetValue = when (callState) {
-            VoiceCallState.LISTENING -> Color(0xFF00E5FF)         // Electric Cyan
-            VoiceCallState.RETRIEVING_MEMORY -> Color(0xFF00E676) // Synaptic Emerald
-            VoiceCallState.THINKING -> Color(0xFFB388FF)          // Neural Violet
-            VoiceCallState.SPEAKING -> Color(0xFFFF6E7F)          // Warm Coral Rose
-            VoiceCallState.MUTED -> Color(0xFF546E7A)             // Muted Slate
-            VoiceCallState.IDLE -> Color(0xFF7C4DFF)              // Deep Indigo
-            VoiceCallState.MICROPHONE_ERROR -> Color(0xFFFF5252)  // Capture error
+            VoiceCallState.LISTENING -> colorScheme.primary
+            VoiceCallState.RETRIEVING_MEMORY -> colorScheme.tertiary
+            VoiceCallState.THINKING -> lerp(colorScheme.primary, colorScheme.tertiary, 0.52f)
+            VoiceCallState.SPEAKING -> lerp(colorScheme.tertiary, colorScheme.primary, 0.3f)
+            VoiceCallState.MUTED -> colorScheme.outline
+            VoiceCallState.IDLE -> colorScheme.secondary
+            VoiceCallState.MICROPHONE_ERROR -> colorScheme.error
         },
         animationSpec = tween(420),
         label = "orb_primary_color"
@@ -113,13 +117,13 @@ fun VoiceOrbVisualizer(
 
     val secondaryColor by animateColorAsState(
         targetValue = when (callState) {
-            VoiceCallState.LISTENING -> Color(0xFF536DFE)         // Cobalt Blue
-            VoiceCallState.RETRIEVING_MEMORY -> Color(0xFF1DE9B6) // Aqua Mint
-            VoiceCallState.THINKING -> Color(0xFFFF4081)          // Plasma Magenta
-            VoiceCallState.SPEAKING -> Color(0xFF7C4DFF)          // Electric Violet
-            VoiceCallState.MUTED -> Color(0xFF37474F)             // Dark Slate
-            VoiceCallState.IDLE -> Color(0xFF00B0FF)              // Sky Blue
-            VoiceCallState.MICROPHONE_ERROR -> Color(0xFFD50000)  // Capture error
+            VoiceCallState.LISTENING -> colorScheme.secondary
+            VoiceCallState.RETRIEVING_MEMORY -> lerp(colorScheme.tertiary, colorScheme.secondary, 0.45f)
+            VoiceCallState.THINKING -> colorScheme.tertiary
+            VoiceCallState.SPEAKING -> colorScheme.primary
+            VoiceCallState.MUTED -> colorScheme.surfaceVariant
+            VoiceCallState.IDLE -> colorScheme.primaryContainer
+            VoiceCallState.MICROPHONE_ERROR -> lerp(colorScheme.error, colorScheme.tertiary, 0.35f)
         },
         animationSpec = tween(420),
         label = "orb_secondary_color"
@@ -127,11 +131,12 @@ fun VoiceOrbVisualizer(
 
     val coreGlowColor by animateColorAsState(
         targetValue = when (callState) {
-            VoiceCallState.SPEAKING -> Color(0xFFFFD180)          // Warm Amber Core
-            VoiceCallState.LISTENING -> Color(0xFF84FFFF)         // Ice Cyan Core
-            VoiceCallState.RETRIEVING_MEMORY -> Color(0xFFA7FFEB) // Mint Core
-            VoiceCallState.THINKING -> Color(0xFFEA80FC)          // Violet Core
-            else -> Color(0xFFB388FF)
+            VoiceCallState.SPEAKING -> lerp(colorScheme.tertiary, Color.White, 0.42f)
+            VoiceCallState.LISTENING -> lerp(colorScheme.primary, Color.White, 0.45f)
+            VoiceCallState.RETRIEVING_MEMORY -> lerp(colorScheme.tertiary, Color.White, 0.45f)
+            VoiceCallState.THINKING -> lerp(colorScheme.secondary, Color.White, 0.4f)
+            VoiceCallState.MICROPHONE_ERROR -> colorScheme.errorContainer
+            else -> lerp(colorScheme.primary, Color.White, 0.35f)
         },
         animationSpec = tween(420),
         label = "orb_core_color"

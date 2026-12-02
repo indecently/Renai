@@ -33,6 +33,7 @@ import com.birkneo.Renai.ui.theme.AppIcons
 import com.birkneo.Renai.ui.theme.RenaiMotion
 import com.birkneo.Renai.ui.theme.RenaiSharedKeys
 import com.birkneo.Renai.ui.theme.renaiElasticPress
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import com.birkneo.Renai.ui.theme.renaiSharedCapsuleBounds
 import com.birkneo.Renai.ui.theme.renaiSkipToLookaheadSize
 import com.birkneo.Renai.ui.theme.renaiStaggeredCapsuleEntrance
@@ -134,7 +135,7 @@ fun ChatSettingsScreen(
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 // Header Space (Status Bar + Header Height + Gap)
                 item(key = "header_spacer") { Spacer(modifier = Modifier.statusBarsPadding().height(84.dp)) }
@@ -479,38 +480,44 @@ fun ChatSettingsScreen(
                     .align(Alignment.TopStart)
                     .renaiSharedCapsuleBounds(
                         key = RenaiSharedKeys.chatSettingsIsland(sessionId),
-                        clipCornerRadius = 24.dp,
+                        clipCornerRadius = 28.dp,
                         zIndexInOverlay = 3f
+                    )
+                    .renaiOrbitalBorder(
+                        isPill = true,
+                        borderWidth = 1.1.dp,
+                        baseAlpha = 0.16f,
+                        glowAlpha = 0.40f
                     ),
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
-                border = androidx.compose.foundation.BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                ),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
                 tonalElevation = 2.dp
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .renaiSkipToLookaheadSize()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .padding(start = 8.dp, end = 16.dp, top = 7.dp, bottom = 7.dp)
                 ) {
-                    IconButton(
+                    Surface(
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             onBack()
                         },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.8f),
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(36.dp)
                             .renaiElasticPress(0.88f)
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(

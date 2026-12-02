@@ -1,6 +1,5 @@
 package com.birkneo.Renai.ui.isolates.components
 
-import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Spring
@@ -9,22 +8,20 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.birkneo.Renai.ui.theme.AppIcons
-import com.birkneo.Renai.ui.theme.DarkColorScheme
-import com.birkneo.Renai.ui.theme.LightColorScheme
 import com.birkneo.Renai.ui.theme.RenaiSharedKeys
 import com.birkneo.Renai.ui.theme.renaiElasticPress
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import com.birkneo.Renai.ui.theme.renaiSharedCapsuleBounds
 import kotlinx.coroutines.delay
 
@@ -40,8 +37,6 @@ fun FabMenu(
     onImportConversationArchive: () -> Unit = {}
 ) {
     val view = LocalView.current
-    val context = LocalContext.current
-    val isDark = isSystemInDarkTheme()
     var isFabExpanded by remember { mutableStateOf(false) }
 
     // Pre-allocated session IDs so the Regular Chat & Incognito Chat pills can bind
@@ -50,22 +45,32 @@ fun FabMenu(
     val pendingIncognitoSessionId = remember { java.util.UUID.randomUUID().toString() }
     var launchingIncognito by remember { mutableStateOf<Boolean?>(null) }
 
-    val menuColorScheme = remember(isDark) {
-        if (isDark) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicLightColorScheme(context) else LightColorScheme
-        } else {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamicDarkColorScheme(context) else DarkColorScheme
-        }
-    }
-
     val rotation by animateFloatAsState(
         targetValue = if (isFabExpanded) 45f else 0f,
         animationSpec = spring(dampingRatio = 0.58f, stiffness = 360f),
         label = "FabRotation"
     )
 
+    val fabContainerColor by animateColorAsState(
+        targetValue = when {
+            isGenerating -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            isFabExpanded -> MaterialTheme.colorScheme.surfaceContainerHighest
+            else -> MaterialTheme.colorScheme.primaryContainer
+        },
+        label = "FabContainerColor"
+    )
+
+    val fabContentColor by animateColorAsState(
+        targetValue = when {
+            isGenerating -> MaterialTheme.colorScheme.outline
+            isFabExpanded -> MaterialTheme.colorScheme.onSurface
+            else -> MaterialTheme.colorScheme.onPrimaryContainer
+        },
+        label = "FabContentColor"
+    )
+
     val alignment = if (bottomSearchBar) Alignment.BottomCenter else Alignment.BottomEnd
-    val baseBottomPadding = if (bottomSearchBar) 92.dp else 16.dp
+    val baseBottomPadding = if (bottomSearchBar) 92.dp else 18.dp
 
     val cascadeEnter = slideInVertically(
         initialOffsetY = { it / 2 },
@@ -89,7 +94,7 @@ fun FabMenu(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.28f))
+                    .background(Color.Black.copy(alpha = 0.30f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -107,10 +112,10 @@ fun FabMenu(
         ) {
             Column(
                 horizontalAlignment = if (bottomSearchBar) Alignment.CenterHorizontally else Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .align(alignment)
-                    .padding(bottom = baseBottomPadding + 72.dp)
+                    .padding(bottom = baseBottomPadding + 74.dp)
             ) {
                 var showSecond by remember { mutableStateOf(false) }
                 var showThird by remember { mutableStateOf(false) }
@@ -119,13 +124,13 @@ fun FabMenu(
 
                 LaunchedEffect(isFabExpanded) {
                     if (isFabExpanded) {
-                        delay(55)
+                        delay(45)
                         showSecond = true
-                        delay(55)
+                        delay(45)
                         showThird = true
-                        delay(55)
+                        delay(45)
                         showFourth = true
-                        delay(55)
+                        delay(45)
                         showFifth = true
                     } else {
                         showSecond = false
@@ -143,8 +148,9 @@ fun FabMenu(
                     ExtendedFabItem(
                         label = "Import Chat Archive",
                         icon = AppIcons.Upload,
-                        containerColor = menuColorScheme.secondaryContainer,
-                        contentColor = menuColorScheme.onSecondaryContainer,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        phaseOffsetDegrees = 200f,
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             isFabExpanded = false
@@ -162,8 +168,9 @@ fun FabMenu(
                         ExtendedFabItem(
                             label = "Workspace",
                             icon = AppIcons.Code,
-                            containerColor = menuColorScheme.tertiary,
-                            contentColor = menuColorScheme.onTertiary,
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            phaseOffsetDegrees = 150f,
                             onClick = {
                                 view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                 isFabExpanded = false
@@ -181,8 +188,9 @@ fun FabMenu(
                     ExtendedFabItem(
                         label = "Image Studio",
                         icon = AppIcons.Image,
-                        containerColor = menuColorScheme.tertiaryContainer,
-                        contentColor = menuColorScheme.onTertiaryContainer,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        phaseOffsetDegrees = 100f,
                         onClick = {
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             isFabExpanded = false
@@ -199,8 +207,9 @@ fun FabMenu(
                     ExtendedFabItem(
                         label = "Incognito Chat",
                         icon = AppIcons.VisibilityOff,
-                        containerColor = menuColorScheme.secondary,
-                        contentColor = menuColorScheme.onSecondary,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        phaseOffsetDegrees = 50f,
                         modifier = Modifier.renaiSharedCapsuleBounds(
                             key = RenaiSharedKeys.sessionContainer(pendingIncognitoSessionId),
                             clipCornerRadius = 28.dp,
@@ -224,8 +233,9 @@ fun FabMenu(
                     ExtendedFabItem(
                         label = "Regular Chat",
                         icon = AppIcons.ChatOutline,
-                        containerColor = menuColorScheme.primary,
-                        contentColor = menuColorScheme.onPrimary,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        phaseOffsetDegrees = 0f,
                         modifier = Modifier.renaiSharedCapsuleBounds(
                             key = RenaiSharedKeys.sessionContainer(pendingRegularSessionId),
                             clipCornerRadius = 28.dp,
@@ -242,27 +252,42 @@ fun FabMenu(
                 }
             }
 
-            FloatingActionButton(
+            // SmoothPillyPilly Circular Capsule FAB with orbital ring
+            Surface(
                 onClick = {
                     if (!isGenerating) {
                         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         isFabExpanded = !isFabExpanded
                     }
                 },
+                shape = CircleShape,
+                color = fabContainerColor,
+                contentColor = fabContentColor,
+                shadowElevation = 8.dp,
+                tonalElevation = 4.dp,
                 modifier = Modifier
                     .align(alignment)
                     .padding(bottom = baseBottomPadding)
-                    .renaiElasticPress(0.90f),
-                containerColor = if (isGenerating) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                else if (isFabExpanded) MaterialTheme.colorScheme.surfaceVariant else menuColorScheme.primary,
-                contentColor = if (isGenerating) MaterialTheme.colorScheme.outline
-                else if (isFabExpanded) MaterialTheme.colorScheme.onSurfaceVariant else menuColorScheme.onPrimary
+                    .size(58.dp)
+                    .renaiElasticPress(0.90f, enabled = !isGenerating)
+                    .renaiOrbitalBorder(
+                        isCircle = true,
+                        borderWidth = 1.5.dp,
+                        baseAlpha = 0.22f,
+                        glowAlpha = if (isGenerating) 0.18f else 0.62f,
+                        phaseOffsetDegrees = 30f,
+                        enabled = !isGenerating
+                    )
             ) {
-                Icon(
-                    AppIcons.Add,
-                    contentDescription = "Create options",
-                    modifier = Modifier.rotate(rotation)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        AppIcons.Add,
+                        contentDescription = "Create options",
+                        modifier = Modifier
+                            .size(26.dp)
+                            .rotate(rotation)
+                    )
+                }
             }
         }
     }

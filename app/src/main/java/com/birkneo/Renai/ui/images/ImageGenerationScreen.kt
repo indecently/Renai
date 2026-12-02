@@ -9,8 +9,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
-import androidx.core.content.FileProvider
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,13 +18,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -32,56 +38,63 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileInputStream
-import java.util.UUID
 import com.birkneo.Renai.ai.ModelStatus
 import com.birkneo.Renai.ai.images.GeneratedImageRecord
 import com.birkneo.Renai.ai.images.resolveManagedGeneratedImageFile
 import com.birkneo.Renai.ui.chat.ChatViewModel
 import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.ui.theme.RenaiPillIconBadge
+import com.birkneo.Renai.ui.theme.renaiActiveCapsuleBorder
+import com.birkneo.Renai.ui.theme.renaiElasticPress
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,7 +103,8 @@ fun ImageGenerationScreen(
     onBack: () -> Unit
 ) {
     val view = LocalView.current
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val generationState by viewModel.localImageGenerationState.collectAsStateWithLifecycle()
@@ -102,6 +116,7 @@ fun ImageGenerationScreen(
     val selectedImage = generationState.generatedImages.firstOrNull { it.imagePath == selectedImagePath }
         ?: generationState.generatedImages.firstOrNull()
     val chatModelBusy = chatIsGenerating || modelStatus is ModelStatus.Loading
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     LaunchedEffect(generationState.generatedImages.firstOrNull()?.createdAt) {
         generationState.generatedImages.firstOrNull()?.let { selectedImagePath = it.imagePath }
@@ -110,332 +125,653 @@ fun ImageGenerationScreen(
     BackHandler(onBack = onBack)
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Image Studio", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            "On-device creation",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
+        containerColor = colorScheme.background,
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding()
             )
         }
-    ) { padding ->
+    ) { innerPadding ->
         Box(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().widthIn(max = 860.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 860.dp),
                 state = listState,
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 32.dp),
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = statusBarTop + 86.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 32.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-            item(key = "image_intro") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(52.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(26.dp))
-                            }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                "Create something new",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                "Describe an image and generate it on this device. Your prompt stays here.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "image_model") {
-                ModelSetupCard(
-                    isInstalled = generationState.modelInstalled,
-                    isGenerating = generationState.isGenerating,
-                    isDownloading = generationState.isDownloading,
-                    isInstalling = generationState.isInstalling,
-                    downloadProgress = generationState.downloadProgress,
-                    onDownload = {
-                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        viewModel.downloadLocalImageModel()
-                    },
-                    onCancelDownload = {
-                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        viewModel.cancelLocalImageModelDownload()
-                    },
-                    onRemove = {
-                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        viewModel.removeLocalImageModel()
-                    }
-                )
-            }
-
-            item(key = "image_prompt") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("Describe your image", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Start with an idea",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(vertical = 2.dp)
-                        ) {
-                            items(
-                                listOf(
-                                    "Dreamlike landscape" to "A dreamlike landscape at golden hour, layered clouds, rich color, painterly detail",
-                                    "Editorial portrait" to "An expressive editorial portrait, soft window light, natural skin texture, refined composition",
-                                    "Miniature room" to "A cozy miniature reading room, isometric view, warm lamps, tiny books and plants",
-                                    "Retro travel poster" to "A vintage travel poster for a quiet coastal town, bold shapes, limited colors, aged paper"
-                                ),
-                                key = { it.first }
-                            ) { (label, starterPrompt) ->
-                                AssistChip(
-                                    onClick = {
-                                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                                        prompt = starterPrompt
-                                    },
-                                    label = { Text(label) }
-                                )
-                            }
-                        }
-                        OutlinedTextField(
-                            value = prompt,
-                            onValueChange = { prompt = it.take(2_000) },
-                            modifier = Modifier.fillMaxWidth(),
-                            minLines = 3,
-                            maxLines = 6,
-                            shape = RoundedCornerShape(20.dp),
-                            placeholder = { Text("A quiet cabin beneath a sky full of stars…") },
-                            supportingText = { Text("${prompt.length}/2,000") }
-                        )
-                        if (generationState.isGenerating) {
-                            Text(
-                                "Creating on device · ${(generationState.generationProgress * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            LinearProgressIndicator(
-                                progress = { generationState.generationProgress },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                                    viewModel.cancelLocalImageGeneration()
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(AppIcons.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.size(8.dp))
-                                Text("Stop generation")
-                            }
-                        } else {
-                            Button(
-                                onClick = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                                    viewModel.generateLocalImage(prompt)
-                                },
-                                enabled = generationState.modelInstalled && prompt.isNotBlank() && !chatModelBusy,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp)
-                            ) {
-                                Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(19.dp))
-                                Spacer(Modifier.size(9.dp))
-                                Text("Generate image")
-                            }
-                            if (chatModelBusy) {
-                                Text(
-                                    "Finish the current chat response before starting image generation.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            generationState.error?.let { error ->
-                item(key = "image_error") {
-                    Card(
+                item(key = "image_intro") {
+                    Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                        shape = RoundedCornerShape(32.dp),
+                        color = colorScheme.primaryContainer.copy(alpha = 0.52f),
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.16f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            Text(
-                                error,
-                                modifier = Modifier.weight(1f),
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall
+                            RenaiPillIconBadge(
+                                icon = AppIcons.Image,
+                                size = 50.dp,
+                                iconSize = 24.dp,
+                                containerColor = colorScheme.primary,
+                                iconTint = colorScheme.onPrimary,
+                                phaseOffsetDegrees = 40f
                             )
-                            TextButton(onClick = { viewModel.clearLocalImageGenerationError() }) {
-                                Text("Dismiss")
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Create something new",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "Describe an image and generate it locally. Your prompt stays on this device.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colorScheme.onPrimaryContainer.copy(alpha = 0.84f)
+                                )
                             }
                         }
                     }
                 }
-            }
 
-            item(key = "image_output_title") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Your images", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Saved privately on this device",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (generationState.generatedImages.isNotEmpty()) {
-                        AssistChip(
-                            onClick = {},
-                            label = { Text("${generationState.generatedImages.size} recent") },
-                            leadingIcon = { Icon(AppIcons.Storage, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        )
-                    }
+                item(key = "image_model") {
+                    ModelSetupCard(
+                        isInstalled = generationState.modelInstalled,
+                        isGenerating = generationState.isGenerating,
+                        isDownloading = generationState.isDownloading,
+                        isInstalling = generationState.isInstalling,
+                        downloadProgress = generationState.downloadProgress,
+                        onDownload = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            viewModel.downloadLocalImageModel()
+                        },
+                        onCancelDownload = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            viewModel.cancelLocalImageModelDownload()
+                        },
+                        onRemove = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            viewModel.removeLocalImageModel()
+                        }
+                    )
                 }
-            }
 
-            item(key = "image_preview") {
-                if (selectedImage != null) {
-                    GeneratedImagePreview(
-                        image = selectedImage,
-                        onUsePrompt = {
-                            prompt = selectedImage.prompt
-                            scope.launch { listState.animateScrollToItem(2) }
-                        },
-                        onRepeat = {
-                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            viewModel.generateLocalImage(selectedImage.prompt, selectedImage.seed)
-                        },
-                        onSave = {
-                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        saveGeneratedImageToPictures(context, selectedImage.imagePath)
-                                    }
-                                    snackbarHostState.showSnackbar("Image saved to Pictures/Renai.")
-                                } catch (error: Exception) {
-                                    snackbarHostState.showSnackbar(
-                                        error.message ?: "Could not save this image."
+                item(key = "image_prompt") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .renaiActiveCapsuleBorder(
+                                active = generationState.isGenerating,
+                                primaryColor = colorScheme.primary,
+                                secondaryColor = colorScheme.tertiary,
+                                cornerRadius = 32.dp,
+                                borderWidth = 1.6.dp
+                            ),
+                        shape = RoundedCornerShape(32.dp),
+                        color = colorScheme.surfaceContainerHigh,
+                        border = if (generationState.isGenerating) {
+                            null
+                        } else {
+                            BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.42f))
+                        }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Describe your image",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Start with an idea",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colorScheme.surfaceContainerHighest
+                                ) {
+                                    Text(
+                                        text = "${prompt.length}/2,000",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
                             }
-                        },
-                        onShare = {
-                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            runCatching { shareGeneratedImage(context, selectedImage.imagePath) }
-                                .onFailure { error ->
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            error.message ?: "Could not share this image."
+
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp)
+                            ) {
+                                items(
+                                    listOf(
+                                        "Dreamlike landscape" to "A dreamlike landscape at golden hour, layered clouds, rich color, painterly detail",
+                                        "Editorial portrait" to "An expressive editorial portrait, soft window light, natural skin texture, refined composition",
+                                        "Miniature room" to "A cozy miniature reading room, isometric view, warm lamps, tiny books and plants",
+                                        "Retro travel poster" to "A vintage travel poster for a quiet coastal town, bold shapes, limited colors, aged paper"
+                                    ),
+                                    key = { it.first }
+                                ) { (label, starterPrompt) ->
+                                    val isSelectedIdea = prompt == starterPrompt
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isSelectedIdea) {
+                                            colorScheme.primaryContainer
+                                        } else {
+                                            colorScheme.surfaceContainerHighest.copy(alpha = 0.78f)
+                                        },
+                                        border = BorderStroke(
+                                            width = 1.dp,
+                                            color = if (isSelectedIdea) {
+                                                colorScheme.primary.copy(alpha = 0.45f)
+                                            } else {
+                                                colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .renaiElasticPress()
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                                prompt = starterPrompt
+                                            }
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isSelectedIdea) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isSelectedIdea) {
+                                                colorScheme.onPrimaryContainer
+                                            } else {
+                                                colorScheme.onSurface
+                                            },
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                         )
                                     }
                                 }
-                                .onSuccess { shareIntent ->
-                                    runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share image")) }
-                                        .onFailure {
-                                            scope.launch { snackbarHostState.showSnackbar("No app could open the share menu.") }
-                                        }
-                                }
-                        },
-                        onDelete = {
-                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            viewModel.deleteGeneratedImage(selectedImage.imagePath)
-                        }
-                    )
-                } else {
-                    EmptyImagePreview()
-                }
-            }
+                            }
 
-            if (generationState.generatedImages.isNotEmpty()) {
-                item(key = "image_history") {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(vertical = 2.dp)
-                    ) {
-                        items(generationState.generatedImages, key = { it.imagePath }) { image ->
-                            val selected = image.imagePath == selectedImage?.imagePath
+                            // Sculpted Material Neo Prompt Capsule
                             Surface(
-                                modifier = Modifier
-                                    .size(78.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable {
-                                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                                        selectedImagePath = image.imagePath
-                                    },
-                                shape = RoundedCornerShape(18.dp),
-                                border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-                                color = MaterialTheme.colorScheme.surfaceVariant
+                                shape = RoundedCornerShape(26.dp),
+                                color = colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (prompt.isNotBlank()) {
+                                        colorScheme.primary.copy(alpha = 0.35f)
+                                    } else {
+                                        colorScheme.outlineVariant.copy(alpha = 0.42f)
+                                    }
+                                ),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                AsyncImage(
-                                    model = image.imagePath,
-                                    contentDescription = image.prompt,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 76.dp, max = 144.dp)
+                                    ) {
+                                        if (prompt.isEmpty()) {
+                                            Text(
+                                                text = "A quiet cabin beneath a sky full of stars…",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = prompt,
+                                            onValueChange = { prompt = it.take(2_000) },
+                                            enabled = !generationState.isGenerating,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                color = colorScheme.onSurface
+                                            ),
+                                            cursorBrush = SolidColor(colorScheme.primary),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    if (prompt.isNotEmpty() && !generationState.isGenerating) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = colorScheme.surfaceContainerHighest,
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .renaiElasticPress()
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                                    prompt = ""
+                                                }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Clear prompt",
+                                                    tint = colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (generationState.isGenerating) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Creating on device",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colorScheme.onSurfaceVariant
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "${(generationState.generationProgress * 100).toInt()}%",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { generationState.generationProgress },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(CircleShape),
+                                        trackColor = colorScheme.surfaceContainerHighest,
+                                        drawStopIndicator = {}
+                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                            viewModel.cancelLocalImageGeneration()
+                                        },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = colorScheme.errorContainer,
+                                            contentColor = colorScheme.onErrorContainer
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 50.dp)
+                                            .renaiElasticPress()
+                                    ) {
+                                        Icon(AppIcons.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.size(8.dp))
+                                        Text("Stop generation", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            } else {
+                                val canGenerate = generationState.modelInstalled && prompt.isNotBlank() && !chatModelBusy
+                                Button(
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                        viewModel.generateLocalImage(prompt)
+                                    },
+                                    enabled = canGenerate,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .renaiElasticPress(enabled = canGenerate)
+                                        .then(
+                                            if (canGenerate) {
+                                                Modifier.renaiOrbitalBorder(
+                                                    isPill = true,
+                                                    primaryColor = colorScheme.primary,
+                                                    secondaryColor = colorScheme.tertiary,
+                                                    glowAlpha = 0.45f,
+                                                    phaseOffsetDegrees = 180f
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                ) {
+                                    Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(19.dp))
+                                    Spacer(Modifier.size(9.dp))
+                                    Text("Generate image", fontWeight = FontWeight.SemiBold)
+                                }
+                                if (chatModelBusy) {
+                                    Text(
+                                        text = "Finish the current chat response before starting image generation.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                generationState.error?.let { error ->
+                    item(key = "image_error") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(24.dp),
+                            color = colorScheme.errorContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = error,
+                                    modifier = Modifier.weight(1f),
+                                    color = colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall
                                 )
+                                FilledTonalButton(
+                                    onClick = { viewModel.clearLocalImageGenerationError() },
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Dismiss", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "image_output_title") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Your images",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Saved privately on this device",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (generationState.generatedImages.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.secondaryContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        AppIcons.Storage,
+                                        contentDescription = null,
+                                        tint = colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "${generationState.generatedImages.size} recent",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "image_preview") {
+                    if (selectedImage != null) {
+                        GeneratedImagePreview(
+                            image = selectedImage,
+                            onUsePrompt = {
+                                prompt = selectedImage.prompt
+                                scope.launch { listState.animateScrollToItem(2) }
+                            },
+                            onRepeat = {
+                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                viewModel.generateLocalImage(selectedImage.prompt, selectedImage.seed)
+                            },
+                            onSave = {
+                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            saveGeneratedImageToPictures(context, selectedImage.imagePath)
+                                        }
+                                        snackbarHostState.showSnackbar("Image saved to Pictures/Renai.")
+                                    } catch (error: Exception) {
+                                        snackbarHostState.showSnackbar(
+                                            error.message ?: "Could not save this image."
+                                        )
+                                    }
+                                }
+                            },
+                            onShare = {
+                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                runCatching { shareGeneratedImage(context, selectedImage.imagePath) }
+                                    .onFailure { error ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                error.message ?: "Could not share this image."
+                                            )
+                                        }
+                                    }
+                                    .onSuccess { shareIntent ->
+                                        runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share image")) }
+                                            .onFailure {
+                                                scope.launch { snackbarHostState.showSnackbar("No app could open the share menu.") }
+                                            }
+                                    }
+                            },
+                            onDelete = {
+                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                viewModel.deleteGeneratedImage(selectedImage.imagePath)
+                            }
+                        )
+                    } else {
+                        EmptyImagePreview()
+                    }
+                }
+
+                if (generationState.generatedImages.isNotEmpty()) {
+                    item(key = "image_history") {
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(vertical = 4.dp)
+                        ) {
+                            items(generationState.generatedImages, key = { it.imagePath }) { image ->
+                                val selected = image.imagePath == selectedImage?.imagePath
+                                Surface(
+                                    modifier = Modifier
+                                        .size(76.dp)
+                                        .renaiElasticPress()
+                                        .then(
+                                            if (selected) {
+                                                Modifier.renaiOrbitalBorder(
+                                                    isCircle = true,
+                                                    borderWidth = 2.dp,
+                                                    primaryColor = colorScheme.primary,
+                                                    secondaryColor = colorScheme.tertiary,
+                                                    glowAlpha = 0.72f
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                            selectedImagePath = image.imagePath
+                                        },
+                                    shape = CircleShape,
+                                    border = if (selected) {
+                                        BorderStroke(2.dp, colorScheme.primary)
+                                    } else {
+                                        BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                    },
+                                    color = colorScheme.surfaceVariant
+                                ) {
+                                    AsyncImage(
+                                        model = image.imagePath,
+                                        contentDescription = image.prompt,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+
+            // Floating Material Neo SmoothPillyPilly Top Header Capsule
+            val studioStatusText = when {
+                generationState.isGenerating -> "Creating"
+                generationState.modelInstalled -> "Offline"
+                else -> "Setup"
+            }
+            val studioStatusBg = when {
+                generationState.isGenerating -> colorScheme.primaryContainer
+                generationState.modelInstalled -> colorScheme.secondaryContainer
+                else -> colorScheme.surfaceContainerHighest
+            }
+            val studioStatusFg = when {
+                generationState.isGenerating -> colorScheme.onPrimaryContainer
+                generationState.modelInstalled -> colorScheme.onSecondaryContainer
+                else -> colorScheme.onSurfaceVariant
+            }
+
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .widthIn(max = 860.dp)
+                    .fillMaxWidth()
+                    .renaiOrbitalBorder(
+                        isPill = true,
+                        primaryColor = colorScheme.primary,
+                        secondaryColor = colorScheme.tertiary,
+                        glowAlpha = 0.36f,
+                        phaseOffsetDegrees = 0f
+                    ),
+                shape = CircleShape,
+                color = colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                shadowElevation = 4.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    FilledTonalIconButton(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            onBack()
+                        },
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = colorScheme.surfaceContainerHighest,
+                            contentColor = colorScheme.onSurface
+                        ),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .renaiElasticPress()
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Image Studio",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onSurface
+                        )
+                        Text(
+                            text = "On-device creation",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = studioStatusBg
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(studioStatusFg)
+                            )
+                            Text(
+                                text = studioStatusText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = studioStatusFg
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -452,63 +788,133 @@ private fun ModelSetupCard(
     onCancelDownload: () -> Unit,
     onRemove: () -> Unit
 ) {
-    Card(
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        shape = RoundedCornerShape(28.dp),
+        color = colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.42f))
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(
-                    if (isInstalled) AppIcons.Check else AppIcons.Download,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                RenaiPillIconBadge(
+                    icon = if (isInstalled) AppIcons.Check else AppIcons.Download,
+                    size = 42.dp,
+                    iconSize = 20.dp,
+                    containerColor = if (isInstalled) {
+                        colorScheme.secondaryContainer
+                    } else {
+                        colorScheme.primaryContainer
+                    },
+                    iconTint = if (isInstalled) {
+                        colorScheme.onSecondaryContainer
+                    } else {
+                        colorScheme.onPrimaryContainer
+                    },
+                    phaseOffsetDegrees = 110f
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        if (isInstalled) "Local image model ready" else "Set up the local model",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                        text = if (isInstalled) "Local image model ready" else "Set up the local model",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colorScheme.onSurface
                     )
                     Text(
-                        if (isInstalled) "Generation runs offline on your device." else "One-time 2.1 GB model download.",
+                        text = if (isInstalled) "Generation runs offline on your device." else "One-time 2.1 GB model download.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
             }
 
             if (isDownloading) {
-                Text("Downloading · ${(downloadProgress * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
-                LinearProgressIndicator(progress = { downloadProgress }, modifier = Modifier.fillMaxWidth())
-                OutlinedButton(onClick = onCancelDownload, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Downloading model", style = MaterialTheme.typography.labelMedium)
+                    Surface(shape = CircleShape, color = colorScheme.primaryContainer) {
+                        Text(
+                            text = "${(downloadProgress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { downloadProgress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(CircleShape),
+                    trackColor = colorScheme.surfaceContainerHighest,
+                    drawStopIndicator = {}
+                )
+                FilledTonalButton(
+                    onClick = onCancelDownload,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .renaiElasticPress()
+                ) {
                     Text("Pause download")
                 }
             } else if (isInstalling) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Text("Installing model files…", style = MaterialTheme.typography.bodySmall)
                 }
             } else if (isInstalled) {
-                TextButton(
-                    onClick = onRemove,
-                    enabled = !isGenerating,
-                    modifier = Modifier.align(Alignment.End)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    Text("Remove model")
+                    FilledTonalButton(
+                        onClick = onRemove,
+                        enabled = !isGenerating,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colorScheme.surfaceContainerHigh,
+                            contentColor = colorScheme.onSurfaceVariant
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.renaiElasticPress(enabled = !isGenerating)
+                    ) {
+                        Text("Remove model", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             } else {
-                Button(onClick = onDownload, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+                Button(
+                    onClick = onDownload,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .renaiElasticPress()
+                        .renaiOrbitalBorder(isPill = true, glowAlpha = 0.42f)
+                ) {
                     Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
-                    Text("Download local model")
+                    Text("Download local model", fontWeight = FontWeight.SemiBold)
                 }
                 Text(
-                    "Allow 6.5 GB of free storage for download and installation. 8 GB RAM is recommended.",
+                    text = "Allow 6.5 GB of free storage for download and installation. 8 GB RAM is recommended.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -524,12 +930,17 @@ private fun GeneratedImagePreview(
     onShare: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Card(
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+        shape = RoundedCornerShape(32.dp),
+        color = colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.38f))
     ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             AsyncImage(
                 model = image.imagePath,
                 contentDescription = "Generated image: ${image.prompt}",
@@ -537,43 +948,135 @@ private fun GeneratedImagePreview(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 240.dp, max = 440.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(24.dp))
             )
+
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        image.prompt,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2
-                    )
-                    image.seed?.let { seed ->
-                        Text("Seed $seed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = image.prompt,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                image.seed?.let { seed ->
+                    Surface(
+                        shape = CircleShape,
+                        color = colorScheme.surfaceContainerHighest
+                    ) {
+                        Text(
+                            text = "Seed $seed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
                 }
-                TextButton(onClick = onUsePrompt) {
-                    Icon(AppIcons.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.size(4.dp))
-                    Text("Reuse")
-                }
-                if (image.seed != null) {
-                    IconButton(onClick = onRepeat) {
-                        Icon(AppIcons.Refresh, contentDescription = "Repeat generation with seed ${image.seed}")
+            }
+
+            // SmoothPillyPilly Preview Action Dock
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .renaiOrbitalBorder(
+                        isPill = true,
+                        primaryColor = colorScheme.primary,
+                        secondaryColor = colorScheme.secondary,
+                        baseAlpha = 0.12f,
+                        glowAlpha = 0.28f,
+                        phaseOffsetDegrees = 200f
+                    ),
+                shape = CircleShape,
+                color = colorScheme.surfaceContainerLow
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalButton(
+                        onClick = onUsePrompt,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.renaiElasticPress()
+                    ) {
+                        Icon(AppIcons.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Reuse", style = MaterialTheme.typography.labelMedium)
                     }
-                }
-                IconButton(onClick = onSave) {
-                    Icon(AppIcons.Download, contentDescription = "Save image to Pictures")
-                }
-                IconButton(onClick = onShare) {
-                    Icon(AppIcons.Share, contentDescription = "Share generated image")
-                }
-                TextButton(onClick = onDelete) {
-                    Icon(AppIcons.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.size(4.dp))
-                    Text("Delete")
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (image.seed != null) {
+                            FilledTonalIconButton(
+                                onClick = onRepeat,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .renaiElasticPress()
+                            ) {
+                                Icon(
+                                    AppIcons.Refresh,
+                                    contentDescription = "Repeat generation with seed ${image.seed}",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        FilledTonalIconButton(
+                            onClick = onSave,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .renaiElasticPress()
+                        ) {
+                            Icon(
+                                AppIcons.Download,
+                                contentDescription = "Save image to Pictures",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        FilledTonalIconButton(
+                            onClick = onShare,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .renaiElasticPress()
+                        ) {
+                            Icon(
+                                AppIcons.Share,
+                                contentDescription = "Share generated image",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        FilledTonalIconButton(
+                            onClick = onDelete,
+                            shape = CircleShape,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = colorScheme.errorContainer,
+                                contentColor = colorScheme.onErrorContainer
+                            ),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .renaiElasticPress()
+                        ) {
+                            Icon(
+                                AppIcons.Delete,
+                                contentDescription = "Delete generated image",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -626,33 +1129,43 @@ private fun saveGeneratedImageToPictures(context: Context, imagePath: String): U
 
 @Composable
 private fun EmptyImagePreview() {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
-        modifier = Modifier.fillMaxWidth().aspectRatio(1.18f),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1.18f),
+        shape = RoundedCornerShape(32.dp),
+        color = colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.42f))
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(24.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Surface(
-                modifier = Modifier.size(68.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(AppIcons.Image, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Text("Your next image starts here", style = MaterialTheme.typography.titleSmall)
+            RenaiPillIconBadge(
+                icon = AppIcons.Image,
+                size = 68.dp,
+                iconSize = 30.dp,
+                containerColor = colorScheme.secondaryContainer,
+                iconTint = colorScheme.onSecondaryContainer,
+                phaseOffsetDegrees = 90f
+            )
+            Spacer(Modifier.height(16.dp))
             Text(
-                "Generated images stay in Image Studio and are separate from your chats.",
-                modifier = Modifier.padding(top = 5.dp),
+                text = "Your next image starts here",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onSurface
+            )
+            Text(
+                text = "Generated images stay in Image Studio and are separate from your chats.",
+                modifier = Modifier.padding(top = 6.dp),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
         }
     }

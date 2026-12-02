@@ -26,6 +26,19 @@ object GemmaContainer {
     private val chatRepository = SingletonSlot<ChatRepository>()
     private val assistantInferenceManager = SingletonSlot<AssistantInferenceManager>()
     private val localImageGenerator = SingletonSlot<LocalImageGenerator>()
+    private val debugBridge = SingletonSlot<com.birkneo.Renai.debug.DebugRuntimeBridge>()
+    @Volatile
+    private var debugBridgeInstance: com.birkneo.Renai.debug.DebugRuntimeBridge? = null
+
+    fun getDebugBridge(context: Context): com.birkneo.Renai.debug.DebugRuntimeBridge {
+        return debugBridge.getOrCreate {
+            com.birkneo.Renai.debug.DebugBridgeFactory.create(context.applicationContext).also {
+                debugBridgeInstance = it
+            }
+        }
+    }
+
+    fun getDebugBridgeOrNull(): com.birkneo.Renai.debug.DebugRuntimeBridge? = debugBridgeInstance
 
     fun getLocalImageGenerator(context: Context): LocalImageGenerator {
         return localImageGenerator.getOrCreate { LocalImageGenerator(context.applicationContext) }

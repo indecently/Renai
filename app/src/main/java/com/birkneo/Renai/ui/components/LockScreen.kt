@@ -76,7 +76,7 @@ fun LockScreen(
                     retryAfterSeconds > 0 -> "Unlock Delayed"
                     unlockFailed -> "Incorrect Passcode"
                     password.isNotEmpty() -> "Passcode Ready"
-                    else -> "Dreadmire Guard Active"
+                    else -> "Screen Guard Active"
                 }
             )
             

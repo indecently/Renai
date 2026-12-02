@@ -155,7 +155,7 @@ fun AgentHubPane(
                                 cropFocusUpperBody = false
                             )
                             Text(
-                                text = "Dreadmire Coding Agent",
+                                text = "Renai Coding Agent",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary

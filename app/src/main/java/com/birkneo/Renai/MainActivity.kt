@@ -34,6 +34,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -55,6 +56,7 @@ import com.birkneo.Renai.ui.chat.discardActiveRecording
 import com.birkneo.Renai.ui.chat.selectSession
 import com.birkneo.Renai.ui.chat.createNewSession
 import com.birkneo.Renai.ui.chat.endVoiceCall
+import com.birkneo.Renai.ui.components.AppBootLoadingScreen
 import com.birkneo.Renai.ui.components.GlobalLoadingOverlay
 import com.birkneo.Renai.ui.components.LockScreen
 import com.birkneo.Renai.ui.isolates.IsolatesScreen
@@ -63,12 +65,16 @@ import com.birkneo.Renai.ui.navigation.Screen
 import com.birkneo.Renai.ui.onboarding.OnboardingScreen
 import com.birkneo.Renai.ui.settings.DeveloperScreen
 import com.birkneo.Renai.ui.settings.SettingsScreen
+import com.birkneo.Renai.ui.startup.AppStartupPhase
+import com.birkneo.Renai.ui.startup.StartupUiTarget
 import com.birkneo.Renai.ui.theme.LocalGemmaChatTheme
+import com.birkneo.Renai.ui.theme.LocalRenaiInferenceActive
 import com.birkneo.Renai.ui.theme.LocalRenaiSharedTransitionScope
 import com.birkneo.Renai.ui.theme.RenaiMotion
 import com.birkneo.Renai.ui.voice.VoiceCallScreen
 import com.birkneo.Renai.ui.workspace.WorkspaceScreen
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -135,6 +141,7 @@ class MainActivity : ComponentActivity() {
     // Automatically flushes caches if the system is low on RAM to prevent OOM
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        GemmaContainer.getDebugBridgeOrNull()?.emit("lifecycle", "trim_memory", "onTrimMemory(level=$level)")
         if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
             val inference = GemmaContainer.getGemmaInference(applicationContext)
             if (!inference.isConversationActive()) {
@@ -197,6 +204,16 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val isLockedState = lockEnabled == true && !isUnlocked && !isTransientUnlock
+                val startupPhase by remember(viewModel) {
+                    viewModel.startupState.map { it.phase }.distinctUntilChanged()
+                }.collectAsState(initial = AppStartupPhase.INITIALIZING_SYSTEM)
+
+                LaunchedEffect(startupPhase) {
+                    if (startupPhase == AppStartupPhase.STABILIZING) {
+                        repeat(2) { withFrameNanos { } }
+                        viewModel.notifyPostModelFramesSettled()
+                    }
+                }
 
                 Box(
                     modifier = Modifier
@@ -204,38 +221,52 @@ class MainActivity : ComponentActivity() {
                         .background(MaterialTheme.colorScheme.background)
                 ) {
                     if (lockEnabled != null) {
-                        AnimatedContent(
-                            targetState = isLockedState,
-                            transitionSpec = {
-                                (fadeIn(tween(300, easing = RenaiMotion.ExpressiveSpatialEasing)) +
-                                    scaleIn(
-                                        initialScale = 0.92f,
-                                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f)
-                                    )) togetherWith
-                                    (scaleOut(
-                                        targetScale = 1.06f,
-                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f)
-                                    ) + fadeOut(tween(220)))
-                            },
-                            label = "LockToAppMorph"
-                        ) { locked ->
-                            if (locked) {
-                                LockScreen(
-                                    onUnlock = { viewModel.verifyAndUnlock(it) },
-                                    getRetryRemainingMillis = { viewModel.getAppLockRetryRemainingMillis() },
-                                    onIncognitoChat = { viewModel.triggerIncognitoChat() }
-                                )
-                            } else {
-                                MainApp(
-                                    viewModel = viewModel,
-                                    intent = currentIntent,
-                                    isIntentConsumed = isIntentConsumed,
-                                    onIntentConsumed = { _assistantIntentConsumed.value = true }
-                                )
+                        CompositionLocalProvider(
+                            LocalRenaiInferenceActive provides (startupPhase == AppStartupPhase.LOADING_MODEL)
+                        ) {
+                            AnimatedContent(
+                                targetState = isLockedState,
+                                transitionSpec = {
+                                    (fadeIn(tween(300, easing = RenaiMotion.ExpressiveSpatialEasing)) +
+                                        scaleIn(
+                                            initialScale = 0.92f,
+                                            animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f)
+                                        )) togetherWith
+                                        (scaleOut(
+                                            targetScale = 1.06f,
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f)
+                                        ) + fadeOut(tween(220)))
+                                },
+                                label = "LockToAppMorph"
+                            ) { locked ->
+                                if (locked) {
+                                    LaunchedEffect(Unit) {
+                                        repeat(3) { withFrameNanos { } }
+                                        viewModel.notifyStartupUiSettled(StartupUiTarget.LOCK_SCREEN)
+                                    }
+                                    LockScreen(
+                                        onUnlock = { viewModel.verifyAndUnlock(it) },
+                                        getRetryRemainingMillis = { viewModel.getAppLockRetryRemainingMillis() },
+                                        onIncognitoChat = { viewModel.triggerIncognitoChat() }
+                                    )
+                                } else {
+                                    MainApp(
+                                        viewModel = viewModel,
+                                        intent = currentIntent,
+                                        isIntentConsumed = isIntentConsumed,
+                                        onIntentConsumed = { _assistantIntentConsumed.value = true }
+                                    )
+                                }
                             }
                         }
                     }
-                    GlobalLoadingOverlay(statusFlow = viewModel.modelStatus)
+                    GlobalLoadingOverlay(
+                        statusFlow = viewModel.modelStatus,
+                        startupStateFlow = viewModel.startupState
+                    )
+                    AppBootLoadingScreen(
+                        startupStateFlow = viewModel.startupState
+                    )
                 }
             }
         }
@@ -279,6 +310,49 @@ fun MainApp(
     }
 
     val backStack = rememberNavBackStack(startScreen)
+    LaunchedEffect(startScreen) {
+        repeat(3) { withFrameNanos { } }
+        viewModel.notifyStartupUiSettled(StartupUiTarget.MAIN_APP)
+    }
+    val debugBridge = remember { GemmaContainer.getDebugBridge(context) }
+    androidx.compose.runtime.DisposableEffect(viewModel, backStack) {
+        val componentActivity = context as? ComponentActivity
+        if (componentActivity != null) {
+            com.birkneo.Renai.debug.DebugHostBinder.attach(
+                activity = componentActivity,
+                viewModel = viewModel,
+                navigateToRoute = { route, sessionId ->
+                    val resolvedSessionId = sessionId?.takeIf { it.isNotBlank() } ?: viewModel.currentSessionId
+                    val target: Screen? = when (route.lowercase(java.util.Locale.ROOT)) {
+                        "isolates" -> Screen.Isolates
+                        "chat" -> resolvedSessionId?.let { Screen.Chat(it) }
+                        "settings" -> Screen.Settings
+                        "chatsettings" -> resolvedSessionId?.let { Screen.ChatSettings(it) }
+                        "onboarding" -> Screen.Onboarding
+                        "developer" -> Screen.Developer
+                        "workspace" -> Screen.Workspace
+                        "imagegeneration" -> Screen.ImageGeneration
+                        "voicecall" -> resolvedSessionId?.let { Screen.VoiceCall(it) }
+                        else -> null
+                    }
+                    if (target != null) {
+                        if (target is Screen.Chat) viewModel.selectSession(target.sessionId)
+                        backStack.add(target)
+                        true
+                    } else false
+                },
+                navigateBack = {
+                    if (backStack.size > 1) {
+                        backStack.removeAt(backStack.lastIndex)
+                        true
+                    } else false
+                },
+                currentRouteProvider = { backStack.lastOrNull()?.toString() ?: "Unknown" },
+                setUnlockedProvider = { unlocked -> viewModel.setUnlocked(unlocked) }
+            )
+        }
+        onDispose { }
+    }
 
     // Digital Assistant Overlay & Handoff Trigger Logic
     LaunchedEffect(intent, isIntentConsumed, onboardingCompleted, modelPath) {
@@ -575,5 +649,9 @@ fun MainApp(
                 }
             )
         }
+
+        debugBridge.OverlayHost(
+            currentRoute = backStack.lastOrNull()?.toString() ?: "Unknown"
+        )
     }
 }

@@ -24,7 +24,7 @@ fun OnboardingPage(
     description: String,
     warning: String? = null,
     mascotState: DreadmireAnimationState = DreadmireAnimationState.WAVING,
-    statusBadgeText: String? = "Dreadmire Companion"
+    statusBadgeText: String? = "On-Device Companion"
 ) {
     Column(
         modifier = Modifier

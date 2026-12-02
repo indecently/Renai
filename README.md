@@ -2,7 +2,7 @@
 
 An Android AI assistant with on-device models, conversational voice, memory, web tools, and a coding workspace.
 
-**Version:** 0.8.0.2 · **Status:** In development · **License:** GPLv3
+**Version:** 0.8.1.0 · **Status:** In development · **License:** GPLv3
 
 ## Features
 
@@ -42,6 +42,8 @@ Open this repository in Android Studio, select JDK 21, and let Gradle sync. The 
 ```
 
 The debug APK is generated under `app/build/outputs/apk/debug/`.
+
+The debug variant can connect to the desktop Renai DevTools companion for local runtime inspection and device checks. See the [DevTools guide](tooling/renai-devtools/README.md) for setup and commands.
 
 - [Developer guide](DEVELOPERS.md): build workflow, conventions, and validation.
 - [Architecture](docs/architecture.md): component responsibilities and data flow.

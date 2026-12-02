@@ -594,7 +594,7 @@ fun MiniBrowserSheet(
                                         ) {
                                             Icon(
                                                 imageVector = AppIcons.Send,
-                                                contentDescription = "Send Page to Dreadmire",
+                                                contentDescription = "Send Page to Chat",
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(18.dp)
                                             )

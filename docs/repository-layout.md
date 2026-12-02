@@ -10,6 +10,7 @@ Keep the root focused on app entry documentation, licensing, and Android build c
 | `DEVELOPERS.md` | Development workflow and engineering conventions |
 | `CHANGELOG.md` | Release and development history |
 | `docs/` | Architecture and repository documentation |
+| `tooling/renai-devtools/` | Separate Kotlin/JVM desktop companion for the debug runtime bridge |
 | `app/` | Android source, resources, assets, and tests |
 | `gradle/`, `gradlew`, `gradlew.bat` | Gradle wrapper and dependency catalog |
 | `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties` | Shared build configuration |
@@ -33,9 +34,13 @@ All Kotlin packages are rooted at `app/src/main/java/com/birkneo/Renai/`.
 | `ui/images/` | Dedicated image-generation screen and its shared ViewModel operations |
 | `ui/isolates/`, `ui/settings/`, `ui/onboarding/` | Session list, settings, onboarding |
 | `ui/mascot/`, `ui/personalization/`, `ui/theme/` | Mascot rendering, backgrounds, visual theme |
+| `ui/startup/` | Cold-start phase and model auto-load policy |
+| `debug/` | Shared debug bridge contracts and debug fault hooks |
 | `settings/`, `service/`, `di/`, `util/` | Preferences, Android services, dependency assembly, media helpers |
 
 JVM tests live under `app/src/test/`; Android device tests live under `app/src/androidTest/`. Runtime resources and shipped model/mascot assets belong under `app/src/main/res/` and `app/src/main/assets/`.
+
+Variant-specific debug infrastructure is under `app/src/debug/`; `app/src/release/` contains release-safe bridge substitutes. The separate desktop companion has its own Gradle settings and tests under `tooling/renai-devtools/` and is run with the root Gradle wrapper using `-p tooling/renai-devtools`.
 
 ## Generated and local files
 

@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## v0.8.1.0: Your Phone's Tiny Overachiever
 
+- Add an ordered cold-start flow that waits for persisted lock state and initial UI frames before loading the saved local model, then lets the UI stabilize before removing the boot surface.
+- Add shared capsule-border, sheen, and motion helpers and refresh chat, session-list, workspace, voice, settings, onboarding, and Image Studio surfaces around them.
+- Add a debug-only runtime bridge with structured events, lock-order spans, prompt-budget and retrieval diagnostics, an in-app HUD, and authenticated local RPC. Release builds use an inert bridge.
+- Add the Kotlin/JVM Renai DevTools companion with ADB forwarding, a loopback web workbench, CLI RPC/event streaming, device-side verification suites, and synthetic WAV staging.
+- Add startup-policy, debug-bridge, and local image-generator compatibility coverage.
 - Set the Android app label to `Renai`; the application ID and Kotlin namespace are `com.birkneo.Renai`.
 - Add a per-session continuity digest checked after each successful main-chat assistant response. Once at least 8 eligible messages remain outside the newest 24, up to 12 are compacted and a persisted timestamp/message-ID cursor tracks progress. The digest is stored separately from long-term memory and retrieval; Room migration 9→10 adds its text and cursor fields.
 - Scale the number of retrieved memory facts, prior exchanges, workspace chunks, and workspace context size with the active engine context window.

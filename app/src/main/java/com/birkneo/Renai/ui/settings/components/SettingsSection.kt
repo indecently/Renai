@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -27,7 +28,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.birkneo.Renai.ui.theme.RenaiMotion
+import com.birkneo.Renai.ui.theme.RenaiPillIconBadge
 import com.birkneo.Renai.ui.theme.renaiElasticPress
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
+import kotlin.math.abs
 
 @Composable
 fun SettingsSection(
@@ -45,32 +49,59 @@ fun SettingsSection(
         label = "ChevronRotation"
     )
 
-    val containerAlpha by animateFloatAsState(
-        targetValue = if (expanded) 0.42f else 0.30f,
-        animationSpec = tween(240),
-        label = "SectionContainerAlpha"
-    )
+    val phaseOffset = remember(title) { (abs(title.hashCode()) % 360).toFloat() }
 
-    val borderColor by animateColorAsState(
+    val containerColor by animateColorAsState(
         targetValue = if (expanded) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
         } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.80f)
         },
         animationSpec = tween(240),
-        label = "SectionBorderColor"
+        label = "SectionContainerColor"
+    )
+
+    val badgeContainerColor by animateColorAsState(
+        targetValue = if (expanded) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.86f)
+        },
+        animationSpec = tween(240),
+        label = "SectionBadgeColor"
+    )
+
+    val badgeIconTint by animateColorAsState(
+        targetValue = if (expanded) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        animationSpec = tween(240),
+        label = "SectionBadgeTint"
+    )
+
+    val cornerRadius by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (expanded) 34.dp else 44.dp,
+        animationSpec = tween(240),
+        label = "SectionCornerRadius"
     )
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .renaiOrbitalBorder(
+                cornerRadius = cornerRadius,
+                isPill = !expanded,
+                borderWidth = 1.dp,
+                baseAlpha = if (expanded) 0.16f else 0.12f,
+                glowAlpha = if (expanded) 0.40f else 0.28f,
+                phaseOffsetDegrees = phaseOffset
+            )
             .animateContentSize(animationSpec = RenaiMotion.FluidSizeSpring),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = containerAlpha),
-        border = androidx.compose.foundation.BorderStroke(
-            width = 1.dp,
-            color = borderColor
-        )
+        shape = RoundedCornerShape(cornerRadius),
+        color = containerColor,
+        tonalElevation = if (expanded) 2.dp else 0.dp
     ) {
         Column(
             modifier = Modifier.padding(20.dp)
@@ -91,21 +122,26 @@ fun SettingsSection(
                         } else Modifier
                     )
             ) {
-                Icon(
-                    imageVector = icon,
+                RenaiPillIconBadge(
+                    icon = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .size(24.dp)
-                        .then(
-                            if (onIconLongClick != null) {
-                                Modifier.pointerInput(Unit) {
-                                    detectTapGestures(
-                                        onLongPress = { onIconLongClick() }
-                                    )
-                                }
-                            } else Modifier
-                        )
+                    size = 40.dp,
+                    iconSize = 20.dp,
+                    containerColor = badgeContainerColor,
+                    iconTint = badgeIconTint,
+                    borderWidth = 1.1.dp,
+                    baseAlpha = 0.16f,
+                    glowAlpha = if (expanded) 0.48f else 0.30f,
+                    phaseOffsetDegrees = phaseOffset + 90f,
+                    modifier = Modifier.then(
+                        if (onIconLongClick != null) {
+                            Modifier.pointerInput(Unit) {
+                                detectTapGestures(
+                                    onLongPress = { onIconLongClick() }
+                                )
+                            }
+                        } else Modifier
+                    )
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
@@ -117,14 +153,22 @@ fun SettingsSection(
                 )
 
                 if (onExpandToggle != null) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = if (expanded) "Collapse" else "Expand",
-                        tint = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier
-                            .size(24.dp)
-                            .rotate(rotation)
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (expanded) "Collapse" else "Expand",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .rotate(rotation)
+                            )
+                        }
+                    }
                 }
             }
 

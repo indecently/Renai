@@ -312,6 +312,9 @@ class EmbeddingInference(private val context: Context) {
         }
     }
 
+    private fun effectiveSemanticVerified(): Boolean =
+        isSemanticVerified && !com.birkneo.Renai.debug.DebugFaultHooks.shouldForceSemanticUnverified()
+
     fun cosineSimilarity(v1: FloatArray, v2: FloatArray): Float {
         if (v1.isEmpty() || v2.isEmpty() || v1.size != v2.size) return 0f
         return try {
@@ -351,7 +354,7 @@ class EmbeddingInference(private val context: Context) {
         val candidateLimit = (topK * 3).coerceAtLeast(8)
         val lexicalScored = scoreFragmentsLexicalBm25(query, fragments)
 
-        if (!isSemanticVerified) {
+        if (!effectiveSemanticVerified()) {
             return@withContext applyMmrSelection(
                 scoredCandidates = lexicalScored.take(candidateLimit),
                 topK = topK,
@@ -456,7 +459,7 @@ class EmbeddingInference(private val context: Context) {
             line to (score * stabilityBoost)
         }.sortedByDescending { it.second }
 
-        if (!isSemanticVerified) {
+        if (!effectiveSemanticVerified()) {
             val selectedLines = applyMmrSelection(
                 scoredCandidates = lexicalScored.take(candidateLimit),
                 topK = topK,
@@ -522,6 +525,79 @@ class EmbeddingInference(private val context: Context) {
             lambda = mmrLambda
         )
         selectedLines.mapNotNull { factByLine[it] }
+    }
+
+    /**
+     * Produces a detailed per-candidate breakdown of Dense Cosine, Enhanced Lexical BM25,
+     * RRF fusion, and MMR selection for the in-app and ADB DevTools debuggers.
+     */
+    suspend fun explainRankLtmFacts(
+        query: String,
+        facts: List<com.birkneo.Renai.data.entity.LtmFactEntity>,
+        topK: Int = 5,
+        minSimilarity: Float = 0.20f,
+        mmrLambda: Double = 0.75
+    ): com.birkneo.Renai.debug.DebugRagBreakdown = withContext(Dispatchers.Default) {
+        val started = System.currentTimeMillis()
+        ensureLoaded()
+        val activeFacts = facts.filter { it.isActive() }
+        val taggedLines = activeFacts.map { it.toTaggedLine() }
+        val lexicalMap = scoreFragmentsLexicalBm25(query, taggedLines).toMap()
+        val semanticActive = effectiveSemanticVerified()
+        val queryVector = if (semanticActive && query.isNotBlank()) {
+            embedText(query, TextRole.QUERY, EmbeddingType.RETRIEVAL_QUERY)
+        } else FloatArray(0)
+
+        val denseScores = LinkedHashMap<String, Float>()
+        if (semanticActive && queryVector.isNotEmpty()) {
+            activeFacts.forEach { fact ->
+                val line = fact.toTaggedLine()
+                val vec = fact.toFloatArray().takeIf { it.isNotEmpty() } ?: embedDocumentForLtm(line)
+                if (vec.isNotEmpty()) {
+                    denseScores[line] = cosineSimilarity(queryVector, vec)
+                }
+            }
+        }
+
+        val selectedSet = rankLtmFacts(query, activeFacts, topK, minSimilarity, mmrLambda)
+            .map { it.toTaggedLine() }
+            .toSet()
+        val rrfK = 60.0
+        val denseRanked = denseScores.entries.filter { it.value >= minSimilarity }.sortedByDescending { it.value }
+        val lexicalRanked = lexicalMap.entries.sortedByDescending { it.value }
+        val rrfMap = LinkedHashMap<String, Double>()
+        denseRanked.forEachIndexed { idx, entry ->
+            rrfMap[entry.key] = (rrfMap[entry.key] ?: 0.0) + (1.15 / (rrfK + idx + 1))
+        }
+        lexicalRanked.forEachIndexed { idx, entry ->
+            rrfMap[entry.key] = (rrfMap[entry.key] ?: 0.0) + (1.0 / (rrfK + idx + 1))
+        }
+
+        val candidates = activeFacts.map { fact ->
+            val line = fact.toTaggedLine()
+            val selected = line in selectedSet
+            com.birkneo.Renai.debug.DebugRagCandidateScore(
+                id = fact.id,
+                label = line.take(140),
+                denseCosine = denseScores[line],
+                lexicalBm25 = (lexicalMap[line] ?: 0.0).toFloat(),
+                rrfScore = (rrfMap[line] ?: 0.0).toFloat(),
+                mmrScore = (rrfMap[line] ?: lexicalMap[line] ?: 0.0).toFloat(),
+                selected = selected,
+                rejectionReason = if (selected) null else "Not in top-$topK MMR selection"
+            )
+        }.sortedByDescending { if (it.selected) 1f + it.mmrScore else it.mmrScore }
+
+        com.birkneo.Renai.debug.DebugRagBreakdown(
+            source = "ltm_facts",
+            query = query,
+            timestampMs = System.currentTimeMillis(),
+            retrievalMode = getRetrievalModeDescription(),
+            semanticVerified = semanticActive,
+            fts5Available = false,
+            durationMs = (System.currentTimeMillis() - started).coerceAtLeast(0L),
+            candidates = candidates
+        )
     }
 
     internal fun rankFragmentsLexicalBm25(

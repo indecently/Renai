@@ -1,40 +1,83 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Central Silicon Chip Base -->
-    <path
-        android:fillColor="#FFB596"
-        android:pathData="M38,38h32v32h-32z" />
+    <!-- Renai SmoothPillyPilly Capsule Motif -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-15">
 
-    <!-- Chip Pins / Connectors -->
-    <path
-        android:strokeColor="#FFB596"
-        android:strokeWidth="2"
-        android:strokeLineCap="round"
-        android:pathData="M44,38v-8 M54,38v-8 M64,38v-8 M44,70v8 M54,70v8 M64,70v8 M38,44h-8 M38,54h-8 M38,64h-8 M70,44h8 M70,54h8 M70,64h8" />
+        <!-- Pill Shadow -->
+        <path
+            android:fillColor="#40000000"
+            android:pathData="M 44,36 H 68 A 22,22 0 0,1 90,58 A 22,22 0 0,1 68,80 H 44 A 22,22 0 0,1 22,58 A 22,22 0 0,1 44,36 Z" />
 
-    <!-- Sophisticated 'A' integrated into the chip -->
-    <!-- The 'A' is formed by negative space and stroke lines -->
-    <path
-        android:fillColor="#552100"
-        android:pathData="M48,62 L54,44 L60,62 H57 L54,53 L51,62 Z" />
+        <!-- Pill Base (Dark amber/brown interior) -->
+        <path
+            android:fillColor="#341100"
+            android:pathData="M 42,32 H 66 A 22,22 0 0,1 88,54 A 22,22 0 0,1 66,76 H 42 A 22,22 0 0,1 20,54 A 22,22 0 0,1 42,32 Z" />
 
-    <!-- Circuit Trace connecting to 'A' -->
-    <path
-        android:strokeColor="#552100"
-        android:strokeWidth="1.5"
-        android:strokeLineCap="round"
-        android:pathData="M46,54h16" />
+        <!-- Orbital Rim Halo -->
+        <path
+            android:strokeWidth="6"
+            android:pathData="M 42,32 H 66 A 22,22 0 0,1 88,54 A 22,22 0 0,1 66,76 H 42 A 22,22 0 0,1 20,54 A 22,22 0 0,1 42,32 Z">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="sweep"
+                    android:centerX="54"
+                    android:centerY="54">
+                    <item android:offset="0.0" android:color="#00000000" />
+                    <item android:offset="0.12" android:color="#44E6BEAC" />
+                    <item android:offset="0.25" android:color="#88FFB596" />
+                    <item android:offset="0.38" android:color="#66D1C88F" />
+                    <item android:offset="0.5" android:color="#00000000" />
+                    <item android:offset="0.62" android:color="#33D1C88F" />
+                    <item android:offset="0.75" android:color="#66E6BEAC" />
+                    <item android:offset="1.0" android:color="#00000000" />
+                </gradient>
+            </aapt:attr>
+        </path>
 
-    <!-- Outer 'A' Frame -->
-    <path
-        android:strokeColor="#FFB596"
-        android:strokeWidth="3"
-        android:strokeLineCap="round"
-        android:pathData="M30,78 L54,24 L78,78" />
+        <!-- Orbital Rim Core -->
+        <path
+            android:strokeWidth="2"
+            android:pathData="M 42,32 H 66 A 22,22 0 0,1 88,54 A 22,22 0 0,1 66,76 H 42 A 22,22 0 0,1 20,54 A 22,22 0 0,1 42,32 Z">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="sweep"
+                    android:centerX="54"
+                    android:centerY="54">
+                    <item android:offset="0.0" android:color="#00000000" />
+                    <item android:offset="0.12" android:color="#77E6BEAC" />
+                    <item android:offset="0.25" android:color="#FFFFB596" />
+                    <item android:offset="0.38" android:color="#BBD1C88F" />
+                    <item android:offset="0.5" android:color="#00000000" />
+                    <item android:offset="0.62" android:color="#55D1C88F" />
+                    <item android:offset="0.75" android:color="#BBE6BEAC" />
+                    <item android:offset="1.0" android:color="#00000000" />
+                </gradient>
+            </aapt:attr>
+        </path>
 
+        <!-- AI Sparkles Group (Counter-rotated to stand upright) -->
+        <group
+            android:pivotX="54"
+            android:pivotY="54"
+            android:rotation="15">
+            <!-- Large Sparkle (Soft Amber) -->
+            <path
+                android:fillColor="#FFB596"
+                android:pathData="M 48, 38 C 48, 48 42, 54 32, 54 C 42, 54 48, 60 48, 70 C 48, 60 54, 54 64, 54 C 54, 54 48, 48 48, 38 Z" />
+
+            <!-- Small Sparkle (Warm Sandstone) -->
+            <path
+                android:fillColor="#E6BEAC"
+                android:pathData="M 64, 34 C 64, 39 60, 42 55, 42 C 60, 42 64, 45 64, 50 C 64, 45 68, 42 73, 42 C 68, 42 64, 39 64, 34 Z" />
+        </group>
+    </group>
 </vector>

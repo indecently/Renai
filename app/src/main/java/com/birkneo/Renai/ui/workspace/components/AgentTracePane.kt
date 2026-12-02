@@ -20,6 +20,8 @@ import com.birkneo.Renai.ui.mascot.DreadmireAnimationState
 import com.birkneo.Renai.ui.mascot.DreadmireAvatarBadge
 import com.birkneo.Renai.ui.mascot.resolveTraceEventMascotState
 import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.ui.theme.RenaiPillIconBadge
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import com.birkneo.Renai.ui.workspace.models.AgentStep
 import com.birkneo.Renai.ui.workspace.models.StepStatus
 import com.birkneo.Renai.ui.workspace.models.WorkspaceFile
@@ -55,23 +57,28 @@ fun AgentTracePane(
         // 1. Local Inference & Agent Vitals Card
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            border = androidx.compose.foundation.BorderStroke(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-            ),
-            modifier = Modifier.fillMaxWidth()
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .renaiOrbitalBorder(
+                    cornerRadius = 24.dp,
+                    borderWidth = 1.dp,
+                    baseAlpha = 0.14f,
+                    glowAlpha = 0.34f,
+                    phaseOffsetDegrees = 45f
+                )
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = AppIcons.Model,
+                    RenaiPillIconBadge(
+                        icon = AppIcons.Model,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        size = 34.dp,
+                        iconSize = 17.dp,
+                        phaseOffsetDegrees = 135f
                     )
                     Text(
                         text = "Local Inference & Agent Vitals",

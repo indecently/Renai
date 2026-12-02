@@ -51,6 +51,18 @@ Use the existing Material 3 theme, rounded controls, and adaptive layouts. Keep 
 
 The developer screen exposes prompt inspection, retrieval diagnostics, and engine metrics. Diagnostic prompts and logs may contain conversation content; treat them accordingly.
 
+## Debug runtime and desktop tools
+
+`DebugRuntimeBridge` is created by variant-specific factories. The debug variant records structured events, lock spans, prompt-budget waterfalls, and retrieval candidate scores; it also exposes an in-app HUD and an authenticated local RPC server. The release variant uses an inert bridge and does not start the server. Keep debug-only implementation code under `app/src/debug/` and release substitutes under `app/src/release/`.
+
+The desktop Kotlin/JVM companion in `tooling/renai-devtools/` serves a web workbench on loopback, discovers devices with ADB, forwards the app's abstract socket (or loopback TCP fallback), and supports RPC, event streaming, WAV staging, and verification suites. Build/install the debug app, connect an authorized ADB device, then start the workbench with:
+
+```powershell
+.\gradlew.bat -p tooling/renai-devtools run --args="ui"
+```
+
+The companion defaults to `127.0.0.1:19877`; the device bridge binds to loopback and an Android abstract socket and requires its per-install token. Use a debug app profile for RPC actions that modify chat, workspace, or settings state. See the [DevTools guide](tooling/renai-devtools/README.md) for CLI options and transport details.
+
 ## Validation
 
 Choose checks that match the change. Source organization changes should compile; parser, memory, and retrieval changes should run the relevant JVM tests. Inference, audio, UI, and lifecycle changes also need device checks on supported ARM64 hardware.

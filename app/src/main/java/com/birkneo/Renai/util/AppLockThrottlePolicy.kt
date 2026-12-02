@@ -25,6 +25,7 @@ internal object AppLockThrottlePolicy {
 
     fun lockoutDuration(consecutiveFailures: Int): Long {
         if (consecutiveFailures < FIRST_LOCKOUT_FAILURE) return 0L
+        com.birkneo.Renai.debug.DebugFaultHooks.appLockThrottleOverrideMs()?.let { return it }
         val exponent = (consecutiveFailures - FIRST_LOCKOUT_FAILURE).coerceAtMost(30)
         var delay = BASE_LOCKOUT_MILLIS
         repeat(exponent) { delay = (delay * 2L).coerceAtMost(MAX_LOCKOUT_MILLIS) }

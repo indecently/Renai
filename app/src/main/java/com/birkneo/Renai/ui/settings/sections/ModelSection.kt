@@ -29,6 +29,8 @@ import com.birkneo.Renai.ui.settings.components.InferenceParameterRow
 import com.birkneo.Renai.ui.settings.components.SettingsLayoutGuard
 import com.birkneo.Renai.ui.settings.components.SettingsSection
 import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.ui.theme.RenaiPillIconBadge
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
@@ -164,10 +166,17 @@ fun ModelSection(
             }
 
             Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .renaiOrbitalBorder(
+                        cornerRadius = 28.dp,
+                        borderWidth = 1.dp,
+                        baseAlpha = 0.14f,
+                        glowAlpha = 0.36f,
+                        phaseOffsetDegrees = 60f
+                    ),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                shape = RoundedCornerShape(28.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -175,28 +184,23 @@ fun ModelSection(
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (modelStatus is ModelStatus.Ready) {
-                            MaterialTheme.colorScheme.secondaryContainer
+                    RenaiPillIconBadge(
+                        icon = if (modelStatus is ModelStatus.Ready) AppIcons.Check else AppIcons.Model,
+                        contentDescription = null,
+                        size = 40.dp,
+                        iconSize = 20.dp,
+                        containerColor = if (modelStatus is ModelStatus.Ready) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant
+                            MaterialTheme.colorScheme.surfaceContainerHighest
                         },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (modelStatus is ModelStatus.Ready) AppIcons.Check else AppIcons.Model,
-                                contentDescription = null,
-                                tint = if (modelStatus is ModelStatus.Ready) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.outline
-                                },
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+                        iconTint = if (modelStatus is ModelStatus.Ready) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        },
+                        phaseOffsetDegrees = 140f
+                    )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(

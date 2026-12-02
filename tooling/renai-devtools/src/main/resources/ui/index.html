@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Renai DevTools Workbench</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="badge">RENAI DEBUG</span>
+      <h1>Renai DevTools Workbench</h1>
+      <span id="connStatus" class="status-pill offline">DISCONNECTED</span>
+    </div>
+    <div class="conn-controls">
+      <select id="deviceSelect" title="Connected ADB devices"></select>
+      <select id="transportSelect" title="ADB Transport Mode">
+        <option value="HTTP_WS">HTTP + WebSocket (/rpc, /ws)</option>
+        <option value="NDJSON_SOCKET">Raw NDJSON Socket (ADB forward)</option>
+      </select>
+      <input id="portInput" type="number" value="19876" title="Local forwarded port" />
+      <input id="tokenInput" type="password" placeholder="Bearer token (auto-fetched on forward)" />
+      <button id="btnForward" class="btn primary">ADB Connect &amp; Forward</button>
+      <button id="btnSaveConn" class="btn">Apply</button>
+      <button id="btnHud" class="btn">Toggle HUD</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <nav class="sidebar">
+      <button class="nav-item active" data-tab="overview">Overview &amp; Timeline</button>
+      <button class="nav-item" data-tab="prompt">Prompt &amp; KV Waterfall</button>
+      <button class="nav-item" data-tab="rag">LTM &amp; Hybrid RAG</button>
+      <button class="nav-item" data-tab="agent">Workspace Agent &amp; Diffs</button>
+      <button class="nav-item" data-tab="voice">Voice, WAV &amp; TTS</button>
+      <button class="nav-item" data-tab="subsystems">Assistant, Web &amp; ImageGen</button>
+      <button class="nav-item" data-tab="db">Room SQL &amp; DataStore</button>
+      <button class="nav-item" data-tab="locks">Locks, Faults &amp; Memory</button>
+      <button class="nav-item" data-tab="suites">Verification Suites</button>
+      <button class="nav-item" data-tab="rawrpc">Direct Socket / RPC</button>
+    </nav>
+
+    <main class="panels">
+      <!-- OVERVIEW -->
+      <section id="tab-overview" class="panel active">
+        <div class="grid-3">
+          <div class="card">
+            <h3>Device &amp; Runtime Vitals</h3>
+            <pre id="systemInfoBox" class="mono small">Connect to device...</pre>
+            <div class="row">
+              <button class="btn" onclick="refreshOverview()">Refresh</button>
+              <button class="btn" onclick="captureScreen()">Screenshot UI</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Active Chat / Engine State</h3>
+            <pre id="chatStateBox" class="mono small">—</pre>
+            <div class="row">
+              <input id="navRouteInput" placeholder="Route (Isolates, Chat, Workspace, Settings, Developer)" />
+              <button class="btn" onclick="navigateTo()">Go</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Live Screen Capture</h3>
+            <div id="screenshotWrap" class="screenshot-box">No capture yet</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="row between">
+            <h3>Live Event Timeline <span id="eventCount" class="muted"></span></h3>
+            <div class="row">
+              <input id="eventFilter" placeholder="Filter subsystem or text..." />
+              <button class="btn" onclick="clearEventView()">Clear View</button>
+            </div>
+          </div>
+          <div id="eventList" class="event-stream mono"></div>
+        </div>
+      </section>
+
+      <!-- PROMPT & KV -->
+      <section id="tab-prompt" class="panel">
+        <div class="grid-2">
+          <div class="card">
+            <h3>Prompt &amp; KV-Cache Waterfall</h3>
+            <button class="btn" onclick="loadPromptWaterfall()">Fetch Last Waterfall</button>
+            <div id="waterfallBars" class="bars"></div>
+            <pre id="waterfallPreview" class="mono small">—</pre>
+          </div>
+          <div class="card">
+            <h3>Stateless Engine Harness</h3>
+            <textarea id="statelessPrompt" rows="5" placeholder="Prompt bypassing chat KV cache &amp; DB history..."></textarea>
+            <div class="row">
+              <input id="statelessTemp" type="number" step="0.05" value="0.2" title="Temperature" />
+              <input id="statelessMaxTok" type="number" value="256" title="Max Tokens" />
+              <button class="btn primary" onclick="runStatelessPrompt()">Run Stateless</button>
+              <button class="btn" onclick="callSimple('engine.assess')">Run Model Assessment</button>
+            </div>
+            <pre id="statelessOut" class="mono small">—</pre>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Chat Session Control</h3>
+          <div class="row">
+            <select id="sessionSelect"></select>
+            <button class="btn" onclick="refreshSessions()">List Sessions</button>
+            <button class="btn" onclick="createTestSession(false)">New Normal</button>
+            <button class="btn" onclick="createTestSession(true)">New Incognito</button>
+            <button class="btn" onclick="compactSelectedSession()">Compact Context</button>
+          </div>
+          <div class="row">
+            <input id="chatSendInput" class="grow" placeholder="Send message to selected session..." />
+            <button class="btn primary" onclick="sendChatMsg()">Send</button>
+            <button class="btn danger" onclick="callSimple('chat.stop')">Stop</button>
+          </div>
+          <pre id="sessionMessagesOut" class="mono small">—</pre>
+        </div>
+      </section>
+
+      <!-- RAG & LTM -->
+      <section id="tab-rag" class="panel">
+        <div class="grid-2">
+          <div class="card">
+            <h3>LTM &amp; Episodic RAG Explainer</h3>
+            <div class="row">
+              <input id="ltmSessionId" placeholder="Session ID (blank = active)" />
+              <input id="ltmQuery" class="grow" placeholder="Query to score against LTM facts..." />
+              <button class="btn primary" onclick="explainLtm()">Explain</button>
+              <button class="btn" onclick="loadLtmFacts()">Facts</button>
+              <button class="btn" onclick="triggerLtmConsolidate()">Consolidate</button>
+            </div>
+            <pre id="ltmOut" class="mono small">—</pre>
+          </div>
+          <div class="card">
+            <h3>Workspace Code RAG Explainer</h3>
+            <div class="row">
+              <input id="wsQuery" class="grow" placeholder="Query code symbols / files..." />
+              <button class="btn primary" onclick="explainWorkspaceRag()">Explain</button>
+            </div>
+            <pre id="wsRagOut" class="mono small">—</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- AGENT -->
+      <section id="tab-agent" class="panel">
+        <div class="card">
+          <h3>Workspace Project &amp; ReAct Agent</h3>
+          <div class="row">
+            <button class="btn" onclick="refreshWorkspace()">Refresh State &amp; Files</button>
+            <button class="btn primary" onclick="acceptWorkspaceDiffs()">Accept All Diffs</button>
+            <button class="btn danger" onclick="discardWorkspaceDiffs()">Discard All Diffs</button>
+          </div>
+          <div class="row">
+            <input id="agentPromptInput" class="grow" placeholder="Run Workspace ReAct agent task..." />
+            <button class="btn primary" onclick="runAgentTask()">Execute Task</button>
+          </div>
+          <div class="grid-2">
+            <pre id="workspaceStateBox" class="mono small">—</pre>
+            <pre id="workspaceFilesBox" class="mono small">—</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- VOICE -->
+      <section id="tab-voice" class="panel">
+        <div class="grid-2">
+          <div class="card">
+            <h3>Conversational Voice &amp; Synthetic WAV Injection</h3>
+            <button class="btn" onclick="refreshVoice()">Refresh Voice Status</button>
+            <pre id="voiceStateBox" class="mono small">—</pre>
+            <div class="row">
+              <input id="wavLocalPath" class="grow" placeholder="Local host path to 16kHz mono WAV..." />
+              <button class="btn primary" onclick="pushAndInjectWav()">Push via ADB &amp; Transcribe</button>
+            </div>
+            <pre id="wavOut" class="mono small">—</pre>
+          </div>
+          <div class="card">
+            <h3>Misaki G2P &amp; Kokoro / System TTS Bench</h3>
+            <textarea id="ttsTextInput" rows="4">Hello! Testing Misaki G2P phonemization and clause splitting from Renai DevTools.</textarea>
+            <div class="row">
+              <button class="btn primary" onclick="testTts()">Test G2P &amp; Speak</button>
+            </div>
+            <pre id="ttsOut" class="mono small">—</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- ASSISTANT / WEB / IMAGEGEN -->
+      <section id="tab-subsystems" class="panel">
+        <div class="grid-3">
+          <div class="card">
+            <h3>Digital Assistant &amp; Privacy</h3>
+            <div class="row">
+              <button class="btn" onclick="refreshAssistant()">Snapshot</button>
+              <button class="btn" onclick="callSimple('assistant.trigger')">Open Overlay</button>
+            </div>
+            <input id="privUrl" value="https://example.com/login?token=secret123#anchor" />
+            <button class="btn primary" onclick="testPrivacy()">Test Redaction Policy</button>
+            <pre id="assistantOut" class="mono small">—</pre>
+          </div>
+          <div class="card">
+            <h3>Web SSRF Policy &amp; Caches</h3>
+            <div class="row">
+              <button class="btn" onclick="refreshWeb()">Cache Stats</button>
+              <button class="btn danger" onclick="callSimple('web.clear_cache').then(refreshWeb)">Clear Caches</button>
+            </div>
+            <input id="ssrfUrl" value="http://127.0.0.1:8080/internal" />
+            <button class="btn primary" onclick="probeSsrf()">Probe URL Policy</button>
+            <pre id="webOut" class="mono small">—</pre>
+          </div>
+          <div class="card">
+            <h3>Local Image Generation</h3>
+            <button class="btn" onclick="refreshImageGen()">Status</button>
+            <input id="imgPrompt" placeholder="Optional test prompt..." />
+            <button class="btn primary" onclick="triggerImageGen()">Run Image Gen</button>
+            <pre id="imgOut" class="mono small">—</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- DB & SETTINGS -->
+      <section id="tab-db" class="panel">
+        <div class="grid-2">
+          <div class="card">
+            <h3>Read-Only Room SQL Console</h3>
+            <div class="row">
+              <button class="btn" onclick="loadTables()">Tables</button>
+              <button class="btn" onclick="callSimple('db.media_audit').then(r => showJson('sqlOut', r))">Media Audit</button>
+              <button class="btn" onclick="callSimple('db.incognito_snapshot').then(r => showJson('sqlOut', r))">Incognito RAM</button>
+            </div>
+            <textarea id="sqlInput" rows="3">SELECT id, title, isIncognito, digestMessageCount FROM chat_sessions LIMIT 20</textarea>
+            <button class="btn primary" onclick="runSql()">Execute SELECT</button>
+            <pre id="sqlOut" class="mono small">—</pre>
+          </div>
+          <div class="card">
+            <h3>DataStore Settings &amp; App Lock</h3>
+            <div class="row">
+              <button class="btn" onclick="loadSettings()">Load Settings</button>
+              <button class="btn" onclick="loadLockStatus()">Lock Status</button>
+              <button class="btn" onclick="callSimple('lock.reset_throttle').then(loadLockStatus)">Reset Throttle</button>
+            </div>
+            <div class="row">
+              <input id="setKey" placeholder="key (e.g. temperature)" />
+              <input id="setVal" placeholder="value" />
+              <button class="btn primary" onclick="updateSetting()">Set</button>
+            </div>
+            <pre id="settingsOut" class="mono small">—</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- LOCKS & FAULTS -->
+      <section id="tab-locks" class="panel">
+        <div class="grid-2">
+          <div class="card">
+            <h3>Mutex Hierarchy &amp; Span Monitor</h3>
+            <div class="row">
+              <button class="btn" onclick="loadLocks()">Refresh Locks</button>
+              <button class="btn" onclick="triggerTrim(15)">Simulate TRIM_MEMORY_RUNNING_CRITICAL (15)</button>
+            </div>
+            <pre id="locksOut" class="mono small">—</pre>
+          </div>
+          <div class="card">
+            <h3>Non-Destructive Fault Injection Hooks</h3>
+            <div class="checks">
+              <label><input type="checkbox" id="fltFts5" /> Simulate FTS5 Unavailable (FTS4 Fallback)</label>
+              <label><input type="checkbox" id="fltSemantic" /> Force Semantic Embedder Unverified (BM25 Fallback)</label>
+              <label><input type="checkbox" id="fltKvReset" /> Force Cold KV Reset Next Turn</label>
+              <label>App Lock Grace Override (ms): <input id="fltGrace" type="number" placeholder="blank = default" /></label>
+              <label>Mock Web Search JSON: <textarea id="fltMockSearch" rows="2" placeholder="Optional JSON override"></textarea></label>
+              <label>Scripted Agent XML Turns (1 per line): <textarea id="fltScriptedAgent" rows="3"></textarea></label>
+            </div>
+            <div class="row">
+              <button class="btn primary" onclick="applyFaults()">Apply Faults</button>
+              <button class="btn danger" onclick="clearFaults()">Clear All Faults</button>
+            </div>
+            <pre id="faultsOut" class="mono small">—</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- VERIFICATION SUITES -->
+      <section id="tab-suites" class="panel">
+        <div class="card">
+          <h3>Automated Subsystem Verification Runner</h3>
+          <div class="row">
+            <select id="suiteSelect">
+              <option value="all">All Subsystem Suites</option>
+              <option value="system">System &amp; Locks</option>
+              <option value="sqlite">Room SQLite, Media &amp; Incognito</option>
+              <option value="assistant">Assistant Privacy Redaction</option>
+              <option value="web">Web SSRF Policy</option>
+              <option value="rag">LTM &amp; Hybrid RAG</option>
+              <option value="workspace">Workspace &amp; FTS5 FaultFallback</option>
+              <option value="voice">Voice &amp; Misaki G2P/TTS</option>
+              <option value="settings">DataStore &amp; App Lock</option>
+            </select>
+            <button class="btn primary" onclick="runSuite()">Run Verification Suite</button>
+          </div>
+          <pre id="suiteOut" class="mono small">Click Run Verification Suite to validate live subsystems over the ADB socket.</pre>
+        </div>
+      </section>
+
+      <!-- DIRECT SOCKET / RPC -->
+      <section id="tab-rawrpc" class="panel">
+        <div class="card">
+          <h3>Direct ADB Socket JSON-RPC Console</h3>
+          <p class="muted">Executes directly via your selected transport (HTTP <code>POST /rpc</code> or raw <code>NDJSON_SOCKET</code> line over ADB port forward). Direct shell example: <code>adb forward tcp:19876 localabstract:renai_debug_v1</code></p>
+          <div class="row">
+            <input id="rawMethod" class="grow" value="system.info" />
+            <button class="btn primary" onclick="sendRawRpc()">Execute RPC</button>
+          </div>
+          <textarea id="rawParams" rows="4">{}</textarea>
+          <pre id="rawOut" class="mono small">—</pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

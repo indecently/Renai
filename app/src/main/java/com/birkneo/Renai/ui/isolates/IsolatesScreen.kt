@@ -17,6 +17,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,6 +32,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.birkneo.Renai.data.ChatMessage
@@ -37,6 +44,8 @@ import com.birkneo.Renai.ui.personalization.components.PersonalizationBackground
 import com.birkneo.Renai.ui.personalization.model.PersonalizationConfig
 import com.birkneo.Renai.ui.theme.AppIcons
 import com.birkneo.Renai.ui.theme.RenaiMotion
+import com.birkneo.Renai.ui.theme.RenaiPillIconBadge
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -231,7 +240,58 @@ fun IsolatesScreen(
                                 .padding(horizontal = 16.dp, vertical = 12.dp)
                         )
                     } else {
-                        Spacer(modifier = Modifier.statusBarsPadding().height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                                tonalElevation = 2.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .renaiOrbitalBorder(
+                                        isPill = true,
+                                        borderWidth = 1.dp,
+                                        baseAlpha = 0.14f,
+                                        glowAlpha = 0.36f
+                                    )
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.padding(start = 18.dp, end = 10.dp, top = 9.dp, bottom = 9.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Home",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (sessions.isEmpty()) "Ready for a new chat" else "${sessions.size} conversations",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                    ) {
+                                        Text(
+                                            text = "Local AI",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -243,10 +303,10 @@ fun IsolatesScreen(
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 16.dp,
+                    top = 12.dp,
                     bottom = 92.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (favoriteSessions.isNotEmpty() && searchQuery.isBlank()) {
                     item(key = "favorites_section") {
@@ -257,15 +317,17 @@ fun IsolatesScreen(
                                 fadeOutSpec = RenaiMotion.ItemFadeOutSpec
                             )
                         ) {
-                            Text(
-                                "Favorites",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(bottom = 12.dp, start = 4.dp)
+                            IsolatesSectionHeader(
+                                title = "Favorites",
+                                count = favoriteSessions.size,
+                                icon = Icons.Rounded.Star,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                phaseOffsetDegrees = 40f,
+                                modifier = Modifier.padding(bottom = 10.dp)
                             )
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)
                             ) {
                                 items(favoriteSessions, key = { "fav_${it.id}" }) { session ->
                                     FavoriteItem(
@@ -284,12 +346,14 @@ fun IsolatesScreen(
                 }
 
                 item(key = "recent_header") {
-                    Text(
-                        if (searchQuery.isBlank()) "Recent Chats" else "Search Results",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.outline,
+                    IsolatesSectionHeader(
+                        title = if (searchQuery.isBlank()) "Recent Chats" else "Search Results",
+                        count = filteredSessions.size,
+                        icon = if (searchQuery.isBlank()) Icons.Rounded.ChatBubbleOutline else Icons.Rounded.Search,
+                        accentColor = if (searchQuery.isBlank()) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                        phaseOffsetDegrees = 140f,
                         modifier = Modifier
-                            .padding(bottom = 4.dp, start = 4.dp)
+                            .padding(bottom = 4.dp)
                             .animateItem(
                                 fadeInSpec = RenaiMotion.ItemFadeInSpec,
                                 placementSpec = RenaiMotion.ItemPlacementSpring,
@@ -523,6 +587,62 @@ fun IsolatesScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun IsolatesSectionHeader(
+    title: String,
+    count: Int,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accentColor: Color,
+    phaseOffsetDegrees: Float,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+    ) {
+        RenaiPillIconBadge(
+            icon = icon,
+            contentDescription = null,
+            size = 26.dp,
+            iconSize = 14.dp,
+            containerColor = accentColor.copy(alpha = 0.14f),
+            iconTint = accentColor,
+            borderWidth = 0.9.dp,
+            baseAlpha = 0.16f,
+            glowAlpha = 0.40f,
+            phaseOffsetDegrees = phaseOffsetDegrees
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+            modifier = Modifier.renaiOrbitalBorder(
+                isCircle = true,
+                borderWidth = 0.85.dp,
+                baseAlpha = 0.12f,
+                glowAlpha = 0.28f,
+                phaseOffsetDegrees = phaseOffsetDegrees + 90f
+            )
+        ) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            )
         }
     }
 }

@@ -27,6 +27,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import com.birkneo.Renai.ui.personalization.engine.PolkaDotEngine
 import com.birkneo.Renai.ui.personalization.model.*
+import com.birkneo.Renai.ui.theme.LocalRenaiInferenceActive
 import com.birkneo.Renai.ui.theme.RenaiMotion
 import kotlinx.coroutines.isActive
 
@@ -41,6 +42,7 @@ fun PersonalizationBackground(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val engine = remember { PolkaDotEngine.shared }
+    val isInferenceActive by rememberUpdatedState(LocalRenaiInferenceActive.current)
     var frameNanos by remember { mutableLongStateOf(System.nanoTime()) }
     val scheme = androidx.compose.material3.MaterialTheme.colorScheme
     val systemDark = isSystemInDarkTheme()
@@ -113,7 +115,17 @@ fun PersonalizationBackground(
     LaunchedEffect(lifecycleOwner, config.engineType) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             if (config.engineType == WallpaperEngineType.POLKA_DOT) {
-                while (isActive) withFrameNanos { frameNanos = it }
+                var lastEmitNanos = 0L
+                while (isActive) {
+                    withFrameNanos { now ->
+                        // Throttle decorative wallpaper ticks to ~30 FPS during local inference
+                        // so LiteRT / GGUF retains maximum CPU/GPU headroom.
+                        if (!isInferenceActive || (now - lastEmitNanos) >= 33_000_000L) {
+                            lastEmitNanos = now
+                            frameNanos = now
+                        }
+                    }
+                }
             }
         }
     }

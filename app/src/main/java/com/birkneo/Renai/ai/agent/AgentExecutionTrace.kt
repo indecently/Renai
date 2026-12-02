@@ -37,6 +37,15 @@ class AgentExecutionTrace {
     fun addEvent(event: TraceEvent) {
         _events.update { it + event }
         syncStepsFromEvents()
+        val bridge = com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()
+        when (event) {
+            is TraceEvent.Thought -> bridge?.emit("agent", "thought", event.thought.take(200))
+            is TraceEvent.ToolExecution -> bridge?.emit("agent", "tool_exec", "${event.toolName}: ${event.input}")
+            is TraceEvent.Observation -> bridge?.emit("agent", "observation", event.result.take(200))
+            is TraceEvent.CodeDiffGenerated -> bridge?.emit("agent", "diff_generated", "${event.file} (${event.lineCount} lines)")
+            is TraceEvent.Completed -> bridge?.emit("agent", "completed", event.message.take(200))
+            is TraceEvent.Error -> bridge?.emit("agent", "error", event.error, level = "ERROR")
+        }
     }
 
     fun updateOrAddCurrentThought(thought: String) {

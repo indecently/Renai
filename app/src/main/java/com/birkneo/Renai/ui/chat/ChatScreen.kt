@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -56,9 +57,13 @@ import com.birkneo.Renai.ui.mascot.DreadmireSprite
 import com.birkneo.Renai.ui.personalization.components.PersonalizationBackground
 import com.birkneo.Renai.ui.personalization.model.PersonalizationConfig
 import com.birkneo.Renai.ui.theme.AppIcons
+import com.birkneo.Renai.ui.theme.LocalRenaiInferenceActive
 import com.birkneo.Renai.ui.theme.RenaiMotion
+import com.birkneo.Renai.ui.theme.RenaiPillIconBadge
 import com.birkneo.Renai.ui.theme.RenaiSharedKeys
+import com.birkneo.Renai.ui.theme.renaiActiveCapsuleBorder
 import com.birkneo.Renai.ui.theme.renaiElasticPress
+import com.birkneo.Renai.ui.theme.renaiOrbitalBorder
 import com.birkneo.Renai.ui.theme.renaiSharedCapsuleBounds
 import com.birkneo.Renai.ui.theme.renaiSharedElement
 import com.birkneo.Renai.ui.theme.renaiSkipToLookaheadSize
@@ -287,6 +292,7 @@ fun ChatScreen(
         }
     }
 
+    CompositionLocalProvider(LocalRenaiInferenceActive provides (isGenerating || isCompressing)) {
     PersonalizationBackground(
         config = personalizationConfig,
         modifier = Modifier
@@ -453,6 +459,7 @@ fun ChatScreen(
             ) {
                 if (dbMessages.isEmpty() && streamingMessage == null && !isGenerating) {
                     EmptyChatWelcomeIsland(
+                        sessionId = sessionId,
                         webBrowsingEnabled = webBrowsingEnabled,
                         isIncognito = isIncognitoSession,
                         modelStatus = modelStatus,
@@ -620,19 +627,36 @@ fun ChatScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         // 1. Left Bubble (Status Island - 56.dp height matching Right Bubble)
+                        val statusIslandActive = isGenerating || isRecording || isCompressing
+                        val statusIslandColor = when {
+                            isRecording -> MaterialTheme.colorScheme.error
+                            isGenerating || isCompressing -> MaterialTheme.colorScheme.tertiary
+                            else -> MaterialTheme.colorScheme.outlineVariant
+                        }
                         Surface(
-                            shape = RoundedCornerShape(28.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             shadowElevation = 4.dp,
                             tonalElevation = 2.dp,
-                            border = androidx.compose.foundation.BorderStroke(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f)
-                            ),
                             modifier = Modifier
                                 .height(56.dp)
                                 .weight(1f, fill = false)
+                                .renaiOrbitalBorder(
+                                    isPill = true,
+                                    borderWidth = 1.05.dp,
+                                    baseAlpha = 0.14f,
+                                    glowAlpha = 0.34f,
+                                    phaseOffsetDegrees = 260f,
+                                    enabled = !statusIslandActive
+                                )
+                                .renaiActiveCapsuleBorder(
+                                    active = statusIslandActive,
+                                    primaryColor = statusIslandColor,
+                                    secondaryColor = statusIslandColor.copy(alpha = 0.25f),
+                                    cornerRadius = 28.dp,
+                                    borderWidth = 1.4.dp
+                                )
                         ) {
                             Row(
                                 modifier = Modifier
@@ -703,15 +727,11 @@ fun ChatScreen(
 
                         // 2. Right Bubble (Control Island - 56.dp height morphing into ChatSettingsScreen)
                         Surface(
-                            shape = RoundedCornerShape(28.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             shadowElevation = 4.dp,
                             tonalElevation = 2.dp,
-                            border = androidx.compose.foundation.BorderStroke(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f)
-                            ),
                             modifier = Modifier
                                 .height(56.dp)
                                 .renaiSharedCapsuleBounds(
@@ -719,51 +739,69 @@ fun ChatScreen(
                                     clipCornerRadius = 28.dp,
                                     zIndexInOverlay = 3f
                                 )
+                                .renaiOrbitalBorder(
+                                    isPill = true,
+                                    borderWidth = 1.05.dp,
+                                    baseAlpha = 0.14f,
+                                    glowAlpha = 0.38f,
+                                    phaseOffsetDegrees = 80f
+                                )
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
                                     .renaiSkipToLookaheadSize()
                                     .fillMaxHeight()
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
                             ) {
-                                IconButton(
+                                Surface(
                                     onClick = {
                                         if (!isGenerating) {
                                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                             showUndoConfirmation = true
                                         }
                                     },
+                                    enabled = !isGenerating,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
                                     modifier = Modifier
-                                        .size(40.dp)
+                                        .size(38.dp)
                                         .renaiElasticPress(0.88f, enabled = !isGenerating)
                                 ) {
-                                    Icon(
-                                        imageVector = AppIcons.Reset,
-                                        contentDescription = "Undo Last",
-                                        tint = if (isGenerating) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = AppIcons.Reset,
+                                            contentDescription = "Undo Last",
+                                            tint = if (isGenerating) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
-                                IconButton(
+                                Surface(
                                     onClick = {
                                         if (!isGenerating) {
                                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                             showClearConfirmation = true
                                         }
                                     },
+                                    enabled = !isGenerating,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
                                     modifier = Modifier
-                                        .size(40.dp)
+                                        .size(38.dp)
                                         .renaiElasticPress(0.88f, enabled = !isGenerating)
                                 ) {
-                                    Icon(
-                                        imageVector = AppIcons.Delete,
-                                        contentDescription = "Clear Chat",
-                                        tint = if (isGenerating) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = AppIcons.Delete,
+                                            contentDescription = "Clear Chat",
+                                            tint = if (isGenerating) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
-                                IconButton(
+                                Surface(
                                     onClick = {
                                         if (!isGenerating) {
                                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -771,18 +809,23 @@ fun ChatScreen(
                                             onNavigateToSettings()
                                         }
                                     },
+                                    enabled = !isGenerating,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                                     modifier = Modifier
-                                        .size(40.dp)
+                                        .size(38.dp)
                                         .renaiElasticPress(0.88f, enabled = !isGenerating)
                                 ) {
-                                    Icon(
-                                        imageVector = AppIcons.Settings,
-                                        contentDescription = "Settings",
-                                        tint = if (isGenerating) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .rotate(settingsRotation)
-                                    )
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = AppIcons.Settings,
+                                            contentDescription = "Settings",
+                                            tint = if (isGenerating) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .rotate(settingsRotation)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -807,14 +850,18 @@ fun ChatScreen(
                                 listState.animateScrollToItem(0)
                             }
                         },
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
                         shadowElevation = 6.dp,
-                        border = androidx.compose.foundation.BorderStroke(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
-                        ),
-                        modifier = Modifier.renaiElasticPress(0.92f)
+                        modifier = Modifier
+                            .renaiElasticPress(0.92f)
+                            .renaiOrbitalBorder(
+                                isPill = true,
+                                borderWidth = 1.dp,
+                                baseAlpha = 0.16f,
+                                glowAlpha = 0.44f,
+                                phaseOffsetDegrees = 30f
+                            )
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -969,10 +1016,12 @@ fun ChatScreen(
             }
         }
     }
+    }
 }
 
 @Composable
 private fun EmptyChatWelcomeIsland(
+    sessionId: String,
     webBrowsingEnabled: Boolean,
     isIncognito: Boolean = false,
     modelStatus: ModelStatus = ModelStatus.Ready,
@@ -982,21 +1031,36 @@ private fun EmptyChatWelcomeIsland(
     onSuggestionClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val suggestions = remember(webBrowsingEnabled) {
+    val suggestions = remember(sessionId, webBrowsingEnabled) {
+        val random = kotlin.random.Random(sessionId.hashCode().toLong() xor System.nanoTime())
+        val generalPool = listOf(
+            "Explain a complex physics concept using everyday analogies",
+            "Design a clean state-machine pattern in Kotlin",
+            "Draft a focused 90-minute deep work routine",
+            "Compare SQLite FTS5 and vector search trade-offs",
+            "Give me 5 creative weekend micro-project ideas",
+            "Break down how transformer attention works visually",
+            "Refactor a callback-based API into Kotlin Flow",
+            "Help me outline a concise technical design doc",
+            "Suggest three practical habits to improve sleep quality",
+            "Walk me through debugging a memory leak on Android",
+            "Create a healthy 5-day high-protein meal plan",
+            "Explain zero-knowledge proofs without heavy math",
+            "Write a Python script to organize messy folders",
+            "Turn a vague goal into concrete weekly milestones"
+        ).shuffled(random)
+
         if (webBrowsingEnabled) {
-            listOf(
-                "Search the web for today's top tech news",
-                "Explain quantum computing in simple terms",
-                "Write a clean Kotlin coroutine example",
-                "Summarize key tips for deep focus"
-            )
+            val webPool = listOf(
+                "Search the web for today's biggest tech breakthroughs",
+                "Look up the latest Kotlin and Android releases",
+                "Find top open-source AI tools trending this week",
+                "Check recent breakthroughs in battery technology",
+                "Search for current SpaceX and space exploration news"
+            ).shuffled(random)
+            (listOf(webPool.first()) + generalPool.take(3)).shuffled(random)
         } else {
-            listOf(
-                "Explain quantum computing in simple terms",
-                "Write a clean Kotlin coroutine example",
-                "Brainstorm 5 creative project ideas",
-                "Summarize key tips for deep focus"
-            )
+            generalPool.take(4)
         }
     }
 
@@ -1031,18 +1095,23 @@ private fun EmptyChatWelcomeIsland(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Surface(
-            modifier = Modifier.renaiStaggeredCapsuleEntrance(
-                index = 0,
-                baseDelayMs = 30,
-                initialOffsetYDp = 28.dp,
-                initialScale = 0.90f
-            ),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-            border = androidx.compose.foundation.BorderStroke(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-            )
+            modifier = Modifier
+                .renaiStaggeredCapsuleEntrance(
+                    index = 0,
+                    baseDelayMs = 30,
+                    initialOffsetYDp = 28.dp,
+                    initialScale = 0.90f
+                )
+                .renaiOrbitalBorder(
+                    cornerRadius = 30.dp,
+                    borderWidth = 1.05.dp,
+                    baseAlpha = 0.16f,
+                    glowAlpha = 0.40f,
+                    phaseOffsetDegrees = 15f
+                ),
+            shape = RoundedCornerShape(30.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
+            tonalElevation = 2.dp
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
@@ -1065,29 +1134,25 @@ private fun EmptyChatWelcomeIsland(
                 Text(
                     text = when {
                         isIncognito -> "Messages in this session are wiped automatically when closed"
-                        webBrowsingEnabled -> "On-device Gemma intelligence with live web search enabled"
-                        else -> "Hardware-accelerated on-device Gemma intelligence"
+                        webBrowsingEnabled -> "On-device intelligence with live web search enabled"
+                        else -> "Hardware-accelerated on-device intelligence"
                     },
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f)
                 )
             }
         }
 
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             suggestions.forEachIndexed { index, prompt ->
                 Surface(
                     onClick = { onSuggestionClick(prompt) },
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = androidx.compose.foundation.BorderStroke(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
-                    ),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.82f),
                     modifier = Modifier
                         .renaiStaggeredCapsuleEntrance(
                             index = index + 1,
@@ -1096,22 +1161,32 @@ private fun EmptyChatWelcomeIsland(
                             initialScale = 0.92f
                         )
                         .renaiElasticPress(0.95f)
+                        .renaiOrbitalBorder(
+                            isPill = true,
+                            borderWidth = 1.dp,
+                            baseAlpha = 0.14f,
+                            glowAlpha = 0.34f,
+                            phaseOffsetDegrees = (index * 72f) + 35f
+                        )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = AppIcons.Lightbulb,
+                        RenaiPillIconBadge(
+                            icon = AppIcons.Lightbulb,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                            modifier = Modifier.size(15.dp)
+                            size = 28.dp,
+                            iconSize = 14.dp,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            orbitalEnabled = false
                         )
                         Text(
                             text = prompt,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }

@@ -11,9 +11,14 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -25,6 +30,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -39,9 +45,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -55,6 +68,16 @@ import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Ambient signal indicating whether local LLM/image inference is currently active.
+ * Decorative/ambient animations (such as live wallpaper engines) read this to
+ * gracefully throttle their frame cadence and preserve CPU/GPU headroom for inference.
+ */
+val LocalRenaiInferenceActive = compositionLocalOf { false }
 
 /**
  * Ambient holder for the root [SharedTransitionScope] enabling Capsule-to-Window
@@ -486,4 +509,194 @@ fun Modifier.renaiElasticPress(
                 isPressed = false
             }
         }
+}
+
+/**
+ * Draws an expressive, GPU-friendly orbital luminous rim around an active capsule
+ * (e.g., while local inference is generating, thinking mode is armed, or recording is live).
+ *
+ * When [active] is false, zero [rememberInfiniteTransition] loops are allocated or ticked.
+ */
+fun Modifier.renaiActiveCapsuleBorder(
+    active: Boolean,
+    primaryColor: Color,
+    secondaryColor: Color = primaryColor.copy(alpha = 0.25f),
+    cornerRadius: Dp = 28.dp,
+    borderWidth: Dp = 1.5.dp
+): Modifier = composed {
+    if (!active) return@composed this
+
+    val isInferenceActive = LocalRenaiInferenceActive.current
+    val durationMs = if (isInferenceActive) 2800 else 2200
+    val infiniteTransition = rememberInfiniteTransition(label = "RenaiActiveCapsuleRim")
+    val angle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = durationMs, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "RimAngle"
+    )
+    val pulse by infiniteTransition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "RimPulse"
+    )
+
+    val rimColors = remember(primaryColor, secondaryColor) {
+        listOf(
+            secondaryColor.copy(alpha = 0.12f),
+            primaryColor.copy(alpha = 0.85f),
+            secondaryColor.copy(alpha = 0.30f),
+            primaryColor.copy(alpha = 0.55f),
+            secondaryColor.copy(alpha = 0.12f)
+        )
+    }
+
+    this.drawWithContent {
+        drawContent()
+        val strokePx = borderWidth.toPx()
+        val radiusPx = cornerRadius.toPx()
+        val inset = strokePx / 2f
+        val rad = angle * (PI / 180.0)
+        val cosA = cos(rad).toFloat()
+        val sinA = sin(rad).toFloat()
+        val halfW = size.width * 0.5f
+        val halfH = size.height * 0.5f
+        val brush = Brush.linearGradient(
+            colors = rimColors,
+            start = Offset(center.x - cosA * halfW, center.y - sinA * halfH),
+            end = Offset(center.x + cosA * halfW, center.y + sinA * halfH)
+        )
+        drawRoundRect(
+            brush = brush,
+            topLeft = Offset(inset, inset),
+            size = Size(size.width - strokePx, size.height - strokePx),
+            cornerRadius = CornerRadius(radiusPx, radiusPx),
+            alpha = pulse,
+            style = Stroke(width = strokePx)
+        )
+    }
+}
+
+/**
+ * Triggers a one-shot diagonal specular sheen across a capsule whenever [triggered]
+ * transitions to true (for example, arming Thinking mode or copying a message).
+ * Costs zero frames once the 480ms sweep completes.
+ */
+fun Modifier.renaiCelebrationSheen(
+    triggered: Boolean,
+    sheenColor: Color = Color.White,
+    cornerRadius: Dp = 28.dp
+): Modifier = composed {
+    val progress = remember { Animatable(1f) }
+    var wasTriggered by remember { mutableStateOf(triggered) }
+
+    LaunchedEffect(triggered) {
+        if (triggered && !wasTriggered) {
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 480, easing = RenaiMotion.ExpressiveSpatialEasing)
+            )
+        }
+        wasTriggered = triggered
+    }
+
+    val p = progress.value
+    if (p >= 1f) return@composed this
+
+    this.drawWithContent {
+        drawContent()
+        val w = size.width
+        val h = size.height
+        val bandWidth = (w * 0.38f).coerceAtLeast(32f)
+        val x = -bandWidth + (w + bandWidth * 2f) * p
+        val radiusPx = cornerRadius.toPx()
+        val alpha = (sin(p * PI).toFloat() * 0.30f).coerceIn(0f, 0.30f)
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    sheenColor.copy(alpha = alpha),
+                    Color.Transparent
+                ),
+                start = Offset(x, 0f),
+                end = Offset(x + bandWidth, h)
+            ),
+            cornerRadius = CornerRadius(radiusPx, radiusPx)
+        )
+    }
+}
+
+/**
+ * Renai's signature 3-bar harmonic neural wave micro-visualizer.
+ * Zero-allocation Canvas drawing that communicates live AI activity (thinking,
+ * streaming, agent reasoning, or voice synthesis) without generic spinners.
+ */
+@Composable
+fun RenaiNeuralWave(
+    color: Color,
+    modifier: Modifier = Modifier,
+    barCount: Int = 3,
+    isActive: Boolean = true
+) {
+    if (!isActive) {
+        Canvas(modifier = modifier) {
+            val count = barCount.coerceAtLeast(1)
+            val gap = size.width / (count * 2f - 1f)
+            val barWidth = gap.coerceAtLeast(2f)
+            val barHeight = (size.height * 0.35f).coerceAtLeast(barWidth)
+            val top = (size.height - barHeight) / 2f
+            for (i in 0 until count) {
+                val x = i * (barWidth + gap)
+                drawRoundRect(
+                    color = color.copy(alpha = 0.65f),
+                    topLeft = Offset(x, top),
+                    size = Size(barWidth, barHeight),
+                    cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                )
+            }
+        }
+        return
+    }
+
+    val transition = rememberInfiniteTransition(label = "RenaiNeuralWave")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "NeuralWavePhase"
+    )
+
+    Canvas(modifier = modifier) {
+        val count = barCount.coerceAtLeast(1)
+        val totalSlots = count * 2f - 1f
+        val barWidth = (size.width / totalSlots).coerceAtLeast(2f)
+        val gap = barWidth
+        val minHeight = barWidth.coerceAtLeast(size.height * 0.28f)
+        val maxHeight = size.height
+
+        for (i in 0 until count) {
+            val offsetPhase = phase - i * 0.85f
+            val normalized = ((sin(offsetPhase) + 1f) * 0.5f)
+            val barHeight = minHeight + (maxHeight - minHeight) * normalized
+            val x = i * (barWidth + gap)
+            val y = (size.height - barHeight) / 2f
+            drawRoundRect(
+                color = color.copy(alpha = 0.55f + 0.45f * normalized),
+                topLeft = Offset(x, y),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
+        }
+    }
 }

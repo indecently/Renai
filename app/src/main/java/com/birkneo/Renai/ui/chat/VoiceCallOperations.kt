@@ -76,6 +76,12 @@ fun ChatViewModel.startVoiceCall(sessionId: String) {
     }
 
     // Arm listening immediately
+    com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.emit(
+        subsystem = "voice",
+        name = "call_started",
+        message = "Voice call started for session $sessionId",
+        attributes = mapOf("sessionId" to sessionId)
+    )
     armVoiceCallListening()
 }
 
@@ -90,6 +96,12 @@ fun ChatViewModel.endVoiceCall() {
     stopSpeaking()
     stopGeneration()
     ModelPersistenceService.updateStatus(getApplication(), false)
+    com.birkneo.Renai.di.GemmaContainer.getDebugBridgeOrNull()?.emit(
+        subsystem = "voice",
+        name = "call_ended",
+        message = "Voice call ended",
+        attributes = mapOf("durationSec" to _voiceCallSeconds.value.toString())
+    )
 }
 
 fun ChatViewModel.toggleVoiceCallMute() {
